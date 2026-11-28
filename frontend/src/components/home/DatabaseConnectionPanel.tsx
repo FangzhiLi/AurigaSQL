@@ -637,7 +637,7 @@ export function DatabaseConnectionPanel(props: {
                     "cursor-not-allowed opacity-40 hover:bg-canvas hover:text-muted",
                 )}
               >
-                <DialectIcon dialect={item} className="h-4 w-4" />
+                <DialectIcon dialect={item} className="h-4 w-4" decorative />
                 <span className="truncate">{dialectLabel(item)}</span>
               </button>
             );
@@ -730,7 +730,7 @@ export function DatabaseConnectionPanel(props: {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <DialectIcon dialect={engine} className="h-4 w-4" />
+                <DialectIcon dialect={engine} className="h-4 w-4" decorative={!isEditMode} />
                 <span className="truncate text-[13px] font-semibold text-ink">
                   {isEditMode ? `Edit ${editing.name}` : `${selectedEngineLabel} connection`}
                 </span>

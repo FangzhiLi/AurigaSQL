@@ -26,18 +26,24 @@ const DIALECT_META: Record<Dialect, { label: string; color: string; path: string
   },
 };
 
-export function DialectIcon(props: { dialect: Dialect; className?: string }) {
+/**
+ * Engine logo. Pass `decorative` when the engine name is already written next to it,
+ * so screen readers don't announce it twice ("SQLite SQLite").
+ */
+export function DialectIcon(props: { dialect: Dialect; className?: string; decorative?: boolean }) {
   const meta = DIALECT_META[props.dialect] ?? DIALECT_META.postgres;
+  const a11y = props.decorative
+    ? { "aria-hidden": true as const }
+    : { role: "img", "aria-label": meta.label };
   return (
     <svg
-      role="img"
+      {...a11y}
       viewBox="0 0 24 24"
       xmlns="http://www.w3.org/2000/svg"
       className={cn("h-3.5 w-3.5 shrink-0", props.className)}
       style={{ fill: meta.color }}
-      aria-label={meta.label}
     >
-      <title>{meta.label}</title>
+      {!props.decorative && <title>{meta.label}</title>}
       <path d={meta.path} />
     </svg>
   );
