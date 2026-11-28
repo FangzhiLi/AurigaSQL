@@ -190,6 +190,26 @@ describe("chat startup", () => {
     expect(bff.summaryTitle).not.toHaveBeenCalled();
   });
 
+  it("uses the latest view selected while a temporary question is starting", async () => {
+    let state = initialState;
+    const chat = useChat((action) => { state = reducer(state, action); });
+    const finish = pendingStart();
+    const getMode = vi.fn<() => "agent" | "workspace">().mockReturnValue("agent");
+    const startup = chat.startConversation(
+      source, "Compare credit", "agent", null, null, undefined, undefined,
+      { temporary: true, canvasWorkId: "temporary-work", getMode },
+    );
+    getMode.mockReturnValue("workspace");
+    finish();
+    await startup;
+    dispose = () => chat.clearConversations(["new"]);
+
+    expect(state).toMatchObject({ view: "canvas", activeId: "new" });
+    expect(state.conversations[0]).toMatchObject({ temporary: true, canvasWorkId: "temporary-work" });
+    expect(bff.startFreechat).toHaveBeenCalledTimes(1);
+    expect(bff.turn).toHaveBeenCalledExactlyOnceWith("new", "Compare credit", "a-interact", null);
+  });
+
   it("avoids creating a session when startup was already canceled", async () => {
     const chat = useChat(vi.fn());
     const controller = new AbortController();

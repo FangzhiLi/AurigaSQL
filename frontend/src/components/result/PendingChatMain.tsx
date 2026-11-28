@@ -1,6 +1,6 @@
 import { CheckCircle2, Pause } from "lucide-react";
 import type { QueryMode } from "../../state/types";
-import { FlowModeSwitch } from "../FlowModeSwitch";
+import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { QuestionBubble, RunningState } from "./AgentResultPage";
 
@@ -11,18 +11,15 @@ export function PendingChatMain(props: {
   title: string;
   database?: string;
   onStop: () => void;
+  mode: QueryMode;
   onModeChange: (mode: QueryMode) => void;
   onExitTemporaryChat?: () => void;
 }) {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <header className="flex shrink-0 border-b border-line/80 bg-transparent px-6 py-2.5">
-        <div className="mx-auto flex w-full max-w-[1480px] items-center">
-          {props.onExitTemporaryChat
-            ? <TemporaryChatControl active onToggle={props.onExitTemporaryChat} />
-            : <FlowModeSwitch mode="agent" onModeChange={props.onModeChange} />}
-        </div>
-      </header>
+      <ChatHeader mode={props.mode} onModeChange={props.onModeChange}>
+        {props.onExitTemporaryChat && <TemporaryChatControl active onToggle={props.onExitTemporaryChat} />}
+      </ChatHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">
         <div className="mx-auto flex w-full max-w-[1480px] items-start gap-10 xl:gap-14">

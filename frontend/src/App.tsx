@@ -256,7 +256,7 @@ export default function App() {
     signal?: AbortSignal,
     branchTarget?: BranchTarget | null,
     parentContext?: string,
-    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string; temporary?: boolean },
+    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string; temporary?: boolean; getMode?: () => QueryMode },
   ) =>
     {
       const canvasWorkId = temporarySession?.workId ?? (

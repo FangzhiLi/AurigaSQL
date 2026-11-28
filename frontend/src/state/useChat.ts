@@ -140,7 +140,7 @@ export function useChat(dispatch: Dispatch<Action>) {
       branchFrom?: BranchFrom | null,
       canvasScope?: CanvasScope,
       signal?: AbortSignal,
-      options?: { preserveView?: boolean; canvasTone?: CanvasToneId; canvasWorkId?: string | null; pendingId?: string; temporary?: boolean },
+      options?: { preserveView?: boolean; canvasTone?: CanvasToneId; canvasWorkId?: string | null; pendingId?: string; temporary?: boolean; getMode?: () => QueryMode },
     ) => {
       const temporary = options?.temporary;
       if (temporary || signal?.reason !== CHAT_START_NAVIGATION) signal?.throwIfAborted();
@@ -161,7 +161,7 @@ export function useChat(dispatch: Dispatch<Action>) {
         databases: started.databases,
         title: query,
         createdAt: Date.now(),
-        mode,
+        mode: options?.getMode?.() ?? mode,
         canvasWorkId: options?.canvasWorkId ?? null,
         parentThreadId: branchFrom?.parentThreadId ?? null,
         parentNodeId: branchFrom?.parentNodeId ?? null,

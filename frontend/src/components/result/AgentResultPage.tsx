@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { bff, type DataSource } from "../../api/bff";
 import { conversationWorkId } from "../../lib/conversationHistory";
-import { FlowModeSwitch } from "../FlowModeSwitch";
+import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { cn } from "../../lib/cn";
 import type { Conversation } from "../../state/types";
@@ -581,30 +581,12 @@ export function AgentResultPage(props: {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 border-b border-line/80 bg-transparent px-6 py-2.5">
-          <div className="mx-auto flex w-full max-w-[1480px] items-center justify-end gap-10 xl:gap-14">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-              <FlowModeSwitch mode="agent" onModeChange={(mode) => {
-                if (mode === "workspace") props.onShowProcess();
-              }} />
-              {conv.temporary && <TemporaryChatControl active onToggle={props.onNewFlow} />}
-              {workThreads.length > 1 && (
-                <select
-                  aria-label="Current thread"
-                  value={conv.id}
-                  onChange={(event) => props.onOpen(event.target.value)}
-                  className="min-w-0 max-w-[280px] rounded-xl border border-line bg-card px-3 py-2 text-[13px] text-ink"
-                >
-                  {workThreads.map((thread) => (
-                    <option key={thread.id} value={thread.id}>
-                      {thread.parentThreadId ? (thread.canvasBranchKind === "fork" ? "Fork: " : "Follow up: ") : "Thread: "}
-                      {thread.summary || thread.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            {hasProcess && <div className={cn("flex w-auto shrink-0 justify-end gap-2", headerRailWidth)}>
+        <ChatHeader
+          onModeChange={(mode) => {
+            if (mode === "workspace") props.onShowProcess();
+          }}
+          actions={hasProcess && (
+            <div className={cn("flex w-auto shrink-0 justify-end gap-2", headerRailWidth)}>
               <IconHint label={toolsCardOpen ? "Hide steps" : "Show steps"}>
                 <button
                   onClick={() => setToolsCardOpen((v) => !v)}
@@ -633,9 +615,26 @@ export function AgentResultPage(props: {
                   {processOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
                 </button>
               </IconHint>
-            </div>}
-          </div>
-        </header>
+            </div>
+          )}
+        >
+          {conv.temporary && <TemporaryChatControl active onToggle={props.onNewFlow} />}
+          {workThreads.length > 1 && (
+            <select
+              aria-label="Current thread"
+              value={conv.id}
+              onChange={(event) => props.onOpen(event.target.value)}
+              className="min-w-0 max-w-[280px] rounded-xl border border-line bg-card px-3 py-2 text-[13px] text-ink"
+            >
+              {workThreads.map((thread) => (
+                <option key={thread.id} value={thread.id}>
+                  {thread.parentThreadId ? (thread.canvasBranchKind === "fork" ? "Fork: " : "Follow up: ") : "Thread: "}
+                  {thread.summary || thread.title}
+                </option>
+              ))}
+            </select>
+          )}
+        </ChatHeader>
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">
           <div className="mx-auto flex w-full max-w-[1480px] items-start gap-10 xl:gap-14">
