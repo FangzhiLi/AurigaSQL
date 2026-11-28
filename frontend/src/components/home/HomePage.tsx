@@ -1,35 +1,25 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { bff, type DemoGroupId, type DataSource, type TaskItem } from "../../api/bff";
 import { useModels } from "../../state/modelContext";
-import { CHAT_START_NAVIGATION, type Conversation } from "../../state/types";
+import type { Conversation, QueryMode } from "../../state/types";
 import { HomeSidebar } from "./HomeSidebar";
 import { HomeHero } from "./HomeHero";
 import { HomeComposer } from "./HomeComposer";
 import { DataSourceTabs } from "./DatabaseTabs";
 import { filterSampleTasks, QuestionCards } from "./QuestionCards";
-import type { QueryMode } from "../../state/types";
 import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
-import type { BranchTarget } from "../canvas/CanvasComposer";
-import type { CanvasToneId } from "../../lib/canvasTones";
 import { PendingChatMain } from "../result/PendingChatMain";
-import { PendingChatsContext } from "../../state/pendingChatsContext";
 
 type SourceMismatch = {
   query: string;
-  mode: QueryMode;
   selectedSource: DataSource;
   suggestedSource: DataSource;
   reason: string;
-  branchTarget?: BranchTarget | null;
-  parentContext?: string;
-  canvasTone?: CanvasToneId;
-  preserveView?: boolean;
 };
 
 type PendingChat = {
-  id?: string;
   title: string;
   database?: string;
   showChatPreview?: boolean;
@@ -50,15 +40,8 @@ export function HomePage(props: {
   onNewFlow: () => void;
   onOpen: (id: string) => void;
   onDeleteConversation: (id: string) => void;
-  onStart: (
-    source: DataSource,
-    query: string,
-    mode: QueryMode,
-    signal?: AbortSignal,
-    branchTarget?: BranchTarget | null,
-    parentContext?: string,
-    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string; temporary?: boolean; getMode?: () => QueryMode },
-  ) => Promise<void>;
+  onSubmitChat: (query: string, selectedSource: DataSource | null) => Promise<void>;
+  onStartTemporaryChat: (source: DataSource, query: string, signal: AbortSignal, getMode: () => QueryMode) => Promise<void>;
   onOpenCanvas: (source: DataSource | null) => void;
   selectedDataSource?: DataSource | null;
   selectedSourceToken?: number;
@@ -68,7 +51,6 @@ export function HomePage(props: {
   dataConnectionVersion?: number;
 }) {
   const { selectedId: modelId } = useModels();
-  const { dispatch } = useContext(PendingChatsContext)!;
   const [sources, setSources] = useState<DataSource[]>(() => props.selectedDataSource ? [props.selectedDataSource] : []);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(props.selectedDataSource?.id ?? null);
@@ -81,7 +63,7 @@ export function HomePage(props: {
   const [highlight, setHighlight] = useState(false);
   const [pendingChat, setPendingChat] = useState<PendingChat | null>(null);
   const [pendingMode, setPendingMode] = useState<QueryMode>("agent");
-  const startControllerRef = useRef<{ controller: AbortController; temporary: boolean; mode: QueryMode } | null>(null);
+  const startControllerRef = useRef<{ controller: AbortController; mode: QueryMode } | null>(null);
   const appliedSelectionTokenRef = useRef<number | undefined>(undefined);
   const busy = pendingChat !== null;
   const selectedSource = sources.find((source) => source.id === selectedSourceId && source.ready) ?? null;
@@ -111,23 +93,13 @@ export function HomePage(props: {
   }
 
   async function sourceForQuery(query: string, signal: AbortSignal): Promise<{ source: DataSource; mismatch: SourceMismatch | null }> {
-    const matching = new AbortController();
-    const cancelMatching = () => {
-      if (signal.reason !== CHAT_START_NAVIGATION) matching.abort(signal.reason);
-    };
-    if (signal.aborted) cancelMatching();
-    else signal.addEventListener("abort", cancelMatching, { once: true });
     let resolved: Awaited<ReturnType<typeof bff.resolveDataSource>>;
     try {
-      resolved = await bff.resolveDataSource(query, modelId, matching.signal, props.temporaryChat);
+      resolved = await bff.resolveDataSource(query, modelId, signal, true);
     } catch (error) {
-      if (matching.signal.aborted) throw error;
-      if (selectedSource) {
-        return { source: selectedSource, mismatch: null };
-      }
+      if (signal.aborted) throw error;
+      if (selectedSource) return { source: selectedSource, mismatch: null };
       throw new Error(AUTO_MATCH_MANUAL_SELECT_HINT);
-    } finally {
-      signal.removeEventListener("abort", cancelMatching);
     }
     if (selectedSource) {
       if (resolved.source.id !== selectedSource.id) {
@@ -135,7 +107,6 @@ export function HomePage(props: {
           source: selectedSource,
           mismatch: {
             query,
-            mode: "agent",
             selectedSource,
             suggestedSource: resolved.source,
             reason: resolved.reason,
@@ -147,49 +118,23 @@ export function HomePage(props: {
     return { source: resolved.source, mismatch: null };
   }
 
-  async function startWithSource(
-    source: DataSource,
-    query: string,
-    mode: QueryMode,
-    signal?: AbortSignal,
-    branchTarget?: BranchTarget | null,
-    parentContext?: string,
-    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string },
-  ) {
-    if (!signal?.aborted) setSourceMismatch(null);
-    const pending = startControllerRef.current;
-    await props.onStart(source, query, mode, signal, branchTarget, parentContext, {
-      ...options,
-      temporary: props.temporaryChat,
-      getMode: pending?.temporary && pending.controller.signal === signal ? () => pending.mode : undefined,
-    });
-  }
-
   async function runPendingStart(
     pending: PendingChat,
-    start: (signal: AbortSignal, pendingId: string | undefined) => Promise<void>,
+    start: (startup: { controller: AbortController; mode: QueryMode }) => Promise<void>,
   ) {
     if (startControllerRef.current) return;
-    const controller = new AbortController();
-    const temporary = props.temporaryChat;
-    const id = temporary ? undefined : crypto.randomUUID();
-    startControllerRef.current = { controller, temporary, mode: "agent" };
+    const startup = { controller: new AbortController(), mode: "agent" as QueryMode };
+    const { controller } = startup;
+    startControllerRef.current = startup;
     setPendingMode("agent");
-    setPendingChat({ ...pending, id });
-    if (id) {
-      dispatch({ type: "PENDING_CHAT_STARTED", chat: { id, title: pending.title, database: pending.database, createdAt: Date.now() } });
-    }
+    setPendingChat(pending);
     setHint(null);
     try {
-      await start(controller.signal, id);
+      await start(startup);
     } catch (error) {
       if (!controller.signal.aborted) setHint(errorMessage(error));
-      else if (!temporary && controller.signal.reason === CHAT_START_NAVIGATION) {
-        toast.error(errorMessage(error), { description: pending.title });
-      }
     } finally {
-      if (id) dispatch({ type: "PENDING_CHAT_FINISHED", id });
-      if (startControllerRef.current?.controller === controller) {
+      if (startControllerRef.current === startup) {
         startControllerRef.current = null;
         setPendingChat(null);
       }
@@ -198,16 +143,10 @@ export function HomePage(props: {
 
   async function startPendingMismatch(source: DataSource) {
     if (!sourceMismatch) return;
-    await runPendingStart({ title: sourceMismatch.query, database: source.display_name }, async (signal, pendingId) => {
-      await startWithSource(
-        source,
-        sourceMismatch.query,
-        sourceMismatch.mode,
-        signal,
-        sourceMismatch.branchTarget ?? null,
-        sourceMismatch.parentContext,
-        { preserveView: sourceMismatch.preserveView, canvasTone: sourceMismatch.canvasTone, pendingId },
-      );
+    await runPendingStart({ title: sourceMismatch.query, database: source.display_name }, async (startup) => {
+      const { signal } = startup.controller;
+      setSourceMismatch(null);
+      await props.onStartTemporaryChat(source, sourceMismatch.query, signal, () => startup.mode);
       if (!signal.aborted) setSelectedSourceId(source.id);
     });
   }
@@ -249,7 +188,7 @@ export function HomePage(props: {
 
   useEffect(() => () => {
     const pending = startControllerRef.current;
-    pending?.controller.abort(pending.temporary ? undefined : CHAT_START_NAVIGATION);
+    pending?.controller.abort();
     startControllerRef.current = null;
   }, []);
 
@@ -278,38 +217,32 @@ export function HomePage(props: {
       return;
     }
 
+    if (!props.temporaryChat) {
+      await props.onSubmitChat(query, selectedSource);
+      return;
+    }
+
     const pending = {
       title: query,
       database: selectedSource?.display_name,
       showChatPreview: !selectedSource,
     };
-    await runPendingStart(pending, async (signal, pendingId) => {
+    await runPendingStart(pending, async (startup) => {
+      const { signal } = startup.controller;
       const { source, mismatch } = await sourceForQuery(query, signal);
-      if (signal.aborted && signal.reason !== CHAT_START_NAVIGATION) return;
+      if (signal.aborted) return;
       if (mismatch) {
-        if (signal.aborted) {
-          toast.error("Confirm the data source before sending this question again", { description: query });
-        } else {
-          setSourceMismatch(mismatch);
-        }
+        setSourceMismatch(mismatch);
         return;
       }
-      if (pendingId) dispatch({ type: "PENDING_CHAT_DATABASE", id: pendingId, database: source.display_name });
-      if (!signal.aborted) setPendingChat({ ...pending, id: pendingId, database: source.display_name });
-      await startWithSource(source, query, "agent", signal, undefined, undefined, { pendingId });
+      setSourceMismatch(null);
+      setPendingChat({ ...pending, database: source.display_name });
+      await props.onStartTemporaryChat(source, query, signal, () => startup.mode);
     });
   }
 
   function handlePauseStart() {
     startControllerRef.current?.controller.abort();
-    startControllerRef.current = null;
-    if (pendingChat?.id) dispatch({ type: "PENDING_CHAT_FINISHED", id: pendingChat.id });
-    setPendingChat(null);
-  }
-
-  function leavePendingStart() {
-    const pending = startControllerRef.current;
-    pending?.controller.abort(pending.temporary ? undefined : CHAT_START_NAVIGATION);
     startControllerRef.current = null;
     setPendingChat(null);
   }
@@ -338,19 +271,19 @@ export function HomePage(props: {
 
   function handleModeChange(mode: QueryMode) {
     const pending = startControllerRef.current;
-    if (pending?.temporary) {
+    if (pending) {
       pending.mode = mode;
       setPendingMode(mode);
       return;
     }
     if (mode !== "workspace") return;
-    leavePendingStart();
+    handlePauseStart();
     props.onOpenCanvas(selectedSource);
   }
 
   function toggleTemporaryChat() {
     if (props.temporaryChat) {
-      leavePendingStart();
+      handlePauseStart();
       setDraft("");
     }
     setHint(null);
@@ -362,11 +295,10 @@ export function HomePage(props: {
     <div className="app-shell-bg flex h-screen w-screen overflow-hidden text-ink">
       <HomeSidebar
         conversations={props.conversations}
-        pendingChat={props.temporaryChat ? null : pendingChat}
         activeSection="chat"
         activeConversationId={props.activeId}
         onNewFlow={() => {
-          leavePendingStart();
+          handlePauseStart();
           setDraft("");
           props.onNewFlow();
         }}

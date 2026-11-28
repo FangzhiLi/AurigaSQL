@@ -2,7 +2,7 @@ import { useCallback, useRef, type Dispatch } from "react";
 import { bff } from "../api/bff";
 import type { EventStreamHandle } from "../api/eventStream";
 import { openTaskStream } from "../api/eventSocket";
-import { CHAT_START_NAVIGATION, type Action, type CanvasScope, type QueryMode } from "./types";
+import type { Action, CanvasScope, QueryMode } from "./types";
 import type { DataSource } from "../api/bff";
 import type { CanvasToneId } from "../lib/canvasTones";
 
@@ -140,22 +140,24 @@ export function useChat(dispatch: Dispatch<Action>) {
       branchFrom?: BranchFrom | null,
       canvasScope?: CanvasScope,
       signal?: AbortSignal,
-      options?: { preserveView?: boolean; canvasTone?: CanvasToneId; canvasWorkId?: string | null; pendingId?: string; temporary?: boolean; getMode?: () => QueryMode },
+      options?: { preserveView?: boolean; canvasTone?: CanvasToneId; canvasWorkId?: string | null; taskId?: string; temporary?: boolean; getMode?: () => QueryMode },
     ) => {
       const temporary = options?.temporary;
-      if (temporary || signal?.reason !== CHAT_START_NAVIGATION) signal?.throwIfAborted();
+      signal?.throwIfAborted();
       // Receive the task ID even if the caller leaves during creation.
       const started = temporary
         ? await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null, undefined, true)
-        : await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null);
-      const background = !temporary && signal?.aborted && signal.reason === CHAT_START_NAVIGATION;
-      if (signal?.aborted && !background) {
+        : options?.taskId
+          ? await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null, undefined, undefined, options.taskId)
+          : await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null);
+      if (signal?.aborted) {
         await bff.cleanup(started.task_id);
         return;
       }
       dispatch({
         type: "CONVERSATION_STARTED",
         id: started.task_id,
+        provisionalId: options?.taskId,
         source: started.source,
         database: started.database,
         databases: started.databases,
@@ -169,9 +171,7 @@ export function useChat(dispatch: Dispatch<Action>) {
         canvasTone: options?.canvasTone,
         canvasScope,
         preserveView: options?.preserveView,
-        background,
         temporary,
-        pendingId: options?.pendingId,
       });
       sendMessage(started.task_id, query, model);
       if (temporary) return;

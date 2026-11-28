@@ -1,5 +1,5 @@
-import { useContext, useMemo } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { useMemo } from "react";
+import { Trash2 } from "lucide-react";
 import { buildHistoryItems } from "../../lib/conversationHistory";
 import { useHistoryIconStyle } from "../../lib/historyIcons";
 import { HistoryAvatar } from "../home/HistoryAvatar";
@@ -7,7 +7,6 @@ import { cn } from "../../lib/cn";
 import { inferDataEngine } from "../../lib/databaseEngine";
 import type { Conversation, ConversationStatus } from "../../state/types";
 import { DialectIcon } from "../home/DialectIcon";
-import { PendingChatsContext } from "../../state/pendingChatsContext";
 
 type CanvasWork = {
   id: string;
@@ -72,7 +71,6 @@ export function CanvasRail(props: {
   onSelectThread: (id: string) => void;
   onDeleteThread?: (id: string) => void;
 }) {
-  const pendingChats = useContext(PendingChatsContext)?.chats ?? [];
   const iconStyle = useHistoryIconStyle();
   const works = useMemo<CanvasWork[]>(() => {
     return buildHistoryItems(props.conversations).map((item) => ({
@@ -86,12 +84,12 @@ export function CanvasRail(props: {
   const stats = summarizeThreads(works);
   const activeWork = works.find((work) => work.conversations.some((c) => c.id === props.activeId)) ?? null;
   const headline = useMemo(() => {
-    if (stats.running + pendingChats.length > 0) return `${stats.running + pendingChats.length} running`;
+    if (stats.running > 0) return `${stats.running} running`;
     if (stats.waiting > 0) return `${stats.waiting} needs input`;
     if (stats.done > 0) return `${stats.done} done`;
     if (stats.error > 0) return `${stats.error} errors`;
     return `${stats.total} threads`;
-  }, [pendingChats.length, stats.done, stats.error, stats.running, stats.total, stats.waiting]);
+  }, [stats.done, stats.error, stats.running, stats.total, stats.waiting]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -110,16 +108,7 @@ export function CanvasRail(props: {
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <section>
           <div className="flex flex-col gap-2">
-            {pendingChats.map((pending) => (
-              <div key={pending.id} role="status" className="rounded-2xl px-3 py-3">
-                <div className="flex items-center gap-2.5 text-[13px] text-ink">
-                  <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent motion-safe:animate-spin" />
-                  <span className="truncate">{pending.title}</span>
-                </div>
-                <p className="mt-1 truncate text-[11px] text-faint">{pending.database ?? "Choosing a database…"}</p>
-              </div>
-            ))}
-            {works.length === 0 && pendingChats.length === 0 && <p className="px-1 text-[12px] text-faint">No threads yet.</p>}
+            {works.length === 0 && <p className="px-1 text-[12px] text-faint">No threads yet.</p>}
             {works.map((work) => {
               const c = work.primary;
               const active = work.conversations.some((conversation) => conversation.id === props.activeId);
@@ -133,6 +122,7 @@ export function CanvasRail(props: {
                   )}
                 >
                   <button
+                    aria-current={active ? "true" : undefined}
                     onClick={() => props.onSelectThread(work.latest.id)}
                     className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                   >
@@ -160,7 +150,7 @@ export function CanvasRail(props: {
                     </span>
                     <span className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-faint">
                       <DialectIcon dialect={c.source?.engine ?? inferDataEngine(c.database)} className="h-3 w-3" />
-                      <span className="truncate">{c.database}</span>
+                      <span className="truncate">{c.database || (c.status === "error" ? "Could not start" : "Choosing a database…")}</span>
                       {work.conversations.length > 1 && <span className="shrink-0">· {work.conversations.length} runs</span>}
                     </span>
                   </span>

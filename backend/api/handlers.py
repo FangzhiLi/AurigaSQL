@@ -74,6 +74,7 @@ from api.schemas import (
 
 logger = logging.getLogger(__name__)
 AGENT_RUNTIME = DbAgentRuntime()
+_STARTING_FREECHAT_IDS: set[str] = set()
 
 
 LOCAL_FILE_IMPORT_DIR = CONFIG_DIR / "imported_databases"
@@ -1393,30 +1394,36 @@ async def freechat_start(req: FreechatStartRequest):
     """Create a product chat session over a selected demo data source."""
     if req.temporary and not settings.temporary_chat_enabled:
         raise HTTPException(403, "Temporary Chat is disabled.")
-    task_id = f"freechat_{uuid.uuid4().hex[:12]}"
+    task_id = str(req.task_id) if req.task_id else f"freechat_{uuid.uuid4().hex[:12]}"
     try:
         source = resolve_data_source(req.source_id)
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {req.source_id}") from None
     if not source.ready:
         raise HTTPException(409, source.reason or f"Data source is not ready: {source.id}")
+    if task_id in _STARTING_FREECHAT_IDS or AGENT_RUNTIME.has_session(task_id):
+        raise HTTPException(409, "A chat with this ID already exists.")
+    _STARTING_FREECHAT_IDS.add(task_id)
     try:
-        data_session = await asyncio.to_thread(create_data_session, source, task_id, temporary=req.temporary)
-    except Exception as exc:
-        raise HTTPException(500, f"Failed to initialize data source session: {exc}") from exc
+        try:
+            data_session = await asyncio.to_thread(create_data_session, source, task_id, temporary=req.temporary)
+        except Exception as exc:
+            raise HTTPException(500, f"Failed to initialize data source session: {exc}") from exc
 
-    try:
-        await AGENT_RUNTIME.init_session(
-            task_id=task_id,
-            data_session=data_session,
-            user_query=req.query,
-            model=req.model,
-            parent_context=req.parent_context,
-            temporary=req.temporary,
-        )
-    except Exception:
-        await asyncio.to_thread(cleanup_data_session, data_session)
-        raise
+        try:
+            await AGENT_RUNTIME.init_session(
+                task_id=task_id,
+                data_session=data_session,
+                user_query=req.query,
+                model=req.model,
+                parent_context=req.parent_context,
+                temporary=req.temporary,
+            )
+        except Exception:
+            await asyncio.to_thread(cleanup_data_session, data_session)
+            raise
+    finally:
+        _STARTING_FREECHAT_IDS.remove(task_id)
 
     return {
         "task_id": task_id,
