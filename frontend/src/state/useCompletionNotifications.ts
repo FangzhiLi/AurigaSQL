@@ -34,6 +34,7 @@ export function collectNotices(
 ): ChatNotice[] {
   const notices: ChatNotice[] = [];
   for (const conversation of conversations) {
+    if (conversation.temporary) continue;
     const was = before.get(conversation.id);
     if (!was || !RUNNING.includes(was) || RUNNING.includes(conversation.status)) continue;
     if (!windowHidden && isOnScreen(conversation)) continue;

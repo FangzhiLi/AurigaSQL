@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from urllib.parse import unquote, unquote_plus, urlparse
 
 from dbagent.agents.dbtools import DBType
@@ -10,12 +11,12 @@ from .models import AgentRunConfig, DataSourceSession
 from .sql_utils import ensure_readonly_sql, format_rows
 
 
-def create_session(source: DataSource, task_id: str) -> DataSourceSession:
+def create_session(source: DataSource, task_id: str, *, workspace_dir: Path | None = None) -> DataSourceSession:
     if source.source_type != "user_connection":
         raise ValueError(f"MySQL source must be a user connection: {source.id}")
     if not source.dsn:
         raise ValueError(f"MySQL user connection has no DSN: {source.id}")
-    workspace_dir = LOGS_DIR / "data_source_sessions" / task_id
+    workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     return DataSourceSession(
         task_id=task_id,

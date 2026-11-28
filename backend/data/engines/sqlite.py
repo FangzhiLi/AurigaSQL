@@ -35,10 +35,10 @@ def _load_knowledge(source: DataSource) -> tuple[list[dict] | None, dict[str, st
     return kb_entries, column_meanings
 
 
-def create_session(source: DataSource, task_id: str) -> DataSourceSession:
+def create_session(source: DataSource, task_id: str, *, workspace_dir: Path | None = None) -> DataSourceSession:
     if source.db_path is None or not source.db_path.exists():
         raise FileNotFoundError(f"SQLite database file not found for source {source.id}: {source.db_path}")
-    workspace_dir = LOGS_DIR / "data_source_sessions" / task_id
+    workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     db_path = workspace_dir / source.db_path.name
     shutil.copy2(source.db_path, db_path)

@@ -524,6 +524,12 @@ const LOCAL_MODEL_SETUP_TIMEOUT_MS = 120000;
 
 export const bff = {
   base: BFF_BASE,
+  temporaryChatEnabled: () =>
+    jsonFetch("/health", { cache: "no-store", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, (value) => {
+      const health = expectRecord(value, "health response");
+      return health.features !== undefined
+        && expectRecord(health.features, "health features").temporary_chat === true;
+    }),
   dataSources: () => jsonFetch("/data-sources", { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseDataSourcesResponse),
   demoDataSources: () => jsonFetch("/data-sources/demo", { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseDataSourcesResponse),
   demoConnections: () =>
@@ -623,16 +629,17 @@ export const bff = {
   }) => jsonFetch("/llm/configs/test", { json: payload, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseConnectionTestResponse),
   tasks: (limit = 200) =>
     jsonFetch(`/tasks?limit=${limit}`, { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseTasksResponse),
-  resolveDataSource: (query: string, model?: string | null, signal?: AbortSignal) =>
-    jsonFetch("/data-sources/resolve", { json: { query, model }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseResolveDataSourceResponse),
+  resolveDataSource: (query: string, model?: string | null, signal?: AbortSignal, temporary?: boolean) =>
+    jsonFetch("/data-sources/resolve", { json: { query, model, ...(temporary ? { temporary: true } : {}) }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseResolveDataSourceResponse),
   startFreechat: (
     source_id: string,
     query: string,
     model?: string | null,
     parent_context?: string | null,
     signal?: AbortSignal,
+    temporary?: boolean,
   ) =>
-    jsonFetch("/freechat/start", { json: { source_id, query, model, parent_context }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseStartFreechatResponse),
+    jsonFetch("/freechat/start", { json: { source_id, query, model, parent_context, ...(temporary ? { temporary: true } : {}) }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseStartFreechatResponse),
   turn: (task_id: string, message: string, mode = "a-interact", model?: string | null) =>
     jsonFetch("/turn", { json: { task_id, message, mode, model }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseTurnResponse),
   answerUser: (task_id: string, answer: string) =>
@@ -640,7 +647,7 @@ export const bff = {
   cancel: (task_id: string) =>
     jsonFetch("/cancel", { json: { task_id }, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseStatusResponse),
   session: (task_id: string) =>
-    jsonFetch(`/session/${encodeURIComponent(task_id)}`, { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseSessionSnapshot),
+    jsonFetch(`/session/${encodeURIComponent(task_id)}`, { method: "GET", cache: "no-store", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseSessionSnapshot),
   summaryTitle: (text: string) =>
     jsonFetch("/title", { json: { text }, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseTitleResponse),
   analyze: (question: string, sql: string, result: string, model?: string | null) =>
@@ -649,6 +656,6 @@ export const bff = {
     jsonFetch("/branch/answer", { json: { question, parent_context, model }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseBranchAnswerResponse),
   visualize: (question: string, sql: string, result: string, prompt: string) =>
     jsonFetch("/visualize", { json: { question, sql, result, prompt }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseVisualizationResponse),
-  cleanup: (task_id: string) =>
-    jsonFetch(`/cleanup/${encodeURIComponent(task_id)}`, { method: "POST", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseStatusResponse),
+  cleanup: (task_id: string, keepalive?: boolean) =>
+    jsonFetch(`/cleanup/${encodeURIComponent(task_id)}`, { method: "POST", keepalive, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseStatusResponse),
 };

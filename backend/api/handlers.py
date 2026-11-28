@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
 from runtime.runtime import DbAgentRuntime
@@ -654,26 +654,38 @@ def _call_llm_for_selected_model(
     model: Optional[str],
     temperature: float,
     max_tokens: int,
+    *,
+    temporary: bool = False,
 ) -> str:
     """Call LiteLLM using the selected frontend model id when provided."""
     import litellm
 
+    if not model and not temporary:
+        router_model = settings.db_router_model or settings.user_sim_model
+        return call_llm(messages, router_model, temperature, max_tokens)
+
+    kwargs = dict(
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        num_retries=5,
+        timeout=1500,
+    )
     if model:
         spec = get_spec(model)
-        kwargs = dict(
-            model=spec.litellm_model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            num_retries=5,
-            timeout=1500,
-        )
+        kwargs["model"] = spec.litellm_model
         kwargs.update(resolve_credentials(spec))
-        resp = litellm.completion(**kwargs)
-        return resp.choices[0].message.content.strip()
-
-    router_model = settings.db_router_model or settings.user_sim_model
-    return call_llm(messages, router_model, temperature, max_tokens)
+    else:
+        kwargs["model"] = settings.db_router_model or settings.user_sim_model
+        if settings.litellm_api_base:
+            kwargs["api_base"] = settings.litellm_api_base
+        if settings.litellm_api_key:
+            kwargs["api_key"] = settings.litellm_api_key
+    if temporary:
+        kwargs["no-log"] = True
+        kwargs["caching"] = False
+    resp = litellm.completion(**kwargs)
+    return resp.choices[0].message.content.strip()
 
 
 def _extract_json_object(text: str) -> dict[str, Any]:
@@ -903,7 +915,12 @@ def _test_profile_connection(model: Optional[str], api_key: Optional[str], api_b
 
 
 async def health():
-    return {"status": "ok", "agent_runtime": "dbagent", "services": {}}
+    return {
+        "status": "ok",
+        "agent_runtime": "dbagent",
+        "services": {},
+        "features": {"temporary_chat": settings.temporary_chat_enabled},
+    }
 
 
 async def models():
@@ -1062,6 +1079,8 @@ async def demo_data_sources():
 
 async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     """Pick the most relevant connected data source for a free-form question."""
+    if req.temporary and not settings.temporary_chat_enabled:
+        raise HTTPException(403, "Temporary Chat is disabled.")
     query = (req.query or "").strip()
     if not query:
         raise HTTPException(400, "query is required")
@@ -1100,6 +1119,7 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
                 req.model,
                 0.0,
                 160,
+                temporary=req.temporary,
             ),
             timeout=20,
         )
@@ -1112,7 +1132,8 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
                 "source": chosen.to_public_dict(),
                 "reason": reason or "Matched automatically from the question.",
             }
-        logger.warning("data source resolve returned invalid source_id=%r raw=%r", source_id, raw)
+        if not req.temporary:
+            logger.warning("data source resolve returned invalid source_id=%r raw=%r", source_id, raw)
         keyword_source, keyword_reason = _keyword_route_data_source(query, sources)
         if keyword_source:
             return {
@@ -1132,7 +1153,10 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("data source resolve failed: %s", exc)
+        if req.temporary:
+            logger.warning("temporary chat data source resolve failed: %s", type(exc).__name__)
+        else:
+            logger.warning("data source resolve failed: %s", exc)
         keyword_source, keyword_reason = _keyword_route_data_source(query, sources)
         if keyword_source:
             return {
@@ -1367,6 +1391,8 @@ async def tasks(limit: int = 200):
 
 async def freechat_start(req: FreechatStartRequest):
     """Create a product chat session over a selected demo data source."""
+    if req.temporary and not settings.temporary_chat_enabled:
+        raise HTTPException(403, "Temporary Chat is disabled.")
     task_id = f"freechat_{uuid.uuid4().hex[:12]}"
     try:
         source = resolve_data_source(req.source_id)
@@ -1375,7 +1401,7 @@ async def freechat_start(req: FreechatStartRequest):
     if not source.ready:
         raise HTTPException(409, source.reason or f"Data source is not ready: {source.id}")
     try:
-        data_session = await asyncio.to_thread(create_data_session, source, task_id)
+        data_session = await asyncio.to_thread(create_data_session, source, task_id, temporary=req.temporary)
     except Exception as exc:
         raise HTTPException(500, f"Failed to initialize data source session: {exc}") from exc
 
@@ -1386,6 +1412,7 @@ async def freechat_start(req: FreechatStartRequest):
             user_query=req.query,
             model=req.model,
             parent_context=req.parent_context,
+            temporary=req.temporary,
         )
     except Exception:
         await asyncio.to_thread(cleanup_data_session, data_session)
@@ -1655,7 +1682,7 @@ async def events_proxy(task_id: str, request: Request):
             AGENT_RUNTIME.event_bus.unsubscribe(task_id, q)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store",
         "X-Accel-Buffering": "no",
     })
 
@@ -1753,8 +1780,9 @@ async def events_socket(websocket: WebSocket):
             stop(task_id)
 
 
-async def session_snapshot(task_id: str):
+async def session_snapshot(task_id: str, response: Response):
     try:
+        response.headers["Cache-Control"] = "no-store"
         return AGENT_RUNTIME.session_response(task_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from None

@@ -13,11 +13,13 @@ class FreechatStartRequest(BaseModel):
     query: str
     model: Optional[str] = None
     parent_context: Optional[str] = None
+    temporary: bool = False
 
 
 class DataSourceResolveRequest(BaseModel):
     query: str
     model: Optional[str] = None
+    temporary: bool = False
 
 
 class TurnRequest(BaseModel):

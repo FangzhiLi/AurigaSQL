@@ -22,6 +22,7 @@ import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
 import { CanvasSchemaPanel } from "./CanvasSchemaPanel";
 import { FlowModeSwitch } from "../FlowModeSwitch";
+import { TemporaryChatControl } from "../TemporaryChatControl";
 import { DialectIcon, dialectLabel } from "../home/DialectIcon";
 import { buildNodes } from "../../lib/buildNodes";
 import type { ThreadNode } from "../../lib/buildNodes";
@@ -365,6 +366,8 @@ function CanvasInner(props: {
   onStartOverWorkspace?: () => void;
   workspaceResetToken?: number;
   onShowChat: () => void;
+  temporaryChat?: boolean;
+  onToggleTemporaryChat?: () => void;
   onSelectConversation: (id: string) => void;
   embedded?: boolean;
   hideModeSwitch?: boolean;
@@ -1570,6 +1573,9 @@ function CanvasInner(props: {
                     if (mode === "agent") props.onShowChat();
                   }}
                 />
+                {props.onToggleTemporaryChat && (
+                  <TemporaryChatControl active={props.temporaryChat ?? false} onToggle={props.onToggleTemporaryChat} />
+                )}
                 {selectedDataSource && (
                   <button
                     type="button"

@@ -17,6 +17,7 @@ export type CanvasBranchKind = "follow_up" | "fork";
 
 export type Conversation = {
   id: string; // backend task_id
+  temporary?: boolean;
   source?: DataSource;
   database: string;
   databases: string[];
@@ -96,6 +97,7 @@ export type Action =
       canvasScope?: CanvasScope;
       preserveView?: boolean;
       background?: boolean;
+      temporary?: boolean;
       pendingId?: string;
     }
   | {
