@@ -584,12 +584,11 @@ export function AgentResultPage(props: {
         <header className="flex shrink-0 border-b border-line/80 bg-transparent px-6 py-2.5">
           <div className="mx-auto flex w-full max-w-[1480px] items-center justify-end gap-10 xl:gap-14">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-              {conv.temporary
-                ? <TemporaryChatControl active onToggle={props.onNewFlow} />
-                : <FlowModeSwitch mode="agent" onModeChange={(mode) => {
-                    if (mode === "workspace") props.onShowProcess();
-                  }} />}
-              {!conv.temporary && workThreads.length > 1 && (
+              <FlowModeSwitch mode="agent" onModeChange={(mode) => {
+                if (mode === "workspace") props.onShowProcess();
+              }} />
+              {conv.temporary && <TemporaryChatControl active onToggle={props.onNewFlow} />}
+              {workThreads.length > 1 && (
                 <select
                   aria-label="Current thread"
                   value={conv.id}

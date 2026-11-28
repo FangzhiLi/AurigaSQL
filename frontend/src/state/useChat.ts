@@ -143,13 +143,10 @@ export function useChat(dispatch: Dispatch<Action>) {
       options?: { preserveView?: boolean; canvasTone?: CanvasToneId; canvasWorkId?: string | null; pendingId?: string; temporary?: boolean },
     ) => {
       const temporary = options?.temporary;
-      if (temporary && (mode !== "agent" || branchFrom)) {
-        throw new Error("Temporary Chat is available for new chats in Chat mode.");
-      }
       if (temporary || signal?.reason !== CHAT_START_NAVIGATION) signal?.throwIfAborted();
       // Receive the task ID even if the caller leaves during creation.
       const started = temporary
-        ? await bff.startFreechat(source.id, query, model, null, undefined, true)
+        ? await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null, undefined, true)
         : await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null);
       const background = !temporary && signal?.aborted && signal.reason === CHAT_START_NAVIGATION;
       if (signal?.aborted && !background) {

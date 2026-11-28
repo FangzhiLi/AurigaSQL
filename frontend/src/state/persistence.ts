@@ -164,7 +164,7 @@ export function loadAppState(): AppState {
   }
 }
 
-export function saveAppState(state: AppState) {
+export function saveAppState(state: AppState, temporaryMode = false) {
   if (typeof window === "undefined") return;
   try {
     const temporaryIds = new Set(
@@ -173,7 +173,8 @@ export function saveAppState(state: AppState) {
     const temporaryIsActive = state.activeId !== null && temporaryIds.has(state.activeId);
     const payload: PersistedState = {
       ...state,
-      view: temporaryIsActive ? "home" : state.view,
+      view: temporaryMode || temporaryIsActive ? "home" : state.view,
+      entryMode: temporaryMode ? "agent" : state.entryMode,
       activeId: temporaryIsActive ? null : state.activeId,
       answerTarget: state.answerTarget !== null && temporaryIds.has(state.answerTarget) ? null : state.answerTarget,
       pendingChats: [],

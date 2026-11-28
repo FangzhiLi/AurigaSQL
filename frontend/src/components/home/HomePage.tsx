@@ -333,7 +333,7 @@ export function HomePage(props: {
   }
 
   function handleModeChange(mode: QueryMode) {
-    if (mode !== "workspace" || props.temporaryChat) return;
+    if (mode !== "workspace") return;
     leavePendingStart();
     props.onOpenCanvas(selectedSource);
   }
@@ -379,7 +379,7 @@ export function HomePage(props: {
       ) : (
         <main className="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8 lg:px-12">
           <div className="-ml-3 flex flex-wrap items-center gap-3 sm:-ml-4">
-            {!props.temporaryChat && <FlowModeSwitch mode="agent" onModeChange={handleModeChange} />}
+            <FlowModeSwitch mode="agent" onModeChange={handleModeChange} />
             <TemporaryChatControl active={props.temporaryChat} onToggle={toggleTemporaryChat} disabled={busy} />
           </div>
           <div className="mx-auto flex w-full max-w-4xl flex-col pt-3 sm:pt-5">

@@ -23,7 +23,8 @@ describe("temporary chat", () => {
     });
     const open = reducer(saved, {
       type: "CONVERSATION_STARTED", id: "temporary-id", title: "Temporary question", mode: "agent",
-      database: "temporary-database", databases: ["temporary-database"], createdAt: 2, temporary: true,
+      database: "temporary-database", databases: ["temporary-database"], createdAt: 2,
+      temporary: true, canvasWorkId: "temporary-work",
     });
     const completed = reducer(open, { type: "TURN_DONE", id: "temporary-id" });
 
@@ -31,9 +32,24 @@ describe("temporary chat", () => {
     expect(buildHistoryItems(completed.conversations).map((item) => item.primary.id)).toEqual(["saved-id"]);
     expect(collectNotices(new Map([["temporary-id", "starting"]]), completed.conversations, () => false, true)).toEqual([]);
 
-    saveAppState(completed);
+    const canvas = reducer(completed, { type: "SET_VIEW", view: "canvas" });
+    const fork = reducer(canvas, {
+      type: "CONVERSATION_STARTED", id: "temporary-fork", title: "Temporary fork", mode: "workspace",
+      database: "temporary-database", databases: ["temporary-database"], createdAt: 3,
+      temporary: true, canvasWorkId: "temporary-work", parentThreadId: "temporary-id",
+    });
+    expect(fork).toMatchObject({
+      view: "canvas", activeId: "temporary-fork", canvasDb: saved.canvasDb,
+      currentCanvasWorkId: saved.currentCanvasWorkId,
+    });
+    expect(fork.conversations.filter((conversation) => conversation.temporary)
+      .map((conversation) => conversation.canvasWorkId)).toEqual(["temporary-work", "temporary-work"]);
+    const backToChat = reducer(fork, { type: "OPEN_CONVERSATION", id: "temporary-id", view: "result" });
+    expect(backToChat).toMatchObject({ view: "result", activeId: "temporary-id" });
+
+    saveAppState(fork, true);
     const serialized = db.get("aurigasql.app-state.v1")!;
-    expect(serialized).not.toMatch(/temporary-id|Temporary question|temporary-database/);
+    expect(serialized).not.toMatch(/temporary-id|Temporary question|temporary-database|temporary-work|temporary-fork/);
     expect(loadAppState().conversations.map((conversation) => conversation.id)).toEqual(["saved-id"]);
 
     const exited = reducer(completed, { type: "DELETE_CONVERSATION", id: "temporary-id" });
