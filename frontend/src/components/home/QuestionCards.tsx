@@ -10,17 +10,20 @@ export function filterSampleTasks(
   if (!selectedSource) {
     return { tasks, filteredBySourceName: null };
   }
-  const matching = tasks.filter((task) => task.source_id === selectedSource.id);
-  if (matching.length > 0) {
-    return { tasks: matching, filteredBySourceName: selectedSource.display_name };
-  }
-  return { tasks, filteredBySourceName: null };
+  // No fallback to other databases: picking one of their questions would switch the data source away.
+  return {
+    tasks: tasks.filter((task) => task.source_id === selectedSource.id),
+    filteredBySourceName: selectedSource.display_name,
+  };
 }
 
 export function QuestionCards(props: {
   tasks: TaskItem[];
   sources?: DataSource[];
   filteredBySourceName?: string | null;
+  /** True when no ready data source is connected, so there is nothing to sample from. */
+  noDataConnected?: boolean;
+  onConnectData?: () => void;
   onPick: (t: TaskItem) => void;
 }) {
   const [batchIndex, setBatchIndex] = useState(0);
@@ -40,7 +43,37 @@ export function QuestionCards(props: {
     setBatchIndex(0);
   }, [taskSignature]);
 
-  if (shown.length === 0) return null;
+  if (shown.length === 0) {
+    if (props.noDataConnected) {
+      return (
+        <section className="w-full" aria-label="Sample questions">
+          <p className="text-[12px] text-faint">
+            {props.onConnectData ? (
+              <button
+                type="button"
+                onClick={props.onConnectData}
+                className="font-medium text-accent underline-offset-2 transition hover:underline"
+              >
+                Connect a demo dataset
+              </button>
+            ) : (
+              "Connect a demo dataset"
+            )}{" "}
+            to see sample questions.
+          </p>
+        </section>
+      );
+    }
+    if (!props.filteredBySourceName) return null;
+    return (
+      <section className="w-full" aria-label="Sample questions">
+        <p className="text-[12px] text-faint">
+          No sample questions for <span className="font-medium text-muted">{props.filteredBySourceName}</span> yet.
+          Switch to Auto to browse questions from all connected databases.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section className="w-full" aria-label="Sample questions">
@@ -81,7 +114,7 @@ export function QuestionCards(props: {
               onClick={() => props.onPick(t)}
               className="group flex h-full flex-col justify-between gap-2 rounded-[18px] border border-line/75 bg-card/65 px-4 py-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-accent/45 hover:bg-card hover:shadow-sm"
             >
-              <div className="space-y-1.5">
+              <div className="space-y-1.5" title={t.amb_user_query}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line/70 bg-surface/70 px-2 py-0.5 text-[11px] font-medium text-muted">
                     <DialectIcon dialect={dialect} className="h-3 w-3 shrink-0" />

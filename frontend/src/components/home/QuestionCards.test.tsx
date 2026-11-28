@@ -56,11 +56,32 @@ describe("filterSampleTasks", () => {
     });
   });
 
-  it("falls back to all tasks when a selected custom source has no sample tasks", () => {
+  it("returns no tasks (instead of other databases') when the selected source has no samples", () => {
     expect(filterSampleTasks(tasks, custom)).toEqual({
-      tasks,
-      filteredBySourceName: null,
+      tasks: [],
+      filteredBySourceName: "Demo Postgres",
     });
+  });
+
+  it("shows an empty hint for a selected source without samples", () => {
+    const html = renderToStaticMarkup(
+      <QuestionCards tasks={[]} sources={[custom]} filteredBySourceName="Demo Postgres" onPick={() => {}} />,
+    );
+    expect(html).toContain("No sample questions for");
+    expect(html).toContain("Demo Postgres");
+  });
+
+  it("prompts to connect data when no data source is connected", () => {
+    const html = renderToStaticMarkup(
+      <QuestionCards tasks={[]} noDataConnected onConnectData={() => {}} onPick={() => {}} />,
+    );
+    expect(html).toContain("Connect a demo dataset");
+    expect(html).toContain("<button");
+    expect(html).toContain("to see sample questions.");
+  });
+
+  it("renders nothing in Auto when there are no samples", () => {
+    expect(renderToStaticMarkup(<QuestionCards tasks={[]} onPick={() => {}} />)).toBe("");
   });
 
   it("keeps multi-database rendering when filtered source matches", () => {

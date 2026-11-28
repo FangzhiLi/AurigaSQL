@@ -68,6 +68,9 @@ export function HomePage(props: {
   const [sources, setSources] = useState<DataSource[]>(() => props.selectedDataSource ? [props.selectedDataSource] : []);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(props.selectedDataSource?.id ?? null);
+  // Source chosen by picking a sample question. It must not narrow the sample list,
+  // or the cards the user was browsing would be swapped out from under them.
+  const [samplePickedSourceId, setSamplePickedSourceId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [hint, setHint] = useState<string | null>(null);
   const [sourceMismatch, setSourceMismatch] = useState<SourceMismatch | null>(null);
@@ -80,7 +83,8 @@ export function HomePage(props: {
   const activeConversation = props.conversations.find((conversation) => conversation.id === props.activeId) ?? null;
   const connectedSourceIds = new Set(sources.filter((source) => source.ready).map((source) => source.id));
   const visibleTasks = tasks.filter((task) => connectedSourceIds.has(task.source_id));
-  const { tasks: sampleTasks, filteredBySourceName } = filterSampleTasks(visibleTasks, selectedSource);
+  const sampleFilterSource = selectedSource && selectedSource.id !== samplePickedSourceId ? selectedSource : null;
+  const { tasks: sampleTasks, filteredBySourceName } = filterSampleTasks(visibleTasks, sampleFilterSource);
   const taskDatabases = Array.from(new Set(visibleTasks.map((task) => task.database))).sort((a, b) => a.localeCompare(b));
 
   async function refreshSources(selectId?: string | null) {
@@ -97,6 +101,7 @@ export function HomePage(props: {
   function selectSource(source: DataSource) {
     if (!source.ready) return;
     setSelectedSourceId(source.id);
+    setSamplePickedSourceId(null);
     setSourceMismatch(null);
   }
 
@@ -195,6 +200,7 @@ export function HomePage(props: {
 
   function selectAutoSource() {
     setSelectedSourceId(null);
+    setSamplePickedSourceId(null);
     setSourceMismatch(null);
   }
 
@@ -204,12 +210,14 @@ export function HomePage(props: {
       appliedSelectionTokenRef.current = props.selectedSourceToken;
       if (props.selectedDataSource?.id) {
         setSelectedSourceId(props.selectedDataSource.id);
+        setSamplePickedSourceId(null);
         setSourceMismatch(null);
       }
       return;
     }
     if (props.selectedDataSource?.id) {
       setSelectedSourceId(props.selectedDataSource.id);
+      setSamplePickedSourceId(null);
       setSourceMismatch(null);
     }
   }, [props.selectedSourceToken, props.selectedDataSource?.id]);
@@ -397,10 +405,17 @@ export function HomePage(props: {
                 tasks={sampleTasks}
                 sources={sources}
                 filteredBySourceName={filteredBySourceName}
+                noDataConnected={connectedSourceIds.size === 0}
+                onConnectData={props.onOpenConnections}
                 onPick={(t) => {
                   setDraft(t.amb_user_query);
                   const matched = sources.find((source) => source.id === t.source_id && source.ready);
-                  if (matched) selectSource(matched);
+                  if (matched) {
+                    setSelectedSourceId(matched.id);
+                    // Only keep the list unfiltered if the user hadn't narrowed it to this source themselves.
+                    if (!sampleFilterSource) setSamplePickedSourceId(matched.id);
+                    setSourceMismatch(null);
+                  }
                 }}
               />
             </div>
