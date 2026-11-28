@@ -120,10 +120,21 @@ describe("History icons", () => {
     expect(strip(icon(chat))).toBe(strip(icon(canvas)));
   });
 
-  it("shows a neutral disc for a chat that is still starting", () => {
-    const history = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={[submittedChat(query)]} />);
-    expect(history).toContain("rounded-full bg-hover");
-    expect(history).not.toMatch(retroPetsSvg);
+  it("shows the same avatar immediately, in canvas, and after the backend confirms the chat", () => {
+    const submitted = reducer(initialState, { type: "CHAT_SUBMITTED", id: "new", title: query, createdAt: 2 });
+    const confirmed = reducer(submitted, {
+      type: "CONVERSATION_STARTED", id: "new", provisionalId: "new", title: query,
+      database: "Credit data", databases: ["Credit data"], createdAt: 3, mode: "agent",
+    });
+    const history = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={submitted.conversations} />);
+    const canvas = renderToStaticMarkup(<CanvasRail conversations={submitted.conversations} activeId="new" onSelectThread={() => {}} />);
+    const started = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={confirmed.conversations} />);
+    const icon = (html: string) => html.match(/<svg viewBox="2 2 36 36"[\s\S]*?<\/svg>/)?.[0]
+      .replace(/ha-[^"\)]+/g, "ID").replace(/class="[^"]*"/, "");
+    expect(history.match(retroPetsSvg)).toHaveLength(1);
+    expect(history).not.toContain("rounded-full bg-hover");
+    expect(icon(history)).toBe(icon(canvas));
+    expect(icon(history)).toBe(icon(started));
   });
 
   it("shows no icons when turned off, and the canvas keeps its status dot", () => {
