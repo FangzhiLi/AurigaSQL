@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 CONNECTIONS_PATH = CONFIG_DIR / "user_connections.json"
 LOCK_PATH = CONFIG_DIR / "user_connections.lock"
+# Files uploaded through the browser are copied here; they belong to the app, not the user.
+IMPORTED_DATABASES_DIR = CONFIG_DIR / "imported_databases"
 
 ConnectionMode = Literal["local_path", "network"]
 
@@ -266,6 +268,8 @@ def update_connection(
             updated.updated_at = utc_now_iso()
             data.connections[idx] = updated
             _atomic_write_text(CONNECTIONS_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+            if current.path and current.path != updated.path:
+                _remove_unused_import(current.path, data.connections)
             return updated
     raise KeyError(connection_id)
 
@@ -273,11 +277,36 @@ def update_connection(
 def delete_connection(connection_id: str) -> None:
     with _locked_file():
         data = load_connection_file()
+        removed = [connection for connection in data.connections if connection.id == connection_id]
         connections = [connection for connection in data.connections if connection.id != connection_id]
-        if len(connections) == len(data.connections):
+        if not removed:
             raise KeyError(connection_id)
         data.connections = connections
         _atomic_write_text(CONNECTIONS_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+        for connection in removed:
+            if connection.path:
+                _remove_unused_import(connection.path, connections)
+
+
+def _remove_unused_import(path: str, remaining: list[StoredConnection]) -> None:
+    """Delete an uploaded database copy once no connection points at it.
+
+    Only files inside IMPORTED_DATABASES_DIR are touched; a path the user typed in
+    refers to their own file and is never deleted.
+    """
+    try:
+        target = Path(path).resolve()
+        imports = IMPORTED_DATABASES_DIR.resolve()
+    except OSError:
+        return
+    if not target.is_relative_to(imports) or target == imports:
+        return
+    if any(other.path and Path(other.path).resolve() == target for other in remaining):
+        return
+    try:
+        target.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not remove unused imported database %s: %s", target, exc)
 
 
 def connection_to_source(connection: StoredConnection) -> DataSource:
