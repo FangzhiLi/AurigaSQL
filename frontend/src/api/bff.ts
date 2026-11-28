@@ -363,11 +363,14 @@ function parseStatusResponse(value: unknown): { status: string } {
   return { status: expectString(record.status, "status") };
 }
 
-function parseConnectionTestResponse(value: unknown): { ok: boolean; message: string } {
+function parseConnectionTestResponse(value: unknown): { ok: boolean; message: string; detail: string } {
   const record = expectRecord(value, "connection test response");
   return {
     ok: expectBoolean(record.ok, "ok"),
+    // Readable sentence for the user.
     message: typeof record.message === "string" ? record.message : "",
+    // Raw provider error, kept for matching local-setup hints and for debugging.
+    detail: typeof record.detail === "string" ? record.detail : "",
   };
 }
 
@@ -641,8 +644,8 @@ export const bff = {
     jsonFetch("/cancel", { json: { task_id }, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseStatusResponse),
   session: (task_id: string) =>
     jsonFetch(`/session/${encodeURIComponent(task_id)}`, { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseSessionSnapshot),
-  summaryTitle: (text: string) =>
-    jsonFetch("/title", { json: { text }, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseTitleResponse),
+  summaryTitle: (text: string, model?: string | null) =>
+    jsonFetch("/title", { json: { text, model }, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseTitleResponse),
   analyze: (question: string, sql: string, result: string, model?: string | null) =>
     jsonFetch("/analyze", { json: { question, sql, result, model }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseAnalyzeResponse),
   branchAnswer: (question: string, parent_context: string, model?: string | null) =>

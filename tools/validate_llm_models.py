@@ -11,13 +11,13 @@ Two layers per model:
          max_tokens=64000, num_retries=0. Proves the model works in a real chat.
          A model can pass ping and still fail here (output-token limit, no tool support).
   utility  (opt-in: --layers utility) the small side calls in backend/api/handlers.py, each with
-         its real prompt shape, temperature and max_tokens: data-source routing (160 tokens),
-         result analysis (2048), branch answer (900), and title (128) / chart spec (512), which
-         today run on the server's env model instead of the user's. Thinking models can spend a
-         small budget on reasoning and return no text (EMPTY) or get cut off (TRUNC).
+         its real prompt shape, temperature and max_tokens (kept in sync with handlers.py):
+         data-source routing (1024 tokens), result analysis (2048), branch answer (900), title
+         (512) and chart spec (1024). Thinking models can spend a small budget on reasoning and
+         return no text (EMPTY) or get cut off (TRUNC).
 
 The model list is parsed from MODEL_OPTIONS in
-frontend/src/components/settings/LlmConfigModal.tsx, so it tracks the UI.
+frontend/src/components/settings/llmModelOptions.ts, so it tracks the UI.
 
 API keys come from environment variables only and are never printed:
 
@@ -63,7 +63,24 @@ from pathlib import Path
 from typing import Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MODAL_TSX = REPO_ROOT / "frontend/src/components/settings/LlmConfigModal.tsx"
+
+# Use the backend's own per-call LiteLLM options (drop_params, reasoning_effort for side calls)
+# so the direct layers test what the app sends. Checkouts without the helper send none.
+sys.path.insert(0, str(REPO_ROOT / "backend"))
+try:
+    from shared.llm_compat import llm_call_kwargs as _backend_call_kwargs
+except Exception:
+    _backend_call_kwargs = None
+
+
+def _call_options(model: str, side_call: bool, force_drop: bool) -> dict:
+    options = dict(_backend_call_kwargs(model, side_call=side_call)) if _backend_call_kwargs else {}
+    if force_drop:
+        options["drop_params"] = True
+    return options
+
+
+MODAL_TSX = REPO_ROOT / "frontend/src/components/settings/llmModelOptions.ts"
 
 KEY_ENV: dict[str, tuple[str, ...]] = {
     "openai": ("OPENAI_API_KEY",),
@@ -111,7 +128,7 @@ _QUESTION = "Which county has the most schools with an average SAT math score ab
 _SQL = "SELECT County, COUNT(*) AS n FROM schools JOIN satscores ON CDSCode = cds WHERE AvgScrMath > 600 GROUP BY County ORDER BY n DESC LIMIT 3;"
 _RESULT = "County | n\nLos Angeles | 54\nSanta Clara | 41\nOrange | 33"
 UTILITY_CALLS = [
-    ("resolve", 0.0, 160,
+    ("resolve", 0.0, 1024,
      "You route a user's database question to exactly one connected data source. Use the source name, "
      "database name, engine, and description. Return only compact JSON with keys source_id and reason. "
      "The source_id must exactly match one of the provided ids. Do not return markdown, commentary, or any "
@@ -129,11 +146,11 @@ UTILITY_CALLS = [
      f'Parent-thread context:\n"""\nQ: {_QUESTION}\nSQL: {_SQL}\nResult:\n{_RESULT}\n"""\n\n'
      'User\'s local branch question:\n"""\nHow much more is Los Angeles than Orange, in percent?\n"""\n\n'
      "Respond with the direct answer only."),
-    ("title*", 0.0, 128,
+    ("title", 0.0, 512,
      "You write very short titles that summarize a database question in 3 to 6 words. Reply with the title "
      "only, no quotes, no punctuation, Title Case.",
      _QUESTION),
-    ("chart*", 0.1, 512,
+    ("chart", 0.1, 1024,
      "Choose a chart specification for a SQL result table. Return JSON only with this schema: "
      '{"chart_type":"bar|line|scatter|histogram","title":"short title","x":"column","y":"column"}.',
      f"User question:\n{_QUESTION}\n\nQuery result table text:\n{_RESULT}\n\nRequested visualization:\nbar chart"),
@@ -308,9 +325,8 @@ def run_utility(provider: str, model: str, api_key: str, api_base: str, drop_par
             "num_retries": 0,
             "timeout": 120,
             **_credentials(provider, model, api_key, api_base),
+            **_call_options(model, side_call=True, force_drop=drop_params),
         }
-        if drop_params:
-            kwargs["drop_params"] = True
         try:
             resp = litellm.completion(**kwargs)
         except Exception as exc:
@@ -334,7 +350,7 @@ def run_utility(provider: str, model: str, api_key: str, api_base: str, drop_par
             status = "TRUNC"
         else:
             status = "OK"
-            if name in ("resolve", "chart*"):
+            if name in ("resolve", "chart"):
                 try:
                     json.loads(text.strip("`").removeprefix("json").strip())
                 except ValueError:
@@ -356,9 +372,8 @@ def run_agent(provider: str, model: str, api_key: str, api_base: str, max_tokens
         "num_retries": 0,
         "timeout": 180,
         **_credentials(provider, model, api_key, api_base),
+        **_call_options(model, side_call=False, force_drop=drop_params),
     }
-    if drop_params:
-        kwargs["drop_params"] = True
     try:
         resp = litellm.completion(**kwargs)
     except Exception as exc:
@@ -417,7 +432,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--model", help="only models whose id contains this substring")
     parser.add_argument("--layers", default="ping,agent", help="comma list of ping, agent, utility (default ping,agent)")
     parser.add_argument("--drop-params", action="store_true",
-                        help="direct layers pass drop_params=True: preview of the temperature fix")
+                        help="force drop_params=True on the direct layers (preview on code without llm_compat)")
     parser.add_argument("--max-tokens", type=int, default=RUNTIME_MAX_TOKENS, help="agent layer max_tokens (runtime default 64000)")
     parser.add_argument("--api-base", action="append", default=[], metavar="PROVIDER=URL", help="override a provider's preset endpoint")
     parser.add_argument("--extra-model", action="append", default=[], metavar="PROVIDER=MODEL",
@@ -475,7 +490,7 @@ def print_utility_table(results: list[Result]) -> None:
         return
     names = [c[0] for c in UTILITY_CALLS]
     width = max(len(r.model) for r in rows)
-    print(f"\nside calls (max_tokens: " + ", ".join(f"{c[0]}={c[2]}" for c in UTILITY_CALLS) + "; * = runs on the server env model today)")
+    print(f"\nside calls (max_tokens: " + ", ".join(f"{c[0]}={c[2]}" for c in UTILITY_CALLS) + ")")
     print(f"{'model':<{width}}  " + "  ".join(f"{n:<16}" for n in names))
     for r in rows:
         cells = []

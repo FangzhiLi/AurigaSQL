@@ -1,0 +1,223 @@
+"""Run with PYTHONPATH=backend:src python -m unittest discover -s backend/tests.
+
+How the backend's LLM call sites behave with real-world model quirks: reasoning models that
+reject temperature=0, thinking models that return no text on a small budget, and provider
+errors that must reach the user as a readable sentence.
+"""
+import asyncio
+import socket
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import litellm
+
+from api import handlers
+from api.schemas import DataSourceResolveRequest, TitleRequest
+from data.engines.models import AgentRunConfig, DataSourceSession
+from data.models import DataSource
+from dbagent.agents import dbtools
+from runtime import runtime as runtime_module
+from runtime.runtime import DbAgentRuntime, RegistryLiteLLMConnector
+from shared import llm_profile_store
+from shared.llm_compat import UserFacingLLMError
+
+
+def _reply(content, finish_reason="stop"):
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish_reason)])
+
+
+class RecordingCompletion:
+    """Stands in for litellm.completion (a network call) and records what it was asked."""
+
+    def __init__(self, content="OK"):
+        self.content = content
+        self.calls = []
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        return _reply(self.content)
+
+
+def _closed_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class ProfileStoreMixin:
+    def use_temp_profile_store(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name, value in (("CONFIG_DIR", root), ("PROFILE_PATH", root / "llm_profiles.json"), ("LOCK_PATH", root / "llm_profiles.lock")):
+            patcher = patch.object(llm_profile_store, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def add_profile(self, model="gemini/gemini-4-carbon", provider="gemini", key="test-key"):
+        profile = llm_profile_store.create_profile(
+            label=model, provider=provider, model=model, api_key=key, api_base="", enabled=True
+        )
+        llm_profile_store.set_default_profile(profile.id)
+        return profile
+
+
+class ConnectionTestTests(unittest.TestCase):
+    def test_thinking_model_with_no_visible_text_still_connects(self):
+        fake = RecordingCompletion(content=None)
+        with patch("litellm.completion", fake):
+            ok, message, detail = handlers._test_profile_connection("gemini", "gemini/gemini-4-carbon", "key", "")
+        self.assertTrue(ok)
+        self.assertEqual(message, "Connection succeeded")
+        self.assertEqual(detail, "")
+
+    def test_budget_leaves_room_for_reasoning(self):
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake):
+            handlers._test_profile_connection("gemini", "gemini/gemini-4-carbon", "key", "")
+        self.assertGreaterEqual(fake.calls[0]["max_tokens"], 256)
+        self.assertEqual(fake.calls[0]["reasoning_effort"], "low")
+
+    def test_temperature_locked_model_reaches_the_provider(self):
+        # Real LiteLLM, no network mock: before the fix it raised UnsupportedParamsError
+        # locally; now the request goes out and fails only because nothing listens there.
+        base = f"http://127.0.0.1:{_closed_port()}/v1"
+        ok, message, detail = handlers._test_profile_connection("openai", "openai/gpt-6.2-sol", "sk-test", base)
+        self.assertFalse(ok)
+        self.assertNotIn("UnsupportedParams", detail)
+        self.assertEqual(message, f"Could not reach {base}. Check the endpoint URL and your network connection.")
+
+    def test_endpoint_returns_friendly_message_and_raw_detail(self):
+        exc = litellm.AuthenticationError("AuthenticationError: OpenAIException - Incorrect API key provided", "openai", "gpt-5.4")
+
+        def failing(**_):
+            raise exc
+
+        req = handlers.LlmConfigDraftTestRequest(provider="openai", model="openai/gpt-5.4", api_key="sk-bad")
+        with patch("litellm.completion", failing):
+            body = asyncio.run(handlers.test_llm_config_draft(req))
+        self.assertEqual(body["ok"], False)
+        self.assertEqual(body["message"], "OpenAI rejected the API key. Check that it is copied in full and still active.")
+        self.assertIn("Incorrect API key provided", body["detail"])
+
+
+class SideCallTests(ProfileStoreMixin, unittest.TestCase):
+    def setUp(self):
+        self.use_temp_profile_store()
+
+    def test_empty_reply_does_not_crash(self):
+        profile = self.add_profile()
+        with patch("litellm.completion", RecordingCompletion(content=None)):
+            self.assertEqual(handlers._call_llm_for_selected_model([{"role": "user", "content": "hi"}], profile.id, 0.0, 512), "")
+
+    def test_side_calls_drop_rejected_params_and_think_less(self):
+        profile = self.add_profile()
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake):
+            handlers._call_llm_for_selected_model([{"role": "user", "content": "hi"}], profile.id, 0.0, 512)
+        self.assertTrue(fake.calls[0]["drop_params"])
+        self.assertEqual(fake.calls[0]["reasoning_effort"], "low")
+
+    def test_no_model_means_the_users_default_profile_not_the_server_env(self):
+        self.add_profile(model="gemini/gemini-4-carbon", key="user-key")
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake):
+            handlers._call_llm_for_selected_model([{"role": "user", "content": "hi"}], None, 0.0, 512)
+        self.assertEqual(fake.calls[0]["model"], "gemini/gemini-4-carbon")
+        self.assertEqual(fake.calls[0]["api_key"], "user-key")
+
+    def test_title_uses_the_chat_model_with_room_to_think(self):
+        self.add_profile(model="gemini/gemini-4-carbon")
+        chat_model = self.add_profile(model="openai/glm-5.3", provider="zai")
+        llm_profile_store.set_default_profile(llm_profile_store.list_user_profiles()[0].id)
+        fake = RecordingCompletion(content="County SAT Leaders")
+        with patch("litellm.completion", fake):
+            body = asyncio.run(handlers.title(TitleRequest(text="Which county has the most schools?", model=chat_model.id)))
+        self.assertEqual(body["title"], "County SAT Leaders")
+        self.assertEqual(fake.calls[0]["model"], "openai/glm-5.3")
+        self.assertGreaterEqual(fake.calls[0]["max_tokens"], 512)
+
+    def test_data_source_routing_has_room_to_think(self):
+        profile = self.add_profile()
+        sources = [
+            DataSource("a", "Schools", "sqlite", "schools", True),
+            DataSource("b", "Debit Card", "sqlite", "debit", True),
+        ]
+        fake = RecordingCompletion(content='{"source_id": "a", "reason": "schools"}')
+        with patch("litellm.completion", fake), patch.object(handlers, "list_data_sources", lambda **_: sources):
+            body = asyncio.run(handlers.resolve_data_source_for_query(DataSourceResolveRequest(query="schools?", model=profile.id)))
+        self.assertEqual(body["source"]["id"], "a")
+        self.assertGreaterEqual(fake.calls[0]["max_tokens"], 1024)
+
+
+class AgentConnectorTests(ProfileStoreMixin, unittest.TestCase):
+    def setUp(self):
+        self.use_temp_profile_store()
+
+    def test_agent_calls_drop_rejected_params(self):
+        profile = self.add_profile(model="openai/gpt-6.2-sol", provider="openai")
+        connector = RegistryLiteLLMConnector(profile.id)
+        seen = []
+
+        def fake(**kwargs):
+            seen.append(kwargs)
+            return litellm.completion(model="openai/gpt-5.4", messages=kwargs["messages"], mock_response="SELECT 1")
+
+        connector._litellm = SimpleNamespace(completion=fake)
+        connector.complete([{"role": "user", "content": "hi"}], [])
+        self.assertTrue(seen[0]["drop_params"])
+        self.assertNotIn("reasoning_effort", seen[0])
+
+    def test_provider_errors_become_user_facing(self):
+        profile = self.add_profile(model="gemini/gemini-4-carbon")
+        connector = RegistryLiteLLMConnector(profile.id)
+
+        def failing(**_):
+            raise litellm.RateLimitError("RateLimitError: quota exceeded", "gemini", "gemini-4-carbon")
+
+        connector._litellm = SimpleNamespace(completion=failing)
+        with self.assertRaises(UserFacingLLMError) as caught:
+            connector.complete([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(
+            caught.exception.user_message,
+            "Gemini rate limit or quota reached. Wait a minute and try again, or check your plan's usage limits.",
+        )
+
+
+class RaisingConnector:
+    model_name = "test"
+
+    def __init__(self, _):
+        pass
+
+    def complete(self, messages, tools):
+        raise UserFacingLLMError("Gemini rejected the API key. Check that it is copied in full and still active.")
+
+
+class RuntimeErrorDisplayTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_shows_the_friendly_message(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        runtime = DbAgentRuntime()
+        runtime._ipc_dir_for_task = lambda task: root
+        runtime._log_dir_for_task = lambda task: root
+        path = root / "a.sqlite"
+        with sqlite3.connect(path) as conn:
+            conn.execute("CREATE TABLE t (id INTEGER)")
+        source = DataSource("a", "test", "sqlite", "a", True, db_path=path)
+        session = DataSourceSession("a", source, AgentRunConfig(dbtools.DBType.SQLITE, str(path), ""), root)
+        await runtime.init_session(task_id="a", data_session=session, user_query="hi", model=None)
+        with patch.object(runtime_module, "RegistryLiteLLMConnector", RaisingConnector):
+            result = await asyncio.wait_for(runtime.run_turn(task_id="a", message="hi"), 5)
+        friendly = "Gemini rejected the API key. Check that it is copied in full and still active."
+        self.assertEqual(result["state"]["error"], friendly)
+        self.assertIn({"type": "error", "message": friendly}, result["state"]["agent_events"])
+
+
+if __name__ == "__main__":
+    unittest.main()

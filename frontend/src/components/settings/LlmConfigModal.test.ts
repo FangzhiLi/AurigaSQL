@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { MODEL_OPTIONS, formatConnectionError } from "./llmModelOptions";
+
+describe("xAI presets", () => {
+  it("point at the versioned API path", () => {
+    // https://api.x.ai has no /chat/completions; every request 404ed before the key was checked.
+    expect(MODEL_OPTIONS.xai.length).toBeGreaterThan(0);
+    for (const option of MODEL_OPTIONS.xai) expect(option.endpoint).toBe("https://api.x.ai/v1");
+  });
+});
+
+describe("connection errors", () => {
+  it("shows the backend's readable message for hosted providers", () => {
+    const message = "OpenAI rejected the API key. Check that it is copied in full and still active.";
+    expect(formatConnectionError("openai", "openai/gpt-5.4", message, "AuthenticationError: Incorrect API key provided")).toBe(message);
+  });
+
+  it("explains a stopped Ollama from the raw error", () => {
+    const text = formatConnectionError(
+      "ollama",
+      "ollama_chat/qwen3:1.7b",
+      "Could not reach http://127.0.0.1:11434. Check the endpoint URL and your network connection.",
+      "litellm.APIConnectionError: OllamaException - [Errno 111] Connection refused",
+    );
+    expect(text).toContain("Ollama is not reachable");
+  });
+
+  it("explains an Ollama model that is not pulled yet from the raw error", () => {
+    const text = formatConnectionError(
+      "ollama",
+      "ollama_chat/qwen3:1.7b",
+      'Ollama could not find the model "qwen3:1.7b". It may be misspelled, retired, or not available to your account.',
+      "litellm.APIConnectionError: OllamaException - model 'qwen3:1.7b' not found",
+    );
+    expect(text).toBe('Ollama is running, but qwen3:1.7b is not downloaded yet. Run "ollama pull qwen3:1.7b" in Terminal, then try again.');
+  });
+});

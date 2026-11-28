@@ -38,6 +38,7 @@ class CancelRequest(BaseModel):
 
 class TitleRequest(BaseModel):
     text: str
+    model: Optional[str] = None
 
 
 class AnalyzeRequest(BaseModel):
@@ -58,6 +59,7 @@ class VisualizationRequest(BaseModel):
     sql: str = ""
     result: str
     prompt: str
+    model: Optional[str] = None
 
 
 class ConnectionCreateRequest(BaseModel):
