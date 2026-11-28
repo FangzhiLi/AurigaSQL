@@ -389,7 +389,7 @@ export function HomePage(props: {
         />
       ) : (
         <main className="flex min-w-0 flex-1 flex-col">
-          <ChatHeader mode={busy ? pendingMode : "agent"} onModeChange={handleModeChange}>
+          <ChatHeader alignToComposer mode={busy ? pendingMode : "agent"} onModeChange={handleModeChange}>
             <TemporaryChatControl
               active={props.temporaryChat}
               onToggle={toggleTemporaryChat}

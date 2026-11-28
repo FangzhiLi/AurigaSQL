@@ -17,7 +17,12 @@ export function PendingChatMain(props: {
 }) {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <ChatHeader mode={props.mode} onModeChange={props.onModeChange} divider={!props.onToggleTemporaryChat}>
+      <ChatHeader
+        mode={props.mode}
+        onModeChange={props.onModeChange}
+        alignToComposer={Boolean(props.onToggleTemporaryChat)}
+        divider={!props.onToggleTemporaryChat}
+      >
         {props.onToggleTemporaryChat && <TemporaryChatControl active onToggle={props.onToggleTemporaryChat} />}
       </ChatHeader>
 
