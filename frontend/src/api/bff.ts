@@ -638,8 +638,9 @@ export const bff = {
     parent_context?: string | null,
     signal?: AbortSignal,
     temporary?: boolean,
+    task_id?: string,
   ) =>
-    jsonFetch("/freechat/start", { json: { source_id, query, model, parent_context, ...(temporary ? { temporary: true } : {}) }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseStartFreechatResponse),
+    jsonFetch("/freechat/start", { json: { source_id, query, model, parent_context, ...(temporary ? { temporary: true } : {}), ...(task_id ? { task_id } : {}) }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseStartFreechatResponse),
   turn: (task_id: string, message: string, mode = "a-interact", model?: string | null) =>
     jsonFetch("/turn", { json: { task_id, message, mode, model }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseTurnResponse),
   answerUser: (task_id: string, answer: string) =>

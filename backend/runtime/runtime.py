@@ -336,6 +336,9 @@ class DbAgentRuntime:
             "error": state.error,
         }
 
+    def has_session(self, task_id: str) -> bool:
+        return task_id in self._sessions
+
     def session_response(self, task_id: str) -> dict[str, Any]:
         return {"task_id": task_id, "mode": "dbagent", "state": self.public_state(task_id)}
 

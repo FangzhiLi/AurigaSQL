@@ -78,6 +78,7 @@ function readConversation(value: unknown): Conversation | null {
   const record = value as Record<string, unknown>;
   if (
     record.temporary === true ||
+    record.provisional === true ||
     typeof record.id !== "string" ||
     typeof record.database !== "string" ||
     !Array.isArray(record.databases) ||
@@ -137,7 +138,6 @@ function normalizeState(value: unknown): AppState {
     view: "home",
     sidebar_width: normalizeSidebarWidth(record.sidebar_width),
     conversations,
-    pendingChats: [],
     activeId: null,
     canvasDb: typeof record.canvasDb === "string" ? record.canvasDb : null,
     currentCanvasWorkId: typeof record.currentCanvasWorkId === "string" ? record.currentCanvasWorkId : null,
@@ -167,19 +167,22 @@ export function loadAppState(): AppState {
 export function saveAppState(state: AppState, temporaryMode = false) {
   if (typeof window === "undefined") return;
   try {
-    const temporaryIds = new Set(
-      state.conversations.filter((conversation) => conversation.temporary).map((conversation) => conversation.id),
+    const transientIds = new Set(
+      state.conversations.filter((conversation) => conversation.temporary || conversation.provisional)
+        .map((conversation) => conversation.id),
     );
-    const temporaryIsActive = state.activeId !== null && temporaryIds.has(state.activeId);
+    const transientIsActive = state.activeId !== null && transientIds.has(state.activeId);
     const payload: PersistedState = {
       ...state,
-      view: temporaryMode || temporaryIsActive ? "home" : state.view,
+      view: temporaryMode || transientIsActive ? "home" : state.view,
       entryMode: temporaryMode ? "agent" : state.entryMode,
-      activeId: temporaryIsActive ? null : state.activeId,
-      answerTarget: state.answerTarget !== null && temporaryIds.has(state.answerTarget) ? null : state.answerTarget,
-      pendingChats: [],
+      activeId: transientIsActive ? null : state.activeId,
+      answerTarget: state.answerTarget !== null && transientIds.has(state.answerTarget) ? null : state.answerTarget,
+      currentCanvasWorkId: state.currentCanvasWorkId !== null && transientIds.has(state.currentCanvasWorkId)
+        ? null
+        : state.currentCanvasWorkId,
       conversations: state.conversations
-        .filter((conversation) => !conversation.temporary)
+        .filter((conversation) => !transientIds.has(conversation.id))
         .map((conversation) => ({ ...conversation, sseConnected: false })),
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));

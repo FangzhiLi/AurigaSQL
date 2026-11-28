@@ -2,7 +2,7 @@
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, UUID4
 
 from data.connections.demo import DemoGroupId
 from data.connections.validation import ConnectionEngine
@@ -14,6 +14,7 @@ class FreechatStartRequest(BaseModel):
     model: Optional[str] = None
     parent_context: Optional[str] = None
     temporary: bool = False
+    task_id: UUID4 | None = None
 
 
 class DataSourceResolveRequest(BaseModel):

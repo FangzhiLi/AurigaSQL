@@ -22,6 +22,7 @@ import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
 import { CanvasSchemaPanel } from "./CanvasSchemaPanel";
 import { FlowModeSwitch } from "../FlowModeSwitch";
+import { ChatStartupNotice } from "../ChatStartupNotice";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { DialectIcon, dialectLabel } from "../home/DialectIcon";
 import { buildNodes } from "../../lib/buildNodes";
@@ -195,6 +196,7 @@ function opensInspector(tn: CardContent) {
 }
 
 function syntheticTail(conv: Conversation): CardContent | null {
+  if (conv.provisional && (conv.sourceMismatch || conv.status === "error")) return null;
   if (conv.status === "error") return { id: "error", kind: "error", body: conv.error ?? "error" };
   const terminal = conv.status === "done" || conv.status === "stopped";
   if (!terminal && conv.turnInFlight && !conv.pendingQuestion) return { id: "working", kind: "working", body: "" };
@@ -366,6 +368,7 @@ function CanvasInner(props: {
   onStartOverWorkspace?: () => void;
   workspaceResetToken?: number;
   onShowChat: () => void;
+  onConfirmStartupSource: (source: DataSource) => void;
   temporaryChat?: boolean;
   onToggleTemporaryChat?: () => void;
   onSelectConversation: (id: string) => void;
@@ -1104,7 +1107,7 @@ function CanvasInner(props: {
               onHeightChange: (height) => onCardHeightChange(id, height),
               compact: props.embedded,
               onCreateBranchDraft:
-                tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question"
+                !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
                   ? (kind) =>
                       addBranchDraft(id, {
                         parentThreadId: conv.id,
@@ -1563,6 +1566,11 @@ function CanvasInner(props: {
                     </button>
                   )}
                 </div>
+              </Panel>
+            )}
+            {activeConv?.provisional && (activeConv.sourceMismatch || activeConv.status === "error") && (
+              <Panel position="top-center" className="pointer-events-auto max-w-md">
+                <ChatStartupNotice conversation={activeConv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
               </Panel>
             )}
             {!props.hideModeSwitch && (

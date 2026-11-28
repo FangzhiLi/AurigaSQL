@@ -17,14 +17,16 @@ import { buildNodes, type ThreadNode } from "./lib/buildNodes";
 import type { Conversation } from "./state/types";
 import type { BranchTarget } from "./components/canvas/CanvasComposer";
 import type { CanvasToneId } from "./lib/canvasTones";
-import { PendingChatsContext } from "./state/pendingChatsContext";
 import { SidebarWidthContext } from "./state/sidebarWidthContext";
 
 const BRANCH_FIELD_LIMIT = 2400;
 const BRANCH_CONTEXT_LIMIT = 14000;
 const CANVAS_TRANSITION_MS = 520;
+const AUTO_MATCH_MANUAL_SELECT_HINT =
+  "Auto match could not choose a database. Please select a data source manually, then send again.";
 type CanvasTransitionPhase = "enter" | "exit" | null;
 type TemporarySession = { workId: string; controller: AbortController };
+type ChatStartup = { controller: AbortController; confirmSource?: (source: DataSource) => void };
 type CanvasSourceMismatch = {
   query: string;
   branchTarget: BranchTarget | null;
@@ -141,6 +143,7 @@ function buildBranchParentContext(conversations: Conversation[], target?: Branch
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState, loadAppState);
   const chat = useChat(dispatch);
+  const startingChats = useRef(new Map<string, ChatStartup>());
   const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
   const [temporarySession, setTemporarySession] = useState<TemporarySession | null>(null);
   const temporaryChat = temporarySession !== null;
@@ -213,7 +216,7 @@ export default function App() {
     state.conversations
       .filter(
         (conversation) =>
-          !conversation.id.startsWith("local_") &&
+          !conversation.provisional && !conversation.id.startsWith("local_") &&
           (conversation.status === "starting" ||
             conversation.status === "active" ||
             conversation.status === "waiting_user"),
@@ -247,38 +250,97 @@ export default function App() {
 
   function newFlow() {
     discardTemporaryChat();
+    if (activeConversation?.provisional && activeConversation.status === "error") {
+      discardSubmittedChat(activeConversation.id);
+    }
     dispatch({ type: "NEW_FLOW" });
   }
-  // Both modes start a real agent thread immediately; canvas mode simply opens
-  // that thread on the canvas instead of the answer-first result page.
-  const onStart = (
+  const startTemporaryHomeChat = (
     source: DataSource,
     query: string,
-    mode: QueryMode,
-    signal?: AbortSignal,
-    branchTarget?: BranchTarget | null,
-    parentContext?: string,
-    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string; temporary?: boolean; getMode?: () => QueryMode },
-  ) =>
-    {
-      const canvasWorkId = temporarySession?.workId ?? (
-        mode === "workspace"
-          ? canvasWorkIdForStart(state.conversations, state.currentCanvasWorkId, branchTarget)
-          : null);
-      return chat.startConversation(
-        source,
-        query,
-        mode,
-        modelId,
-        branchTarget ? { ...branchTarget, parentContext } : null,
-        mode === "workspace" ? "all" : undefined,
-        signal,
-        { ...options, canvasWorkId },
-      );
-    };
+    signal: AbortSignal,
+    getMode: () => QueryMode,
+  ) => chat.startConversation(source, query, "agent", modelId, null, undefined, signal, {
+    temporary: true,
+    canvasWorkId: temporarySession?.workId,
+    getMode,
+  });
+
+  function failChatStartup(id: string, controller: AbortController, error: unknown) {
+    startingChats.current.delete(id);
+    if (controller.signal.aborted) return;
+    dispatch({ type: "CONV_ERROR", id, message: error instanceof Error ? error.message : String(error) });
+  }
+
+  async function createSubmittedChat(
+    id: string,
+    query: string,
+    source: DataSource,
+    model: string,
+    controller: AbortController,
+  ) {
+    dispatch({ type: "CHAT_SOURCE_SELECTED", id, source });
+    try {
+      await chat.startConversation(source, query, "agent", model, null, undefined, controller.signal, { taskId: id });
+      startingChats.current.delete(id);
+    } catch (error) {
+      failChatStartup(id, controller, error);
+    }
+  }
+
+  async function submitHomeChat(query: string, selectedSource: DataSource | null) {
+    const id = crypto.randomUUID();
+    const controller = new AbortController();
+    const startup: ChatStartup = { controller };
+    startingChats.current.set(id, startup);
+    dispatch({ type: "CHAT_SUBMITTED", id, title: query, createdAt: Date.now() });
+
+    let source: DataSource;
+    try {
+      const resolved = await bff.resolveDataSource(query, modelId, controller.signal);
+      source = resolved.source;
+    } catch {
+      if (controller.signal.aborted) return;
+      if (!selectedSource) {
+        failChatStartup(id, controller, new Error(AUTO_MATCH_MANUAL_SELECT_HINT));
+        return;
+      }
+      source = selectedSource;
+    }
+    if (controller.signal.aborted) return;
+    if (selectedSource && selectedSource.id !== source.id) {
+      startup.confirmSource = (choice) => {
+        startup.confirmSource = undefined;
+        void createSubmittedChat(id, query, choice, modelId, controller);
+      };
+      dispatch({
+        type: "CHAT_SOURCE_MISMATCH",
+        id,
+        mismatch: { selectedSource, suggestedSource: source },
+      });
+      return;
+    }
+    await createSubmittedChat(id, query, source, modelId, controller);
+  }
+
+  function confirmSubmittedSource(source: DataSource) {
+    if (activeConversation) startingChats.current.get(activeConversation.id)?.confirmSource?.(source);
+  }
+
+  function discardSubmittedChat(id: string) {
+    startingChats.current.get(id)?.controller.abort();
+    startingChats.current.delete(id);
+    dispatch({ type: "CHAT_START_DISCARDED", id });
+  }
+
+  function stopConversation(id: string) {
+    if (startingChats.current.has(id)) discardSubmittedChat(id);
+    else chat.cancel(id);
+  }
 
   const onDeleteConversation = (id: string) => {
-    void chat.deleteConversation(id);
+    if (state.conversations.find((conversation) => conversation.id === id)?.provisional) discardSubmittedChat(id);
+    else void chat.deleteConversation(id);
   };
 
   const openConversation = (id: string, view?: "result" | "canvas") => {
@@ -431,7 +493,8 @@ export default function App() {
             chat.sendMessage(activeConversation.id, query, modelId, activeConversation.rawEvents.length - 1),
           )
         }
-        onStop={chat.cancel}
+        onStop={stopConversation}
+        onConfirmStartupSource={confirmSubmittedSource}
         onOpenLlmConfig={() => openSettings("models")}
         dataSources={connectedSidebarSources}
       />
@@ -447,13 +510,13 @@ export default function App() {
         onOpenLlmConfig={() => openSettings("models")}
       />
     );
-  } else if (state.view === "canvas" && (temporarySession || state.canvasDb)) {
+  } else if (state.view === "canvas" && (temporarySession || state.canvasDb || activeConversation)) {
     content = (
       <CanvasPage
         conversations={state.conversations}
         key={temporarySession?.workId ?? state.currentCanvasWorkId}
         onSelectConversation={(id) => openConversation(id, "canvas")}
-        canvasDb={temporarySession ? activeConversation?.database ?? workspaceSource?.display_name ?? "Canvas" : state.canvasDb ?? "Canvas"}
+        canvasDb={activeConversation?.database || (temporarySession ? workspaceSource?.display_name : state.canvasDb) || "Canvas"}
         activeId={state.activeId}
         onDeleteConversation={onDeleteConversation}
         onRevertConversation={chat.revertConversationToNode}
@@ -505,7 +568,8 @@ export default function App() {
           );
         }}
         onAnswer={chat.answerPending}
-        onStop={chat.cancel}
+        onStop={stopConversation}
+        onConfirmStartupSource={confirmSubmittedSource}
         onNewFlow={newFlow}
         onStartOverWorkspace={() => startOverWorkspace("canvas")}
         workspaceResetToken={workspaceResetToken}
@@ -550,7 +614,8 @@ export default function App() {
         onNewFlow={newFlow}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
-        onStart={onStart}
+        onSubmitChat={submitHomeChat}
+        onStartTemporaryChat={startTemporaryHomeChat}
         selectedDataSource={workspaceSource}
         selectedSourceToken={dataSelectionToken}
         onOpenCanvas={openWorkspace}
@@ -565,7 +630,6 @@ export default function App() {
   return (
     <ModelContext.Provider value={{ models, selectedId: modelId, setSelectedId: setModelId }}>
       <SettingsContext.Provider value={openSettings}>
-      <PendingChatsContext.Provider value={{ chats: state.pendingChats, dispatch }}>
       <SidebarWidthContext.Provider value={{ width: state.sidebar_width, dispatch }}>
       {content}
       <SettingsModal
@@ -592,7 +656,6 @@ export default function App() {
         }}
       />
       </SidebarWidthContext.Provider>
-      </PendingChatsContext.Provider>
       </SettingsContext.Provider>
     </ModelContext.Provider>
   );

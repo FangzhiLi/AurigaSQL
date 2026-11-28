@@ -12,12 +12,18 @@ export type ConversationStatus =
   | "stopped"
   | "error";
 export type QueryMode = "agent" | "workspace";
-export const CHAT_START_NAVIGATION = Symbol("chat startup navigation");
 export type CanvasBranchKind = "follow_up" | "fork";
+
+export type SourceMismatch = {
+  selectedSource: DataSource;
+  suggestedSource: DataSource;
+};
 
 export type Conversation = {
   id: string; // backend task_id
   temporary?: boolean;
+  provisional?: boolean;
+  sourceMismatch?: SourceMismatch;
   source?: DataSource;
   database: string;
   databases: string[];
@@ -42,17 +48,9 @@ export type Conversation = {
 export type View = "home" | "workspace_setup" | "result" | "canvas";
 export type CanvasScope = "all" | "active";
 
-export type PendingHistoryChat = {
-  id: string;
-  title: string;
-  database?: string;
-  createdAt: number;
-};
-
 export type AppState = {
   sidebar_width: number;
   view: View;
-  pendingChats: PendingHistoryChat[];
   conversations: Conversation[]; // newest first — this IS the History list
   activeId: string | null;
   canvasDb: string | null;      // canvas-level database (first thread's choice; per-root pickers are a future UI change)
@@ -66,7 +64,6 @@ export const initialState: AppState = {
   sidebar_width: DEFAULT_SIDEBAR_WIDTH,
   view: "home",
   conversations: [],
-  pendingChats: [],
   activeId: null,
   canvasDb: null,
   currentCanvasWorkId: null,
@@ -77,9 +74,10 @@ export const initialState: AppState = {
 
 export type Action =
   | { type: "SET_SIDEBAR_WIDTH"; width: number }
-  | { type: "PENDING_CHAT_STARTED"; chat: PendingHistoryChat }
-  | { type: "PENDING_CHAT_DATABASE"; id: string; database: string }
-  | { type: "PENDING_CHAT_FINISHED"; id: string }
+  | { type: "CHAT_SUBMITTED"; id: string; title: string; createdAt: number }
+  | { type: "CHAT_SOURCE_SELECTED"; id: string; source: DataSource }
+  | { type: "CHAT_SOURCE_MISMATCH"; id: string; mismatch: SourceMismatch }
+  | { type: "CHAT_START_DISCARDED"; id: string }
   | {
       type: "CONVERSATION_STARTED";
       id: string;
@@ -96,9 +94,8 @@ export type Action =
       canvasTone?: CanvasToneId;
       canvasScope?: CanvasScope;
       preserveView?: boolean;
-      background?: boolean;
       temporary?: boolean;
-      pendingId?: string;
+      provisionalId?: string;
     }
   | {
       type: "LOCAL_BRANCH_STARTED";

@@ -18,6 +18,7 @@ import {
 import { bff, type DataSource } from "../../api/bff";
 import { conversationWorkId } from "../../lib/conversationHistory";
 import { ChatHeader } from "../ChatHeader";
+import { ChatStartupNotice } from "../ChatStartupNotice";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { cn } from "../../lib/cn";
 import type { Conversation } from "../../state/types";
@@ -298,6 +299,7 @@ export function AgentResultPage(props: {
   onRevertConversation?: (id: string, nodeId: string) => void;
   onAnswer: (id: string, text: string) => void;
   onFollowUp: (database: string, query: string) => Promise<void>;
+  onConfirmStartupSource: (source: DataSource) => void;
   onStop: (id: string) => void;
   onOpenLlmConfig?: () => void;
   dataSources?: DataSource[];
@@ -643,7 +645,7 @@ export function AgentResultPage(props: {
             <div className="min-w-0 flex-1 xl:pr-6">
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
                 {/* Error — conversation level */}
-                {conv.status === "error" && (
+                {conv.status === "error" && !conv.provisional && (
                   <section className="rounded-2xl border border-danger bg-danger-soft p-4">
                     <div className="mb-1 flex items-center gap-1.5 text-[12px] font-semibold text-danger">
                       <TriangleAlert className="h-4 w-4" />
@@ -777,7 +779,15 @@ export function AgentResultPage(props: {
                         </>
                       )}
 
-                      {isLast && isRunning && !showOptimistic && <RunningState currentStep={result.currentStep} />}
+                      {isLast && conv.provisional && (
+                        <ChatStartupNotice conversation={conv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
+                      )}
+                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && (
+                        <RunningState
+                          title={conv.provisional ? (conv.source ? "Starting your chat" : "Choosing a database") : undefined}
+                          currentStep={conv.provisional && !conv.source ? "Matching your question to your connected data" : result.currentStep}
+                        />
+                      )}
                     </section>
                   );
                 })}
@@ -922,6 +932,7 @@ export function AgentResultPage(props: {
                   ref={followUpInputRef}
                   rows={1}
                   value={followUp}
+                  disabled={conv.provisional}
                   onChange={(e) => setFollowUp(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
@@ -945,7 +956,7 @@ export function AgentResultPage(props: {
                   <button
                     aria-label="Ask"
                     onClick={() => void submitFollowUp()}
-                    disabled={!followUp.trim()}
+                    disabled={conv.provisional || !followUp.trim()}
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-invert text-invert-ink hover:opacity-90 disabled:cursor-not-allowed disabled:bg-hover disabled:text-faint disabled:opacity-100 disabled:hover:opacity-100"
                   >
                     <ArrowUp className="h-4 w-4" />

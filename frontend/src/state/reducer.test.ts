@@ -8,29 +8,46 @@ const started: AppState = reducer(initialState, {
 });
 
 describe("reducer", () => {
-  it("replaces a pending History entry atomically while preserving other pending questions", () => {
-    let state = reducer(started, {
-      type: "PENDING_CHAT_STARTED", chat: { id: "first", title: "First question", createdAt: 2 },
-    });
+  it("focuses a submitted chat immediately and keeps its view and position when its session starts", () => {
+    let state = reducer(started, { type: "NEW_FLOW" });
+    state = reducer(state, { type: "CHAT_SUBMITTED", id: "new", title: "New question", createdAt: 2 });
+    expect(state).toMatchObject({ activeId: "new", view: "result" });
+    expect(state.conversations[0]).toMatchObject({ id: "new", provisional: true, status: "starting" });
+    state = reducer(state, { type: "SET_VIEW", view: "canvas" });
+    expect(state).toMatchObject({ activeId: "new", view: "canvas", currentCanvasWorkId: "new" });
+    state = reducer(state, { type: "SET_VIEW", view: "result" });
+    expect(state).toMatchObject({ activeId: "new", view: "result" });
+    state = reducer(state, { type: "SET_VIEW", view: "canvas" });
     state = reducer(state, {
-      type: "PENDING_CHAT_STARTED", chat: { id: "second", title: "Second question", createdAt: 3 },
+      type: "CONVERSATION_STARTED", id: "new", provisionalId: "new", title: "New question",
+      database: "db1", databases: ["db1"], mode: "agent", createdAt: 99,
     });
-    state = reducer(state, { type: "NEW_FLOW" });
-    state = reducer(state, { type: "PENDING_CHAT_DATABASE", id: "first", database: "db1" });
-    expect(state.pendingChats).toHaveLength(2);
-    state = reducer(state, {
-      type: "CONVERSATION_STARTED", id: "created", pendingId: "first", background: true,
-      title: "First question", database: "db1", databases: ["db1"], mode: "agent", createdAt: 99,
-    });
-    expect(state.pendingChats.map((chat) => chat.id)).toEqual(["second"]);
-    expect(state.conversations.map((chat) => chat.id)).toEqual(["created", "t1"]);
+    expect(state).toMatchObject({ activeId: "new", view: "canvas", canvasDb: "db1" });
+    expect(state.conversations.map((chat) => chat.id)).toEqual(["new", "t1"]);
     expect(state.conversations[0].createdAt).toBe(2);
-    expect(state).toMatchObject({ view: "home", activeId: null });
+    expect(state.conversations[0].provisional).toBeUndefined();
+  });
 
-    state = reducer(state, { type: "PENDING_CHAT_FINISHED", id: "first" });
-    expect(state.pendingChats.map((chat) => chat.id)).toEqual(["second"]);
-    state = reducer(state, { type: "PENDING_CHAT_FINISHED", id: "second" });
-    expect(state.pendingChats).toEqual([]);
+  it("updates an optimistic chat in place after selecting a different chat", () => {
+    let state = reducer(started, { type: "CHAT_SUBMITTED", id: "new", title: "q", createdAt: 2 });
+    state = reducer(state, { type: "OPEN_CONVERSATION", id: "t1" });
+    state = reducer(state, {
+      type: "CONVERSATION_STARTED", id: "new", provisionalId: "new", title: "q",
+      database: "db2", databases: ["db2"], mode: "agent", createdAt: 99,
+    });
+    expect(state).toMatchObject({ activeId: "t1", view: "result", canvasDb: "db1" });
+    expect(state.conversations.map((chat) => chat.id)).toEqual(["new", "t1"]);
+  });
+
+  it("keeps the failed chat open until the user leaves it", () => {
+    let state = reducer(started, { type: "CHAT_SUBMITTED", id: "new", title: "q", createdAt: 2 });
+    state = reducer(state, { type: "SET_VIEW", view: "canvas" });
+    state = reducer(state, { type: "CONV_ERROR", id: "new", message: "Could not connect" });
+    expect(state).toMatchObject({ activeId: "new", view: "canvas" });
+    expect(state.conversations[0]).toMatchObject({ status: "error", error: "Could not connect" });
+    state = reducer(state, { type: "CHAT_START_DISCARDED", id: "new" });
+    expect(state).toMatchObject({ activeId: null, view: "home" });
+    expect(state.conversations.map((chat) => chat.id)).toEqual(["t1"]);
   });
 
   it("CONVERSATION_STARTED (agent) prepends conversation, activates it, lands on result page", () => {

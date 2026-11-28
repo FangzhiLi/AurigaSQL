@@ -55,17 +55,65 @@ export function reducer(state: AppState, action: Action): AppState {
       const width = normalizeSidebarWidth(action.width);
       return state.sidebar_width === width ? state : { ...state, sidebar_width: width };
     }
-    case "PENDING_CHAT_STARTED":
-      return { ...state, pendingChats: [action.chat, ...state.pendingChats] };
-    case "PENDING_CHAT_DATABASE":
+    case "CHAT_SUBMITTED": {
+      const conversation: Conversation = {
+        id: action.id,
+        provisional: true,
+        database: "",
+        databases: [],
+        mode: "agent",
+        canvasWorkId: null,
+        parentThreadId: null,
+        parentNodeId: null,
+        title: action.title,
+        summary: null,
+        rawEvents: [],
+        timeline: [],
+        pendingQuestion: null,
+        status: "starting",
+        turnInFlight: true,
+        sseConnected: false,
+        error: null,
+        createdAt: action.createdAt,
+      };
       return {
         ...state,
-        pendingChats: state.pendingChats.map((chat) => chat.id === action.id ? { ...chat, database: action.database } : chat),
+        conversations: [conversation, ...state.conversations],
+        activeId: conversation.id,
+        view: "result",
+        canvasDb: null,
+        currentCanvasWorkId: conversation.id,
+        canvasScope: "all",
+        entryMode: "agent",
+        answerTarget: null,
       };
-    case "PENDING_CHAT_FINISHED":
-      return { ...state, pendingChats: state.pendingChats.filter((chat) => chat.id !== action.id) };
+    }
+    case "CHAT_SOURCE_SELECTED":
+      return patch(state, action.id, (conversation) => ({
+        ...conversation,
+        source: action.source,
+        sourceMismatch: undefined,
+        database: action.source.display_name,
+        databases: [action.source.display_name],
+      }));
+    case "CHAT_SOURCE_MISMATCH":
+      return patch(state, action.id, (conversation) => ({ ...conversation, sourceMismatch: action.mismatch }));
+    case "CHAT_START_DISCARDED": {
+      const conversations = state.conversations.filter((c) => c.id !== action.id || !c.provisional);
+      if (conversations.length === state.conversations.length) return state;
+      const active = state.activeId === action.id;
+      return {
+        ...state,
+        conversations,
+        view: active ? "home" : state.view,
+        activeId: active ? null : state.activeId,
+        currentCanvasWorkId: state.currentCanvasWorkId === action.id ? null : state.currentCanvasWorkId,
+        canvasDb: active ? null : state.canvasDb,
+        entryMode: active ? "agent" : state.entryMode,
+      };
+    }
     case "CONVERSATION_STARTED": {
-      const pending = state.pendingChats.find((chat) => chat.id === action.pendingId);
+      const pending = state.conversations.find((c) => c.id === action.provisionalId && c.provisional);
       const conv: Conversation = {
         id: action.id,
         ...(action.temporary ? { temporary: true } : {}),
@@ -89,7 +137,14 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: pending?.createdAt ?? action.createdAt,
       };
-      const pendingChats = state.pendingChats.filter((chat) => chat.id !== action.pendingId);
+      if (pending) {
+        return {
+          ...patch(state, pending.id, () => conv),
+          activeId: state.activeId === pending.id ? conv.id : state.activeId,
+          currentCanvasWorkId: state.currentCanvasWorkId === pending.id ? conv.id : state.currentCanvasWorkId,
+          canvasDb: state.activeId === pending.id ? conv.database : state.canvasDb,
+        };
+      }
       if (conv.temporary) {
         return {
           ...state,
@@ -98,10 +153,8 @@ export function reducer(state: AppState, action: Action): AppState {
           conversations: [conv, ...state.conversations],
         };
       }
-      if (action.background) return { ...state, pendingChats, conversations: [conv, ...state.conversations] };
       return {
         ...state,
-        pendingChats,
         // agent mode lands on the answer-first result page; canvas mode goes straight to canvas.
         // Embedded canvas starts the same real thread but stays on the home surface until expanded.
         view: action.preserveView ? state.view : action.mode === "agent" ? "result" : "canvas",
