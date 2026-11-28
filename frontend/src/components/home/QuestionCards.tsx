@@ -24,6 +24,8 @@ export function QuestionCards(props: {
   /** True when no ready data source is connected, so there is nothing to sample from. */
   noDataConnected?: boolean;
   onConnectData?: () => void;
+  /** Clears the source selection so samples from every connected database are shown. */
+  onSelectAuto?: () => void;
   onPick: (t: TaskItem) => void;
 }) {
   const [batchIndex, setBatchIndex] = useState(0);
@@ -68,8 +70,19 @@ export function QuestionCards(props: {
     return (
       <section className="w-full" aria-label="Sample questions">
         <p className="text-[12px] text-faint">
-          No sample questions for <span className="font-medium text-muted">{props.filteredBySourceName}</span> yet.
-          Switch to Auto to browse questions from all connected databases.
+          No sample questions for <span className="font-medium text-muted">{props.filteredBySourceName}</span> yet.{" "}
+          {props.onSelectAuto ? (
+            <button
+              type="button"
+              onClick={props.onSelectAuto}
+              className="font-medium text-accent underline-offset-2 transition hover:underline"
+            >
+              Switch to Auto
+            </button>
+          ) : (
+            "Switch to Auto"
+          )}{" "}
+          to browse questions from all connected databases.
         </p>
       </section>
     );

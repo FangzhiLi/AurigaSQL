@@ -65,10 +65,17 @@ describe("filterSampleTasks", () => {
 
   it("shows an empty hint for a selected source without samples", () => {
     const html = renderToStaticMarkup(
-      <QuestionCards tasks={[]} sources={[custom]} filteredBySourceName="Demo Postgres" onPick={() => {}} />,
+      <QuestionCards
+        tasks={[]}
+        sources={[custom]}
+        filteredBySourceName="Demo Postgres"
+        onSelectAuto={() => {}}
+        onPick={() => {}}
+      />,
     );
     expect(html).toContain("No sample questions for");
     expect(html).toContain("Demo Postgres");
+    expect(html).toMatch(/<button[^>]*>Switch to Auto<\/button>/);
   });
 
   it("prompts to connect data when no data source is connected", () => {
