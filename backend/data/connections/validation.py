@@ -109,6 +109,12 @@ def validate_postgres_connection(
     password: str,
     sslmode: str = "prefer",
 ) -> tuple[bool, str]:
+    if sslmode.strip() == "verify-ca" and not _user_root_certificate_exists():
+        return False, (
+            "verify-ca needs the database server's own CA certificate, which can't be added yet. "
+            "Use verify-full to check the certificate against trusted CAs, "
+            "or require to encrypt without checking it."
+        )
     dsn = build_postgres_dsn(
         host=host,
         port=port,
@@ -174,7 +180,36 @@ def build_postgres_dsn(
     # Enforce read-only and query timeout at the connection/session level for
     # agent tools that connect directly through POSTGRES_DSN.
     options = quote("-c default_transaction_read_only=on -c statement_timeout=60000", safe="")
-    return f"postgresql://{user}:{pwd}@{host}:{port}/{db}?sslmode={sslmode}&options={options}"
+    dsn = f"postgresql://{user}:{pwd}@{host}:{port}/{db}?sslmode={sslmode}&options={options}"
+    # Certificate verification needs a root certificate. libpq otherwise looks for
+    # ~/.postgresql/root.crt on the backend host, which users cannot provide, so verify
+    # against the system trust store. "system" needs libpq 16+; older libpq would read
+    # it as a file name, so keep the previous behaviour there.
+    # verify-ca is left alone: libpq refuses it with sslrootcert=system.
+    if sslmode == "verify-full" and _libpq_version() >= 160000:
+        dsn += "&sslrootcert=system"
+    return dsn
+
+
+def _user_root_certificate_exists() -> bool:
+    """libpq's default CA file for verify-ca, on the backend host."""
+    return (Path.home() / ".postgresql" / "root.crt").is_file()
+
+
+def _libpq_version() -> int:
+    """libpq version as an integer (160000 = 16.0), or 0 when no driver is installed."""
+    try:
+        import psycopg
+
+        return psycopg.pq.version()
+    except ModuleNotFoundError:
+        pass
+    try:
+        import psycopg2.extensions
+
+        return psycopg2.extensions.libpq_version()
+    except ModuleNotFoundError:
+        return 0
 
 
 def build_mysql_dsn(

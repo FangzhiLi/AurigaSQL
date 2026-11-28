@@ -34,8 +34,8 @@ const SSL_MODE_HINTS: Record<PostgresSslMode, string> = {
   allow: "Tries unencrypted first, then falls back to SSL if the server requires it.",
   prefer: "Tries SSL first without certificate verification; falls back to plaintext.",
   require: "Encrypts traffic with TLS but skips server certificate verification.",
-  "verify-ca": "Encrypts and verifies the server certificate chain against a trusted CA.",
-  "verify-full": "Strictest mode: verifies both the CA chain and the server hostname.",
+  "verify-ca": "Needs the server's own CA certificate, which can't be added yet. Use verify-full instead.",
+  "verify-full": "Strictest mode: checks the certificate against trusted CAs and the server hostname.",
 };
 
 type TestFeedback = {

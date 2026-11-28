@@ -6,7 +6,11 @@ from pathlib import Path
 
 import duckdb
 
-from data.connections.validation import validate_local_database
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
+
+from data.connections import validation
+from data.connections.validation import build_postgres_dsn, validate_local_database
 
 
 def make_sqlite(path: Path) -> Path:
@@ -50,6 +54,44 @@ class LocalFileEngineMismatchTests(unittest.TestCase):
             with self.subTest(engine=engine):
                 ok, message, _ = validate_local_database(engine, str(maker(self.tmp / f"ok-{engine}.db")))
                 self.assertTrue(ok, message)
+
+
+def dsn_params(sslmode: str) -> dict:
+    dsn = build_postgres_dsn(host="db.example.com", port=5432, database="sales",
+                             username="reader", password="pw", sslmode=sslmode)
+    return {k: v[0] for k, v in parse_qs(urlparse(dsn).query).items()}
+
+
+class PostgresCertificateVerificationTests(unittest.TestCase):
+    def test_verify_full_uses_the_system_trust_store(self):
+        # Without sslrootcert, libpq looks for ~/.postgresql/root.crt on the backend
+        # host, which normally does not exist, so verify-full always failed.
+        with patch.object(validation, "_libpq_version", return_value=160000):
+            self.assertEqual(dsn_params("verify-full").get("sslrootcert"), "system")
+
+    def test_other_modes_do_not_set_a_root_certificate(self):
+        # libpq rejects verify-ca together with sslrootcert=system.
+        for mode in ("disable", "allow", "prefer", "require", "verify-ca"):
+            with self.subTest(mode=mode), patch.object(validation, "_libpq_version", return_value=160000):
+                self.assertNotIn("sslrootcert", dsn_params(mode))
+
+    def test_old_libpq_keeps_previous_behaviour(self):
+        # libpq < 16 would read "system" as a file name, so leave the DSN unchanged.
+        with patch.object(validation, "_libpq_version", return_value=150004):
+            self.assertNotIn("sslrootcert", dsn_params("verify-full"))
+
+    def test_verify_ca_without_a_ca_file_explains_what_to_choose(self):
+        with patch.object(validation, "_user_root_certificate_exists", return_value=False):
+            ok, message = validation.validate_postgres_connection(
+                host="db.example.com", port=5432, database="sales",
+                username="reader", password="pw", sslmode="verify-ca")
+        self.assertFalse(ok)
+        self.assertIn("verify-full", message)
+        self.assertIn("require", message)
+
+    def test_read_only_session_options_are_kept(self):
+        with patch.object(validation, "_libpq_version", return_value=160000):
+            self.assertIn("default_transaction_read_only=on", dsn_params("verify-full")["options"])
 
 
 if __name__ == "__main__":
