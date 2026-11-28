@@ -572,9 +572,22 @@ def _source_schema_text(source: DataSource) -> str:
 
 
 def _source_for_display_name(name: str) -> DataSource:
-    for source in list_data_sources(include_not_ready=False):
-        if source.id == name or source.display_name == name or source.database == name:
+    """Find a source by id, or by display/database name when that name is unique.
+
+    Callers normally pass the source id. Older restored conversations only know a
+    name, and a user connection can share it with a demo database; guessing would
+    show another database's schema, so an ambiguous name is reported instead.
+    """
+    sources = list_data_sources(include_not_ready=False)
+    for source in sources:
+        if source.id == name:
             return source
+    matches = [source for source in sources if name in (source.display_name, source.database)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        names = ", ".join(f"{source.display_name} ({source.engine})" for source in matches)
+        raise HTTPException(409, f"Several data sources are named {name}: {names}. Open it from the data source list instead.")
     raise HTTPException(404, f"Unknown data source: {name}")
 
 
