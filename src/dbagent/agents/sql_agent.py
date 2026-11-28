@@ -5,7 +5,7 @@ import logging
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,7 @@ class SQLAgent:
         column_meanings: dict[str, str] | None = None,
         resume_messages: list[dict[str, Any]] | None = None,
         ipc_dir: str | None = None,
+        ask_callback: Callable[[str], str] | None = None,
     ) -> AgentRunOutput:
         tool_handler_map = build_tool_handler_map()
         # Product interaction tools are optional: knowledge appears only when a
@@ -58,7 +59,7 @@ class SQLAgent:
         extra_tools: list[dict[str, Any]] | None = None
         has_kb = bool(kb_entries)
         has_column_meanings = bool(column_meanings)
-        has_ask = bool(ipc_dir)
+        has_ask = bool(ipc_dir) or ask_callback is not None
         if has_kb or has_column_meanings or has_ask:
             extra_tools = build_interaction_tool_schemas(
                 include_ask=has_ask,
@@ -66,7 +67,7 @@ class SQLAgent:
                 include_knowledge=has_kb,
             )
             tool_handler_map.update(
-                build_interaction_handlers(kb_entries, column_meanings, ipc_dir)
+                build_interaction_handlers(kb_entries, column_meanings, ipc_dir, ask_callback)
             )
         tools = build_llm_tools(db_type=db_type, extra_tools=extra_tools)
         system_prompt = self._build_system_prompt(
@@ -148,7 +149,8 @@ class SQLAgent:
                     tool_response = handler(**args) if handler else f"Error: unknown tool {tool_name}"
                 except Exception as exc:
                     tool_response = f"Error: invalid tool arguments for {tool_name}: {exc}"
-                    logger.warning("tool_call_exception task_id=%s turn=%d tool=%s error=%s", task_id, turn, tool_name, exc)
+                    error = type(exc).__name__ if ask_callback is not None else str(exc)
+                    logger.warning("tool_call_exception task_id=%s turn=%d tool=%s error=%s", task_id, turn, tool_name, error)
                 tool_status = "error" if str(tool_response).startswith("Error:") else "success"
                 logger.info("tool_call_finished task_id=%s turn=%d tool=%s status=%s duration_secs=%.2f output_chars=%d", task_id, turn, tool_name, tool_status, time.monotonic() - tool_t0, len(str(tool_response)))
                 trajectory.append(

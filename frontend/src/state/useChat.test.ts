@@ -153,6 +153,43 @@ describe("chat startup", () => {
     expect(sockets).toHaveLength(0);
   });
 
+  it("starts a temporary session without generating a title and continues it on follow-up", async () => {
+    let state = initialState;
+    const chat = useChat((action) => { state = reducer(state, action); });
+    const finish = pendingStart();
+    const startup = chat.startConversation(
+      source, "Compare credit", "agent", null, null, undefined, undefined, { temporary: true },
+    );
+    finish();
+    await startup;
+    dispose = () => chat.clearConversations(["new"]);
+
+    expect(state).toMatchObject({ view: "result", activeId: "new" });
+    expect(state.conversations[0]).toMatchObject({ id: "new", temporary: true });
+    expect(bff.startFreechat).toHaveBeenCalledWith(source.id, "Compare credit", null, null, undefined, true);
+    expect(bff.summaryTitle).not.toHaveBeenCalled();
+    chat.sendMessage("new", "Compare with last month");
+    expect(bff.turn).toHaveBeenLastCalledWith("new", "Compare with last month", "a-interact", undefined);
+  });
+
+  it("discards a temporary session even when navigation interrupts its creation", async () => {
+    const dispatch = vi.fn();
+    const chat = useChat(dispatch);
+    const finish = pendingStart();
+    const controller = new AbortController();
+    const startup = chat.startConversation(
+      source, "Compare credit", "agent", null, null, undefined, controller.signal, { temporary: true },
+    );
+    controller.abort(CHAT_START_NAVIGATION);
+    finish();
+    await startup;
+
+    expect(bff.cleanup).toHaveBeenCalledExactlyOnceWith("new");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(bff.turn).not.toHaveBeenCalled();
+    expect(bff.summaryTitle).not.toHaveBeenCalled();
+  });
+
   it("avoids creating a session when startup was already canceled", async () => {
     const chat = useChat(vi.fn());
     const controller = new AbortController();

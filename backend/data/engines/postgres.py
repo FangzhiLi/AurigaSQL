@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from dbagent.agents.dbtools import DBType
 from data.models import DataSource
 from shared.config import LOGS_DIR
@@ -8,10 +9,10 @@ from .models import AgentRunConfig, DataSourceSession
 from .sql_utils import ensure_readonly_sql, format_rows
 
 
-def create_session(source: DataSource, task_id: str) -> DataSourceSession:
+def create_session(source: DataSource, task_id: str, *, workspace_dir: Path | None = None) -> DataSourceSession:
     if source.source_type != "user_connection":
         raise ValueError(f"Postgres sources must be user connections: {source.id}")
-    return _create_user_connection_session(source, task_id)
+    return _create_user_connection_session(source, task_id, workspace_dir)
 
 
 def execute_final_sql(session: DataSourceSession, sql: str) -> str:
@@ -22,10 +23,10 @@ def cleanup(session: DataSourceSession) -> None:
     return
 
 
-def _create_user_connection_session(source: DataSource, task_id: str) -> DataSourceSession:
+def _create_user_connection_session(source: DataSource, task_id: str, workspace_dir: Path | None) -> DataSourceSession:
     if not source.dsn:
         raise ValueError(f"Postgres user connection has no DSN: {source.id}")
-    workspace_dir = LOGS_DIR / "data_source_sessions" / task_id
+    workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     return DataSourceSession(
         task_id=task_id,

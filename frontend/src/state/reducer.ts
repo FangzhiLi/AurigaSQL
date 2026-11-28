@@ -68,6 +68,7 @@ export function reducer(state: AppState, action: Action): AppState {
       const pending = state.pendingChats.find((chat) => chat.id === action.pendingId);
       const conv: Conversation = {
         id: action.id,
+        ...(action.temporary ? { temporary: true } : {}),
         source: action.source,
         database: action.database,
         databases: action.databases,
@@ -89,6 +90,14 @@ export function reducer(state: AppState, action: Action): AppState {
         createdAt: pending?.createdAt ?? action.createdAt,
       };
       const pendingChats = state.pendingChats.filter((chat) => chat.id !== action.pendingId);
+      if (conv.temporary) {
+        return {
+          ...state,
+          view: "result",
+          activeId: conv.id,
+          conversations: [conv, ...state.conversations],
+        };
+      }
       if (action.background) return { ...state, pendingChats, conversations: [conv, ...state.conversations] };
       return {
         ...state,
@@ -258,11 +267,20 @@ export function reducer(state: AppState, action: Action): AppState {
     case "DELETE_CONVERSATION": {
       const conversations = state.conversations.filter((c) => c.id !== action.id);
       const wasActive = state.activeId === action.id;
+      const deletedConversation = state.conversations.find((c) => c.id === action.id) ?? null;
+      if (deletedConversation?.temporary) {
+        return {
+          ...state,
+          conversations,
+          view: wasActive ? "home" : state.view,
+          activeId: wasActive ? null : state.activeId,
+          answerTarget: state.answerTarget === action.id ? null : state.answerTarget,
+        };
+      }
       const nextActiveId = wasActive ? conversations[0]?.id ?? null : state.activeId;
       const nextActiveConversation = nextActiveId
         ? conversations.find((c) => c.id === nextActiveId) ?? null
         : null;
-      const deletedConversation = state.conversations.find((c) => c.id === action.id) ?? null;
       return {
         ...state,
         conversations,

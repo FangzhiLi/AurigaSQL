@@ -10,6 +10,7 @@ import { DataSourceTabs } from "./DatabaseTabs";
 import { filterSampleTasks, QuestionCards } from "./QuestionCards";
 import type { QueryMode } from "../../state/types";
 import { FlowModeSwitch } from "../FlowModeSwitch";
+import { TemporaryChatControl } from "../TemporaryChatControl";
 import type { BranchTarget } from "../canvas/CanvasComposer";
 import type { CanvasToneId } from "../../lib/canvasTones";
 import { PendingChatMain } from "../result/PendingChatMain";
@@ -44,6 +45,8 @@ function errorMessage(error: unknown): string {
 export function HomePage(props: {
   conversations: Conversation[];
   activeId: string | null;
+  temporaryChat: boolean;
+  onToggleTemporaryChat: () => void;
   onNewFlow: () => void;
   onOpen: (id: string) => void;
   onDeleteConversation: (id: string) => void;
@@ -54,7 +57,7 @@ export function HomePage(props: {
     signal?: AbortSignal,
     branchTarget?: BranchTarget | null,
     parentContext?: string,
-    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string },
+    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string; temporary?: boolean },
   ) => Promise<void>;
   onOpenCanvas: (source: DataSource | null) => void;
   selectedDataSource?: DataSource | null;
@@ -77,7 +80,7 @@ export function HomePage(props: {
   const [sourceMismatch, setSourceMismatch] = useState<SourceMismatch | null>(null);
   const [highlight, setHighlight] = useState(false);
   const [pendingChat, setPendingChat] = useState<PendingChat | null>(null);
-  const startControllerRef = useRef<AbortController | null>(null);
+  const startControllerRef = useRef<{ controller: AbortController; temporary: boolean } | null>(null);
   const appliedSelectionTokenRef = useRef<number | undefined>(undefined);
   const busy = pendingChat !== null;
   const selectedSource = sources.find((source) => source.id === selectedSourceId && source.ready) ?? null;
@@ -115,7 +118,7 @@ export function HomePage(props: {
     else signal.addEventListener("abort", cancelMatching, { once: true });
     let resolved: Awaited<ReturnType<typeof bff.resolveDataSource>>;
     try {
-      resolved = await bff.resolveDataSource(query, modelId, matching.signal);
+      resolved = await bff.resolveDataSource(query, modelId, matching.signal, props.temporaryChat);
     } catch (error) {
       if (matching.signal.aborted) throw error;
       if (selectedSource) {
@@ -153,30 +156,36 @@ export function HomePage(props: {
     options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string },
   ) {
     if (!signal?.aborted) setSourceMismatch(null);
-    await props.onStart(source, query, mode, signal, branchTarget, parentContext, options);
+    await props.onStart(source, query, mode, signal, branchTarget, parentContext, {
+      ...options,
+      temporary: props.temporaryChat,
+    });
   }
 
   async function runPendingStart(
     pending: PendingChat,
-    start: (signal: AbortSignal, pendingId: string) => Promise<void>,
+    start: (signal: AbortSignal, pendingId: string | undefined) => Promise<void>,
   ) {
     if (startControllerRef.current) return;
     const controller = new AbortController();
-    const id = crypto.randomUUID();
-    startControllerRef.current = controller;
+    const temporary = props.temporaryChat;
+    const id = temporary ? undefined : crypto.randomUUID();
+    startControllerRef.current = { controller, temporary };
     setPendingChat({ ...pending, id });
-    dispatch({ type: "PENDING_CHAT_STARTED", chat: { id, title: pending.title, database: pending.database, createdAt: Date.now() } });
+    if (id) {
+      dispatch({ type: "PENDING_CHAT_STARTED", chat: { id, title: pending.title, database: pending.database, createdAt: Date.now() } });
+    }
     setHint(null);
     try {
       await start(controller.signal, id);
     } catch (error) {
       if (!controller.signal.aborted) setHint(errorMessage(error));
-      else if (controller.signal.reason === CHAT_START_NAVIGATION) {
+      else if (!temporary && controller.signal.reason === CHAT_START_NAVIGATION) {
         toast.error(errorMessage(error), { description: pending.title });
       }
     } finally {
-      dispatch({ type: "PENDING_CHAT_FINISHED", id });
-      if (startControllerRef.current === controller) {
+      if (id) dispatch({ type: "PENDING_CHAT_FINISHED", id });
+      if (startControllerRef.current?.controller === controller) {
         startControllerRef.current = null;
         setPendingChat(null);
       }
@@ -235,7 +244,8 @@ export function HomePage(props: {
   }, []);
 
   useEffect(() => () => {
-    startControllerRef.current?.abort(CHAT_START_NAVIGATION);
+    const pending = startControllerRef.current;
+    pending?.controller.abort(pending.temporary ? undefined : CHAT_START_NAVIGATION);
     startControllerRef.current = null;
   }, []);
 
@@ -280,21 +290,22 @@ export function HomePage(props: {
         }
         return;
       }
-      dispatch({ type: "PENDING_CHAT_DATABASE", id: pendingId, database: source.display_name });
+      if (pendingId) dispatch({ type: "PENDING_CHAT_DATABASE", id: pendingId, database: source.display_name });
       if (!signal.aborted) setPendingChat({ ...pending, id: pendingId, database: source.display_name });
       await startWithSource(source, query, "agent", signal, undefined, undefined, { pendingId });
     });
   }
 
   function handlePauseStart() {
-    startControllerRef.current?.abort();
+    startControllerRef.current?.controller.abort();
     startControllerRef.current = null;
     if (pendingChat?.id) dispatch({ type: "PENDING_CHAT_FINISHED", id: pendingChat.id });
     setPendingChat(null);
   }
 
   function leavePendingStart() {
-    startControllerRef.current?.abort(CHAT_START_NAVIGATION);
+    const pending = startControllerRef.current;
+    pending?.controller.abort(pending.temporary ? undefined : CHAT_START_NAVIGATION);
     startControllerRef.current = null;
     setPendingChat(null);
   }
@@ -322,16 +333,26 @@ export function HomePage(props: {
   }
 
   function handleModeChange(mode: QueryMode) {
-    if (mode !== "workspace") return;
+    if (mode !== "workspace" || props.temporaryChat) return;
     leavePendingStart();
     props.onOpenCanvas(selectedSource);
+  }
+
+  function toggleTemporaryChat() {
+    if (props.temporaryChat) {
+      leavePendingStart();
+      setDraft("");
+    }
+    setHint(null);
+    setSourceMismatch(null);
+    props.onToggleTemporaryChat();
   }
 
   return (
     <div className="app-shell-bg flex h-screen w-screen overflow-hidden text-ink">
       <HomeSidebar
         conversations={props.conversations}
-        pendingChat={pendingChat}
+        pendingChat={props.temporaryChat ? null : pendingChat}
         activeSection="chat"
         activeConversationId={props.activeId}
         onNewFlow={() => {
@@ -353,15 +374,20 @@ export function HomePage(props: {
           database={pendingChat.database}
           onStop={handlePauseStart}
           onModeChange={handleModeChange}
+          onExitTemporaryChat={props.temporaryChat ? toggleTemporaryChat : undefined}
         />
       ) : (
         <main className="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8 lg:px-12">
-          <div className="-ml-3 flex justify-start sm:-ml-4">
-            <FlowModeSwitch mode="agent" onModeChange={handleModeChange} />
+          <div className="-ml-3 flex flex-wrap items-center gap-3 sm:-ml-4">
+            {!props.temporaryChat && <FlowModeSwitch mode="agent" onModeChange={handleModeChange} />}
+            <TemporaryChatControl active={props.temporaryChat} onToggle={toggleTemporaryChat} disabled={busy} />
           </div>
           <div className="mx-auto flex w-full max-w-4xl flex-col pt-3 sm:pt-5">
             <div className="mb-6">
               <HomeHero variant="default" />
+              {props.temporaryChat && (
+                <p className="mt-2 text-center text-[13px] text-muted">This chat stays out of history and clears when you leave.</p>
+              )}
             </div>
             <div className="w-full space-y-4">
               <div className="relative w-full">

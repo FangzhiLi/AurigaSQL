@@ -77,6 +77,7 @@ function readConversation(value: unknown): Conversation | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
   if (
+    record.temporary === true ||
     typeof record.id !== "string" ||
     typeof record.database !== "string" ||
     !Array.isArray(record.databases) ||
@@ -166,13 +167,19 @@ export function loadAppState(): AppState {
 export function saveAppState(state: AppState) {
   if (typeof window === "undefined") return;
   try {
+    const temporaryIds = new Set(
+      state.conversations.filter((conversation) => conversation.temporary).map((conversation) => conversation.id),
+    );
+    const temporaryIsActive = state.activeId !== null && temporaryIds.has(state.activeId);
     const payload: PersistedState = {
       ...state,
+      view: temporaryIsActive ? "home" : state.view,
+      activeId: temporaryIsActive ? null : state.activeId,
+      answerTarget: state.answerTarget !== null && temporaryIds.has(state.answerTarget) ? null : state.answerTarget,
       pendingChats: [],
-      conversations: state.conversations.map((conversation) => ({
-        ...conversation,
-        sseConnected: false,
-      })),
+      conversations: state.conversations
+        .filter((conversation) => !conversation.temporary)
+        .map((conversation) => ({ ...conversation, sseConnected: false })),
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     window.localStorage.removeItem(LEGACY_STORAGE_KEY);

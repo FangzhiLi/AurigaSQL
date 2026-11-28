@@ -136,6 +136,7 @@ function buildBranchParentContext(conversations: Conversation[], target?: Branch
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState, loadAppState);
   const chat = useChat(dispatch);
+  const [temporaryChat, setTemporaryChat] = useState(false);
   const [workspaceSource, setWorkspaceSource] = useState<DataSource | null>(null);
   const [workspaceSources, setWorkspaceSources] = useState<DataSource[]>([]);
   const [canvasSourceMismatch, setCanvasSourceMismatch] = useState<CanvasSourceMismatch | null>(null);
@@ -213,6 +214,26 @@ export default function App() {
   }, [chat.subscribe, state.conversations]);
 
   const activeConversation = state.conversations.find((c) => c.id === state.activeId) ?? null;
+  const temporaryTaskId = activeConversation?.temporary ? activeConversation.id : null;
+  useEffect(() => {
+    if (!temporaryTaskId) return;
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      void bff.cleanup(temporaryTaskId, true).catch(() => {});
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [temporaryTaskId]);
+
+  function discardTemporaryChat() {
+    setTemporaryChat(false);
+    if (temporaryTaskId) void chat.deleteConversation(temporaryTaskId);
+  }
+
+  function newFlow() {
+    discardTemporaryChat();
+    dispatch({ type: "NEW_FLOW" });
+  }
   // Both modes start a real agent thread immediately; canvas mode simply opens
   // that thread on the canvas instead of the answer-first result page.
   const onStart = (
@@ -222,7 +243,7 @@ export default function App() {
     signal?: AbortSignal,
     branchTarget?: BranchTarget | null,
     parentContext?: string,
-    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string },
+    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string; temporary?: boolean },
   ) =>
     {
       const canvasWorkId =
@@ -246,6 +267,8 @@ export default function App() {
   };
 
   const openConversation = (id: string, view?: "result" | "canvas") => {
+    if (id === temporaryTaskId) return;
+    discardTemporaryChat();
     setCanvasSourceMismatch(null);
     dispatch({ type: "OPEN_CONVERSATION", id, view });
   };
@@ -274,10 +297,15 @@ export default function App() {
   };
 
   const showWorkspaceCanvas = (source: DataSource | null, preserveActiveThread = true) => {
+    discardTemporaryChat();
     clearCanvasTransitionTimer();
     setCanvasTransitionPhase("enter");
     setWorkspaceSource(source);
-    dispatch({ type: "OPEN_WORKSPACE", database: source?.display_name ?? "Canvas", preserveActiveThread });
+    dispatch({
+      type: "OPEN_WORKSPACE",
+      database: source?.display_name ?? "Canvas",
+      preserveActiveThread: preserveActiveThread && !temporaryTaskId,
+    });
     canvasTransitionTimeoutRef.current = window.setTimeout(() => {
       setCanvasTransitionPhase(null);
       canvasTransitionTimeoutRef.current = null;
@@ -364,8 +392,10 @@ export default function App() {
         key={activeConversation.id}
         conversation={activeConversation}
         conversations={state.conversations}
-        onShowProcess={() => dispatch({ type: "SET_VIEW", view: "canvas", canvasScope: "all" })}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        onShowProcess={() => {
+          if (!temporaryTaskId) dispatch({ type: "SET_VIEW", view: "canvas", canvasScope: "all" });
+        }}
+        onNewFlow={newFlow}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
         onRevertConversation={chat.revertConversationToNode}
@@ -384,7 +414,7 @@ export default function App() {
     content = (
       <WorkspaceSetupPage
         conversations={state.conversations}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        onNewFlow={newFlow}
         onBack={() => dispatch({ type: "SET_VIEW", view: "home" })}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
@@ -437,7 +467,7 @@ export default function App() {
         }}
         onAnswer={chat.answerPending}
         onStop={chat.cancel}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        onNewFlow={newFlow}
         onStartOverWorkspace={() => startOverWorkspace("canvas")}
         workspaceResetToken={workspaceResetToken}
         transitionPhase={canvasTransitionPhase}
@@ -473,7 +503,9 @@ export default function App() {
       <HomePage
         conversations={state.conversations}
         activeId={state.activeId}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        temporaryChat={temporaryChat}
+        onToggleTemporaryChat={() => setTemporaryChat((current) => !current)}
+        onNewFlow={newFlow}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
         onStart={onStart}
@@ -506,7 +538,7 @@ export default function App() {
           setCanvasSourceMismatch(null);
           setDataSelectionToken((token) => token + 1);
           setDataConnectionVersion((version) => version + 1);
-          if (state.view !== "home") dispatch({ type: "NEW_FLOW" });
+          if (state.view !== "home") newFlow();
           setSettingsTab(null);
         }}
         onOpenDataSourceInCanvas={(source) => {
