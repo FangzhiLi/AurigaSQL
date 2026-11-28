@@ -915,7 +915,12 @@ def _test_profile_connection(model: Optional[str], api_key: Optional[str], api_b
 
 
 async def health():
-    return {"status": "ok", "agent_runtime": "dbagent", "services": {}}
+    return {
+        "status": "ok",
+        "agent_runtime": "dbagent",
+        "services": {},
+        "features": {"temporary_chat": settings.temporary_chat_enabled},
+    }
 
 
 async def models():
@@ -1074,6 +1079,8 @@ async def demo_data_sources():
 
 async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     """Pick the most relevant connected data source for a free-form question."""
+    if req.temporary and not settings.temporary_chat_enabled:
+        raise HTTPException(403, "Temporary Chat is disabled.")
     query = (req.query or "").strip()
     if not query:
         raise HTTPException(400, "query is required")
@@ -1384,6 +1391,8 @@ async def tasks(limit: int = 200):
 
 async def freechat_start(req: FreechatStartRequest):
     """Create a product chat session over a selected demo data source."""
+    if req.temporary and not settings.temporary_chat_enabled:
+        raise HTTPException(403, "Temporary Chat is disabled.")
     task_id = f"freechat_{uuid.uuid4().hex[:12]}"
     try:
         source = resolve_data_source(req.source_id)

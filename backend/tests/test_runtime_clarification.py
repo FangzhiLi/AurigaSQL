@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+from api.app import create_app
 from api.handlers import _call_llm_for_selected_model
 from data.models import DataSource
 from data.engines.models import AgentRunConfig, DataSourceSession
@@ -181,6 +183,18 @@ class ConnectionIsolationTests(unittest.TestCase):
 
 
 class TemporaryRoutingTests(unittest.TestCase):
+    def test_disabled_feature_is_hidden_and_rejects_temporary_requests(self):
+        client = TestClient(create_app())
+        with patch("api.handlers.settings.temporary_chat_enabled", False):
+            self.assertFalse(client.get("/health").json()["features"]["temporary_chat"])
+            for endpoint, payload in [
+                ("/freechat/start", {"source_id": "unused", "query": "test"}),
+                ("/data-sources/resolve", {"query": "test"}),
+            ]:
+                response = client.post(endpoint, json={**payload, "temporary": True})
+                self.assertEqual(response.status_code, 403)
+            self.assertEqual(client.post("/freechat/start", json={"source_id": "unused", "query": "test"}).status_code, 404)
+
     def test_temporary_source_routing_disables_model_logging_and_cache(self):
         messages = [{"role": "user", "content": "temporary question"}]
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="source choice"))])

@@ -46,7 +46,7 @@ export function HomePage(props: {
   conversations: Conversation[];
   activeId: string | null;
   temporaryChat: boolean;
-  onToggleTemporaryChat: () => void;
+  onToggleTemporaryChat?: () => void;
   onNewFlow: () => void;
   onOpen: (id: string) => void;
   onDeleteConversation: (id: string) => void;
@@ -355,7 +355,7 @@ export function HomePage(props: {
     }
     setHint(null);
     setSourceMismatch(null);
-    props.onToggleTemporaryChat();
+    props.onToggleTemporaryChat?.();
   }
 
   return (
@@ -390,11 +390,13 @@ export function HomePage(props: {
       ) : (
         <main className="flex min-w-0 flex-1 flex-col">
           <ChatHeader alignToComposer mode={busy ? pendingMode : "agent"} onModeChange={handleModeChange}>
-            <TemporaryChatControl
-              active={props.temporaryChat}
-              onToggle={toggleTemporaryChat}
-              disabled={busy && !props.temporaryChat}
-            />
+            {props.onToggleTemporaryChat && (
+              <TemporaryChatControl
+                active={props.temporaryChat}
+                onToggle={toggleTemporaryChat}
+                disabled={busy && !props.temporaryChat}
+              />
+            )}
           </ChatHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 sm:px-8 lg:px-12">
             <div className="mx-auto flex w-full max-w-4xl flex-col pt-3 sm:pt-5">

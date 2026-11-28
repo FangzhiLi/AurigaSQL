@@ -524,6 +524,12 @@ const LOCAL_MODEL_SETUP_TIMEOUT_MS = 120000;
 
 export const bff = {
   base: BFF_BASE,
+  temporaryChatEnabled: () =>
+    jsonFetch("/health", { cache: "no-store", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, (value) => {
+      const health = expectRecord(value, "health response");
+      return health.features !== undefined
+        && expectRecord(health.features, "health features").temporary_chat === true;
+    }),
   dataSources: () => jsonFetch("/data-sources", { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseDataSourcesResponse),
   demoDataSources: () => jsonFetch("/data-sources/demo", { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseDataSourcesResponse),
   demoConnections: () =>

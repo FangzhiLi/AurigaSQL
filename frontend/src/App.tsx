@@ -141,6 +141,7 @@ function buildBranchParentContext(conversations: Conversation[], target?: Branch
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState, loadAppState);
   const chat = useChat(dispatch);
+  const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
   const [temporarySession, setTemporarySession] = useState<TemporarySession | null>(null);
   const temporaryChat = temporarySession !== null;
   const [workspaceSource, setWorkspaceSource] = useState<DataSource | null>(null);
@@ -179,6 +180,7 @@ export default function App() {
 
   useEffect(() => {
     refreshModels().catch(() => {}); // picker just shows the fallback label if /models is unreachable
+    bff.temporaryChatEnabled().then(setTemporaryChatEnabled).catch(() => {});
   }, []);
 
   async function refreshWorkspaceSources() {
@@ -459,7 +461,7 @@ export default function App() {
           ? dispatch({ type: "SET_VIEW", view: "result" })
           : dispatch({ type: "NEW_FLOW" })}
         temporaryChat={temporaryChat}
-        onToggleTemporaryChat={() => {
+        onToggleTemporaryChat={temporaryChatEnabled ? () => {
           if (temporarySession) {
             newFlow();
           } else {
@@ -468,7 +470,7 @@ export default function App() {
             dispatch({ type: "NEW_FLOW" });
             dispatch({ type: "SET_VIEW", view: "canvas", canvasScope: "all" });
           }
-        }}
+        } : undefined}
         onStart={(database, query, branchTarget, canvasTone) => {
           const parentContext = buildBranchParentContext(state.conversations, branchTarget);
           const parentConversation = branchTarget
@@ -541,10 +543,10 @@ export default function App() {
         conversations={state.conversations}
         activeId={state.activeId}
         temporaryChat={temporaryChat}
-        onToggleTemporaryChat={() => {
+        onToggleTemporaryChat={temporaryChatEnabled ? () => {
           if (temporarySession) discardTemporaryChat();
           else setTemporarySession(createTemporarySession());
-        }}
+        } : undefined}
         onNewFlow={newFlow}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
