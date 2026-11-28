@@ -230,26 +230,14 @@ function CanvasDataSourcePanel(props: {
     (acc[source.source_group] ??= []).push(source);
     return acc;
   }, {});
-  const disconnectableDemoGroupId = Object.keys(groups).find((groupId) => groupId !== "user_connection");
+  const showAuto = props.onSelectAutoSource && props.sources.some((source) => source.ready);
+  const disconnectDemoGroup = props.onDisconnectDataGroup;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-4">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-faint">Data source</p>
-          <h2 className="mt-1 text-[16px] font-semibold text-ink">Choose database</h2>
-        </div>
-        {props.onDisconnectDataGroup && disconnectableDemoGroupId && (
-          <button
-            type="button"
-            onClick={() => props.onDisconnectDataGroup?.(disconnectableDemoGroupId)}
-            title="Disconnect demo data — removes it from this workspace"
-            className="mt-5 inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-faint transition hover:bg-danger-soft hover:text-danger"
-          >
-            <Unplug className="h-3 w-3" />
-            Disconnect
-          </button>
-        )}
+      <div className="px-5 pb-3 pt-4">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-faint">Data source</p>
+        <h2 className="mt-1 text-[16px] font-semibold text-ink">Choose database</h2>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {props.sources.length === 0 ? (
@@ -258,32 +246,45 @@ function CanvasDataSourcePanel(props: {
           </div>
         ) : (
           <div className="space-y-4">
+            {showAuto && (
+              <div className="flex">
+                <button
+                  type="button"
+                  title="Automatically choose the database for each question"
+                  aria-pressed={props.selectedSourceId === null}
+                  onClick={props.onSelectAutoSource}
+                  className={cn(
+                    "inline-flex h-7 max-w-full items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors",
+                    props.selectedSourceId === null
+                      ? "border-accent bg-accent-soft text-accent"
+                      : "border-line bg-card text-muted hover:bg-hover hover:text-ink",
+                  )}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Auto</span>
+                </button>
+              </div>
+            )}
             {Object.entries(groups).map(([groupId, sources]) => (
               <section key={groupId}>
-                {(Object.keys(groups).length > 1 || groupId !== "bird") && (
-                  <div className="mb-2 flex items-center justify-between gap-3 px-1">
-                    <div className="text-[11px] font-medium text-muted">
-                      {demoGroupLabel(groupId)}
-                    </div>
+                <div className="mb-2 flex items-center justify-between gap-3 px-1">
+                  <div className="text-[11px] font-medium text-muted">
+                    {demoGroupLabel(groupId)}
                   </div>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  {Object.keys(groups)[0] === groupId && (
+                  {(groupId === "bird" || groupId === "bird_interact_a") && disconnectDemoGroup && (
                     <button
                       type="button"
-                      title="Automatically choose the database for each question"
-                      onClick={props.onSelectAutoSource}
-                      className={cn(
-                        "inline-flex h-7 max-w-full items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors",
-                        props.selectedSourceId === null
-                          ? "border-accent bg-accent-soft text-accent"
-                          : "border-line bg-card text-muted hover:bg-hover hover:text-ink",
-                      )}
+                      title={`Disconnect ${demoGroupLabel(groupId)}`}
+                      aria-label={`Disconnect ${demoGroupLabel(groupId)}`}
+                      onClick={() => disconnectDemoGroup(groupId)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-faint transition hover:bg-danger-soft hover:text-danger"
                     >
-                      <Sparkles className="h-3 w-3" />
-                      <span>Auto</span>
+                      <Unplug className="h-3 w-3" />
+                      Disconnect
                     </button>
                   )}
+                </div>
+                <div className="flex flex-wrap gap-2">
                   {sources.map((source) => {
                     const selected = props.selectedSourceId === source.id;
                     return (

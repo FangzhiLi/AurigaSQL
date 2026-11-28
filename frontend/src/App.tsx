@@ -480,6 +480,7 @@ export default function App() {
         selectedDataSource={workspaceSource}
         selectedSourceToken={dataSelectionToken}
         onOpenCanvas={openWorkspace}
+        onDisconnectDemoGroup={handleDisconnectWorkspaceDataGroup}
         onOpenConnections={() => openSettings("connections")}
         onOpenLlmConfig={() => openSettings("models")}
         dataConnectionVersion={dataConnectionVersion}
