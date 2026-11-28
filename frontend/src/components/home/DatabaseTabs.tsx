@@ -34,6 +34,7 @@ export function DataSourceTabs(props: {
     (acc[source.source_group] ??= []).push(source);
     return acc;
   }, {});
+  const groupEntries = Object.entries(groups);
 
   return (
     <section
@@ -70,26 +71,24 @@ export function DataSourceTabs(props: {
             </button>
           </div>
         )}
-        {Object.entries(groups).map(([groupId, sources]) => {
-          const showHeader = Object.keys(groups).length > 1 || groupId !== "bird";
+        {groupEntries.map(([groupId, sources]) => {
+          const showDisconnect = isDemoGroupId(groupId) && (groupEntries.length > 1 || groupId !== "bird");
           return (
             <div key={groupId}>
-              {showHeader && (
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-medium text-muted">{demoGroupLabel(groupId)}</div>
-                  {isDemoGroupId(groupId) && (
-                    <button
-                      type="button"
-                      title={`Disconnect ${demoGroupLabel(groupId)}`}
-                      onClick={() => props.onDisconnectDemoGroup?.(groupId)}
-                      className="inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] text-faint transition hover:bg-danger-soft hover:text-danger"
-                    >
-                      <Unplug className="h-3 w-3" />
-                      Disconnect
-                    </button>
-                  )}
-                </div>
-              )}
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="text-[11px] font-medium text-muted">{demoGroupLabel(groupId)}</div>
+                {showDisconnect && (
+                  <button
+                    type="button"
+                    title={`Disconnect ${demoGroupLabel(groupId)}`}
+                    onClick={() => props.onDisconnectDemoGroup?.(groupId)}
+                    className="inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] text-faint transition hover:bg-danger-soft hover:text-danger"
+                  >
+                    <Unplug className="h-3 w-3" />
+                    Disconnect
+                  </button>
+                )}
+              </div>
             <div className="flex flex-wrap gap-2">
               {sources.map((source) => {
                 const selected = props.selectedSourceId === source.id;
