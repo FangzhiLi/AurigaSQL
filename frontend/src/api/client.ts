@@ -33,6 +33,22 @@ function parseJson(text: string): unknown {
   }
 }
 
+export type HttpError = Error & { status: number };
+
+/** FastAPI errors carry a readable `detail`; show that, in full, instead of the raw body. */
+export function httpError(response: Response, text: string): HttpError {
+  let payload: unknown = null;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    // Not JSON (proxy error page, plain text); fall back to the status line.
+  }
+  const detail = isRecord(payload) && typeof payload.detail === "string" ? payload.detail : null;
+  const error = new Error(detail ?? `${response.status} ${response.statusText}: ${text.slice(0, 200)}`) as HttpError;
+  error.status = response.status;
+  return error;
+}
+
 export async function jsonFetch<T>(
   path: string,
   init?: JsonFetchInit,
@@ -70,7 +86,7 @@ export async function jsonFetch<T>(
     const r = await fetch(`${BFF_BASE}${path}`, opts);
     if (!r.ok) {
       const text = await r.text().catch(() => "");
-      throw new Error(`${r.status} ${r.statusText}: ${text.slice(0, 200)}`);
+      throw httpError(r, text);
     }
     const text = await r.text();
     const payload = parseJson(text);
