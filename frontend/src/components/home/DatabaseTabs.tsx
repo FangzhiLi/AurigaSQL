@@ -51,6 +51,25 @@ export function DataSourceTabs(props: {
         </div>
       )}
       <div className="space-y-3 px-2 pb-1">
+        {props.sources.length > 0 && (
+          <div className="flex">
+            <button
+              type="button"
+              title="Automatically choose the database for each question"
+              aria-pressed={props.selectedSourceId === null}
+              onClick={props.onSelectAutoSource}
+              className={cn(
+                "inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] transition-colors",
+                props.selectedSourceId === null
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-line bg-canvas text-muted hover:bg-hover",
+              )}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>Auto</span>
+            </button>
+          </div>
+        )}
         {Object.entries(groups).map(([groupId, sources]) => {
           const showHeader = Object.keys(groups).length > 1 || groupId !== "bird";
           return (
@@ -72,22 +91,6 @@ export function DataSourceTabs(props: {
                 </div>
               )}
             <div className="flex flex-wrap gap-2">
-              {Object.keys(groups)[0] === groupId && (
-                <button
-                  type="button"
-                  title="Automatically choose the database for each question"
-                  onClick={props.onSelectAutoSource}
-                  className={cn(
-                    "inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] transition-colors",
-                    props.selectedSourceId === null
-                      ? "border-accent bg-accent-soft text-accent"
-                      : "border-line bg-canvas text-muted hover:bg-hover",
-                  )}
-                >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                  <span>Auto</span>
-                </button>
-              )}
               {sources.map((source) => {
                 const selected = props.selectedSourceId === source.id;
                 const content = (
