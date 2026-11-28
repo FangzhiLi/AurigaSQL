@@ -13,12 +13,12 @@ export function PendingChatMain(props: {
   onStop: () => void;
   mode: QueryMode;
   onModeChange: (mode: QueryMode) => void;
-  onExitTemporaryChat?: () => void;
+  onToggleTemporaryChat?: () => void;
 }) {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <ChatHeader mode={props.mode} onModeChange={props.onModeChange}>
-        {props.onExitTemporaryChat && <TemporaryChatControl active onToggle={props.onExitTemporaryChat} />}
+      <ChatHeader mode={props.mode} onModeChange={props.onModeChange} divider={!props.onToggleTemporaryChat}>
+        {props.onToggleTemporaryChat && <TemporaryChatControl active onToggle={props.onToggleTemporaryChat} />}
       </ChatHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">

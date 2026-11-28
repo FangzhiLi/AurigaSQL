@@ -9,7 +9,6 @@ import { HomeComposer } from "./HomeComposer";
 import { DataSourceTabs } from "./DatabaseTabs";
 import { filterSampleTasks, QuestionCards } from "./QuestionCards";
 import type { QueryMode } from "../../state/types";
-import { FlowModeSwitch } from "../FlowModeSwitch";
 import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import type { BranchTarget } from "../canvas/CanvasComposer";
@@ -386,28 +385,21 @@ export function HomePage(props: {
           onStop={handlePauseStart}
           mode={pendingMode}
           onModeChange={handleModeChange}
-          onExitTemporaryChat={props.temporaryChat ? toggleTemporaryChat : undefined}
+          onToggleTemporaryChat={props.temporaryChat ? toggleTemporaryChat : undefined}
         />
       ) : (
         <main className="flex min-w-0 flex-1 flex-col">
-          {props.temporaryChat && (
-            <ChatHeader mode={busy ? pendingMode : "agent"} onModeChange={handleModeChange}>
-              <TemporaryChatControl active onToggle={toggleTemporaryChat} />
-            </ChatHeader>
-          )}
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8 lg:px-12">
-            {!props.temporaryChat && (
-              <div className="-ml-3 flex flex-wrap items-center gap-3 sm:-ml-4">
-                <FlowModeSwitch mode="agent" onModeChange={handleModeChange} />
-                <TemporaryChatControl active={false} onToggle={toggleTemporaryChat} disabled={busy} />
-              </div>
-            )}
+          <ChatHeader mode={busy ? pendingMode : "agent"} onModeChange={handleModeChange}>
+            <TemporaryChatControl
+              active={props.temporaryChat}
+              onToggle={toggleTemporaryChat}
+              disabled={busy && !props.temporaryChat}
+            />
+          </ChatHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 sm:px-8 lg:px-12">
             <div className="mx-auto flex w-full max-w-4xl flex-col pt-3 sm:pt-5">
               <div className="mb-6">
                 <HomeHero variant="default" />
-                {props.temporaryChat && (
-                  <p className="mt-2 text-center text-[13px] text-muted">This chat stays out of history and clears when you leave.</p>
-                )}
               </div>
               <div className="w-full space-y-4">
                 <div className="relative w-full">

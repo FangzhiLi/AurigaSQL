@@ -582,6 +582,7 @@ export function AgentResultPage(props: {
 
       <main className="flex min-w-0 flex-1 flex-col">
         <ChatHeader
+          divider={!conv.temporary}
           onModeChange={(mode) => {
             if (mode === "workspace") props.onShowProcess();
           }}
