@@ -4,7 +4,7 @@ import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { buildHistoryItems } from "../../lib/conversationHistory";
 import { DialectIcon } from "./DialectIcon";
-import { HistoryAvatar, HistoryAvatarPlaceholder } from "./HistoryAvatar";
+import { HistoryAvatar } from "./HistoryAvatar";
 import { useResizable } from "../../lib/useResizable";
 import { ResizeHandle } from "../ResizeHandle";
 import { cn } from "../../lib/cn";
@@ -172,9 +172,7 @@ export function HomeSidebar(props: {
                 onClick={() => props.onOpen(item.latest.id)}
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
-                {c.provisional
-                  ? <HistoryAvatarPlaceholder className="h-8 w-8 shrink-0 rounded-full bg-hover" />
-                  : <HistoryAvatar seed={item.key} className="h-8 w-8 shrink-0 text-muted" />}
+                <HistoryAvatar seed={item.key} className="h-8 w-8 shrink-0 text-muted" />
                 <span className="block min-w-0 flex-1">
                   <HistoryTitle title={c.summary ?? c.title} selected={selected} running={running} />
                   <span className={cn("mt-1 flex items-center gap-1.5 text-[12px]", selected ? "text-accent/75" : "text-faint")}>

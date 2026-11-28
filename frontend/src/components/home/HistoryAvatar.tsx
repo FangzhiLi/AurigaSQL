@@ -442,12 +442,6 @@ export function HistoryAvatar(props: {
   return set ? <AvatarSvg {...props} set={set} /> : null;
 }
 
-/** Stand-in for an entry still being created: its final key (and so its icon) is not known yet,
- *  so show a neutral disc instead of an icon that would change when the entry lands. */
-export function HistoryAvatarPlaceholder({ className }: { className?: string }) {
-  return useHistoryIconStyle() === "off" ? null : <span aria-hidden="true" className={className} />;
-}
-
 function AvatarSvg({ seed, set, index, className }: { seed: string; set: HistoryAvatarSet; index?: number; className?: string }) {
   const id = `ha-${useId().replace(/:/g, "")}`;
   const i = index ?? historyAvatarIndex(seed, HISTORY_AVATAR_COUNTS[set]);
