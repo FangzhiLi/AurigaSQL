@@ -34,7 +34,8 @@ export function DataSourceTabs(props: {
     (acc[source.source_group] ??= []).push(source);
     return acc;
   }, {});
-  const groupEntries = Object.entries(groups);
+  const showAuto = props.onSelectAutoSource && props.sources.some((source) => source.ready);
+  const disconnectDemoGroup = props.onDisconnectDemoGroup;
 
   return (
     <section
@@ -52,7 +53,7 @@ export function DataSourceTabs(props: {
         </div>
       )}
       <div className="space-y-3 px-2 pb-1">
-        {props.sources.length > 0 && (
+        {showAuto && (
           <div className="flex">
             <button
               type="button"
@@ -71,24 +72,22 @@ export function DataSourceTabs(props: {
             </button>
           </div>
         )}
-        {groupEntries.map(([groupId, sources]) => {
-          const showDisconnect = isDemoGroupId(groupId) && (groupEntries.length > 1 || groupId !== "bird");
-          return (
-            <div key={groupId}>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <div className="text-[11px] font-medium text-muted">{demoGroupLabel(groupId)}</div>
-                {showDisconnect && (
-                  <button
-                    type="button"
-                    title={`Disconnect ${demoGroupLabel(groupId)}`}
-                    onClick={() => props.onDisconnectDemoGroup?.(groupId)}
-                    className="inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] text-faint transition hover:bg-danger-soft hover:text-danger"
-                  >
-                    <Unplug className="h-3 w-3" />
-                    Disconnect
-                  </button>
-                )}
-              </div>
+        {Object.entries(groups).map(([groupId, sources]) => (
+          <div key={groupId}>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <div className="text-[11px] font-medium text-muted">{demoGroupLabel(groupId)}</div>
+              {isDemoGroupId(groupId) && disconnectDemoGroup && (
+                <button
+                  type="button"
+                  title={`Disconnect ${demoGroupLabel(groupId)}`}
+                  onClick={() => disconnectDemoGroup(groupId)}
+                  className="inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] text-faint transition hover:bg-danger-soft hover:text-danger"
+                >
+                  <Unplug className="h-3 w-3" />
+                  Disconnect
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               {sources.map((source) => {
                 const selected = props.selectedSourceId === source.id;
@@ -150,8 +149,7 @@ export function DataSourceTabs(props: {
               })}
             </div>
           </div>
-          );
-        })}
+        ))}
         {props.sourceMismatch && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-accent/30 bg-accent-soft/50 px-3 py-2 text-[12px] text-muted">
             <span>

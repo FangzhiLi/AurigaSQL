@@ -231,6 +231,7 @@ function CanvasDataSourcePanel(props: {
     return acc;
   }, {});
   const disconnectableDemoGroupId = Object.keys(groups).find((groupId) => groupId !== "user_connection");
+  const showAuto = props.onSelectAutoSource && props.sources.some((source) => source.ready);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -258,32 +259,33 @@ function CanvasDataSourcePanel(props: {
           </div>
         ) : (
           <div className="space-y-4">
+            {showAuto && (
+              <div className="flex">
+                <button
+                  type="button"
+                  title="Automatically choose the database for each question"
+                  aria-pressed={props.selectedSourceId === null}
+                  onClick={props.onSelectAutoSource}
+                  className={cn(
+                    "inline-flex h-7 max-w-full items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors",
+                    props.selectedSourceId === null
+                      ? "border-accent bg-accent-soft text-accent"
+                      : "border-line bg-card text-muted hover:bg-hover hover:text-ink",
+                  )}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Auto</span>
+                </button>
+              </div>
+            )}
             {Object.entries(groups).map(([groupId, sources]) => (
               <section key={groupId}>
-                {(Object.keys(groups).length > 1 || groupId !== "bird") && (
-                  <div className="mb-2 flex items-center justify-between gap-3 px-1">
-                    <div className="text-[11px] font-medium text-muted">
-                      {demoGroupLabel(groupId)}
-                    </div>
+                <div className="mb-2 flex items-center justify-between gap-3 px-1">
+                  <div className="text-[11px] font-medium text-muted">
+                    {demoGroupLabel(groupId)}
                   </div>
-                )}
+                </div>
                 <div className="flex flex-wrap gap-2">
-                  {Object.keys(groups)[0] === groupId && (
-                    <button
-                      type="button"
-                      title="Automatically choose the database for each question"
-                      onClick={props.onSelectAutoSource}
-                      className={cn(
-                        "inline-flex h-7 max-w-full items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors",
-                        props.selectedSourceId === null
-                          ? "border-accent bg-accent-soft text-accent"
-                          : "border-line bg-card text-muted hover:bg-hover hover:text-ink",
-                      )}
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      <span>Auto</span>
-                    </button>
-                  )}
                   {sources.map((source) => {
                     const selected = props.selectedSourceId === source.id;
                     return (

@@ -78,6 +78,14 @@ describe("filterSampleTasks", () => {
     expect(html).toMatch(/<button[^>]*>Switch to Auto<\/button>/);
   });
 
+  it("omits the Auto instruction when switching is unavailable", () => {
+    const html = renderToStaticMarkup(
+      <QuestionCards tasks={[]} filteredBySourceName="Demo Postgres" onPick={() => {}} />,
+    );
+    expect(html).toContain("No sample questions for");
+    expect(html).not.toContain("Switch to Auto");
+  });
+
   it("prompts to connect data when no data source is connected", () => {
     const html = renderToStaticMarkup(
       <QuestionCards tasks={[]} noDataConnected onConnectData={() => {}} onPick={() => {}} />,

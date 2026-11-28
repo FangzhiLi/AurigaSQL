@@ -59,6 +59,7 @@ export function HomePage(props: {
   onOpenCanvas: (source: DataSource | null) => void;
   selectedDataSource?: DataSource | null;
   selectedSourceToken?: number;
+  onDisconnectDemoGroup: (groupId: DemoGroupId) => Promise<void>;
   onOpenConnections?: () => void;
   onOpenLlmConfig: () => void;
   dataConnectionVersion?: number;
@@ -314,8 +315,7 @@ export function HomePage(props: {
     const confirmed = window.confirm(`Disconnect ${groupId.replaceAll("_", "-")} data sources?`);
     if (!confirmed) return;
     try {
-      await bff.disconnectDemoGroup(groupId);
-      await refreshSources();
+      await props.onDisconnectDemoGroup(groupId);
     } catch (error) {
       setHint(`Failed to disconnect data source: ${errorMessage(error)}`);
     }
@@ -380,7 +380,7 @@ export function HomePage(props: {
               {sources.length > 0 && (
                 <DataSourceTabs
                   sources={sources}
-                  selectedSourceId={selectedSourceId}
+                  selectedSourceId={selectedSource?.id ?? null}
                   onSelectSource={selectSource}
                   onSelectAutoSource={selectAutoSource}
                   sourceMismatch={

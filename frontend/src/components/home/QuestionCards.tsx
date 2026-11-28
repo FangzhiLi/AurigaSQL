@@ -70,19 +70,20 @@ export function QuestionCards(props: {
     return (
       <section className="w-full" aria-label="Sample questions">
         <p className="text-[12px] text-faint">
-          No sample questions for <span className="font-medium text-muted">{props.filteredBySourceName}</span> yet.{" "}
-          {props.onSelectAuto ? (
-            <button
-              type="button"
-              onClick={props.onSelectAuto}
-              className="font-medium text-accent underline-offset-2 transition hover:underline"
-            >
-              Switch to Auto
-            </button>
-          ) : (
-            "Switch to Auto"
-          )}{" "}
-          to browse questions from all connected databases.
+          No sample questions for <span className="font-medium text-muted">{props.filteredBySourceName}</span> yet.
+          {props.onSelectAuto && (
+            <>
+              {" "}
+              <button
+                type="button"
+                onClick={props.onSelectAuto}
+                className="font-medium text-accent underline-offset-2 transition hover:underline"
+              >
+                Switch to Auto
+              </button>{" "}
+              to browse questions from all connected databases.
+            </>
+          )}
         </p>
       </section>
     );
