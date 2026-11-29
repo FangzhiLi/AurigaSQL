@@ -726,7 +726,7 @@ function ModelSelect(props: {
               listed && (
                 <>
                   <ToolsBadge tools={listed.tools} />
-                  {!props.cloud && formatSize(listed.size_bytes) && (
+                  {!props.cloud && !listed.remote && formatSize(listed.size_bytes) && (
                     <span className="shrink-0 text-[12.5px] text-muted">{formatSize(listed.size_bytes)}</span>
                   )}
                 </>
@@ -755,8 +755,8 @@ function ModelSelect(props: {
             )}
             {models.map((model, index) => {
               const isSelected = model.name === selectedName;
-              // Cloud models run on Ollama's servers, so their size means nothing to the user.
-              const size = props.cloud ? "" : formatSize(model.size_bytes);
+              // Cloud models (also :cloud ones pulled locally) run on Ollama's servers, so their size means nothing.
+              const size = props.cloud || model.remote ? "" : formatSize(model.size_bytes);
               return (
                 <div
                   key={model.name}
