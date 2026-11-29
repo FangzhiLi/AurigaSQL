@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bff, type DataSource } from "../api/bff";
 import { reducer } from "./reducer";
-import { CHAT_START_NAVIGATION, initialState } from "./types";
+import { initialState } from "./types";
 import { useChat } from "./useChat";
 
 vi.mock("react", () => ({
@@ -114,27 +114,29 @@ describe("chat startup", () => {
     });
   }
 
-  it.each(["before creation", "during creation"])("keeps the new chat running in History when navigation happens %s", async (timing) => {
+  it.each(["new", "optimistic"])("preserves focus after switching views while task %s starts", async (provisionalId) => {
     let state = reducer(initialState, {
-      type: "CONVERSATION_STARTED", id: "history", database: "db", databases: ["db"],
-      title: "History entry", mode: "agent", createdAt: 1,
+      type: "CHAT_SUBMITTED", id: provisionalId, title: "Compare credit", createdAt: 2,
     });
-    const previous = state;
     const chat = useChat((action) => { state = reducer(state, action); });
     const finish = pendingStart();
-    const controller = new AbortController();
-    if (timing === "before creation") controller.abort(CHAT_START_NAVIGATION);
-    const startup = chat.startConversation(source, "Compare credit", "agent", null, null, undefined, controller.signal);
-    if (timing === "during creation") controller.abort(CHAT_START_NAVIGATION);
+    const startup = chat.startConversation(
+      source, "Compare credit", "agent", null, null, undefined, undefined, { taskId: provisionalId },
+    );
+    state = reducer(state, { type: "SET_VIEW", view: "canvas" });
+    expect(state).toMatchObject({ view: "canvas", activeId: provisionalId });
+    expect(bff.turn).not.toHaveBeenCalled();
+
     finish();
     await startup;
     dispose = () => chat.clearConversations(["new"]);
 
-    expect(state.conversations.map((conversation) => conversation.id)).toEqual(["new", "history"]);
-    expect({ ...state, conversations: [] }).toEqual({ ...previous, conversations: [] });
+    expect(state).toMatchObject({ view: "canvas", activeId: "new", currentCanvasWorkId: "new" });
+    expect(state.conversations).toHaveLength(1);
+    expect(state.conversations[0]).toMatchObject({ id: "new", createdAt: 2 });
     expect(bff.turn).toHaveBeenCalledWith("new", "Compare credit", "a-interact", null);
     expect(bff.cleanup).not.toHaveBeenCalled();
-    expect(bff.startFreechat).toHaveBeenCalledWith(source.id, "Compare credit", null, null);
+    expect(bff.startFreechat).toHaveBeenCalledWith(source.id, "Compare credit", null, null, undefined, undefined, provisionalId);
   });
 
   it("asks for the sidebar title with the chat's model", async () => {
@@ -162,6 +164,63 @@ describe("chat startup", () => {
     expect(dispatch).not.toHaveBeenCalled();
     expect(bff.turn).not.toHaveBeenCalled();
     expect(sockets).toHaveLength(0);
+  });
+
+  it("starts a temporary session without generating a title and continues it on follow-up", async () => {
+    let state = initialState;
+    const chat = useChat((action) => { state = reducer(state, action); });
+    const finish = pendingStart();
+    const startup = chat.startConversation(
+      source, "Compare credit", "agent", null, null, undefined, undefined, { temporary: true },
+    );
+    finish();
+    await startup;
+    dispose = () => chat.clearConversations(["new"]);
+
+    expect(state).toMatchObject({ view: "result", activeId: "new" });
+    expect(state.conversations[0]).toMatchObject({ id: "new", temporary: true });
+    expect(bff.startFreechat).toHaveBeenCalledWith(source.id, "Compare credit", null, null, undefined, true);
+    expect(bff.summaryTitle).not.toHaveBeenCalled();
+    chat.sendMessage("new", "Compare with last month");
+    expect(bff.turn).toHaveBeenLastCalledWith("new", "Compare with last month", "a-interact", undefined);
+  });
+
+  it("discards a temporary session even when navigation interrupts its creation", async () => {
+    const dispatch = vi.fn();
+    const chat = useChat(dispatch);
+    const finish = pendingStart();
+    const controller = new AbortController();
+    const startup = chat.startConversation(
+      source, "Compare credit", "agent", null, null, undefined, controller.signal, { temporary: true },
+    );
+    controller.abort();
+    finish();
+    await startup;
+
+    expect(bff.cleanup).toHaveBeenCalledExactlyOnceWith("new");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(bff.turn).not.toHaveBeenCalled();
+    expect(bff.summaryTitle).not.toHaveBeenCalled();
+  });
+
+  it("uses the latest view selected while a temporary question is starting", async () => {
+    let state = initialState;
+    const chat = useChat((action) => { state = reducer(state, action); });
+    const finish = pendingStart();
+    const getMode = vi.fn<() => "agent" | "workspace">().mockReturnValue("agent");
+    const startup = chat.startConversation(
+      source, "Compare credit", "agent", null, null, undefined, undefined,
+      { temporary: true, canvasWorkId: "temporary-work", getMode },
+    );
+    getMode.mockReturnValue("workspace");
+    finish();
+    await startup;
+    dispose = () => chat.clearConversations(["new"]);
+
+    expect(state).toMatchObject({ view: "canvas", activeId: "new" });
+    expect(state.conversations[0]).toMatchObject({ temporary: true, canvasWorkId: "temporary-work" });
+    expect(bff.startFreechat).toHaveBeenCalledTimes(1);
+    expect(bff.turn).toHaveBeenCalledExactlyOnceWith("new", "Compare credit", "a-interact", null);
   });
 
   it("avoids creating a session when startup was already canceled", async () => {

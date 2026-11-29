@@ -2,7 +2,7 @@ import { useCallback, useRef, type Dispatch } from "react";
 import { bff } from "../api/bff";
 import type { EventStreamHandle } from "../api/eventStream";
 import { openTaskStream } from "../api/eventSocket";
-import { CHAT_START_NAVIGATION, type Action, type CanvasScope, type QueryMode } from "./types";
+import type { Action, CanvasScope, QueryMode } from "./types";
 import type { DataSource } from "../api/bff";
 import type { CanvasToneId } from "../lib/canvasTones";
 
@@ -10,7 +10,6 @@ type BranchFrom = {
   parentThreadId: string;
   parentNodeId: string;
   parentContext?: string;
-  branchKind?: "follow_up" | "fork";
 };
 
 const SESSION_GONE_MESSAGE = "This session is no longer available. It may have been lost after a backend restart.";
@@ -140,36 +139,40 @@ export function useChat(dispatch: Dispatch<Action>) {
       branchFrom?: BranchFrom | null,
       canvasScope?: CanvasScope,
       signal?: AbortSignal,
-      options?: { preserveView?: boolean; canvasTone?: CanvasToneId; canvasWorkId?: string | null; pendingId?: string },
+      options?: { preserveView?: boolean; canvasTone?: CanvasToneId; canvasWorkId?: string | null; taskId?: string; temporary?: boolean; getMode?: () => QueryMode },
     ) => {
-      if (signal?.reason !== CHAT_START_NAVIGATION) signal?.throwIfAborted();
+      const temporary = options?.temporary;
+      signal?.throwIfAborted();
       // Receive the task ID even if the caller leaves during creation.
-      const started = await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null);
-      const background = signal?.aborted && signal.reason === CHAT_START_NAVIGATION;
-      if (signal?.aborted && !background) {
+      const started = temporary
+        ? await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null, undefined, true)
+        : options?.taskId
+          ? await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null, undefined, undefined, options.taskId)
+          : await bff.startFreechat(source.id, query, model, branchFrom?.parentContext ?? null);
+      if (signal?.aborted) {
         await bff.cleanup(started.task_id);
         return;
       }
       dispatch({
         type: "CONVERSATION_STARTED",
         id: started.task_id,
+        provisionalId: options?.taskId,
         source: started.source,
         database: started.database,
         databases: started.databases,
         title: query,
         createdAt: Date.now(),
-        mode,
+        mode: options?.getMode?.() ?? mode,
         canvasWorkId: options?.canvasWorkId ?? null,
         parentThreadId: branchFrom?.parentThreadId ?? null,
         parentNodeId: branchFrom?.parentNodeId ?? null,
-        canvasBranchKind: branchFrom?.branchKind,
         canvasTone: options?.canvasTone,
         canvasScope,
         preserveView: options?.preserveView,
-        background,
-        pendingId: options?.pendingId,
+        temporary,
       });
       sendMessage(started.task_id, query, model);
+      if (temporary) return;
       // Fire-and-forget: a short AI title for the sidebar (from the first query).
       bff
         .summaryTitle(query, model)
@@ -187,7 +190,7 @@ export function useChat(dispatch: Dispatch<Action>) {
       database: string,
       databases: string[],
       query: string,
-      branchFrom: { parentThreadId: string; parentNodeId: string; branchKind?: "follow_up" | "fork" },
+      branchFrom: { parentThreadId: string; parentNodeId: string },
       canvasScope?: CanvasScope,
       canvasTone?: CanvasToneId,
       canvasWorkId?: string | null,
@@ -207,7 +210,6 @@ export function useChat(dispatch: Dispatch<Action>) {
         canvasWorkId,
         parentThreadId: branchFrom.parentThreadId,
         parentNodeId: branchFrom.parentNodeId,
-        canvasBranchKind: branchFrom.branchKind,
         canvasTone,
         canvasScope,
       });

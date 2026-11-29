@@ -17,7 +17,9 @@ import {
 } from "lucide-react";
 import { bff, type DataSource } from "../../api/bff";
 import { conversationWorkId } from "../../lib/conversationHistory";
-import { FlowModeSwitch } from "../FlowModeSwitch";
+import { ChatHeader } from "../ChatHeader";
+import { ChatStartupNotice } from "../ChatStartupNotice";
+import { TemporaryChatControl } from "../TemporaryChatControl";
 import { cn } from "../../lib/cn";
 import type { Conversation } from "../../state/types";
 import { buildNodes, type ThreadNode } from "../../lib/buildNodes";
@@ -297,6 +299,7 @@ export function AgentResultPage(props: {
   onRevertConversation?: (id: string, nodeId: string) => void;
   onAnswer: (id: string, text: string) => void;
   onFollowUp: (database: string, query: string) => Promise<void>;
+  onConfirmStartupSource: (source: DataSource) => void;
   onStop: (id: string) => void;
   onOpenLlmConfig?: () => void;
   dataSources?: DataSource[];
@@ -546,7 +549,7 @@ export function AgentResultPage(props: {
   const activeVisualizationRound = currentQuestionWaitingForResult
     ? null
     : selectedVisualizationRound ?? latestVisualizableRound;
-  const showVisualizationCard = activeVisualizationRound !== null;
+  const showVisualizationCard = !conv.temporary && activeVisualizationRound !== null;
   const showStepsCard = visibleCheckpointGroups.length > 0 || processWorking;
   const selectedTraceCheckpoint = selectedToolId
     ? checkpoints.find((checkpoint) => checkpoint.nodeId === selectedToolId) ?? null
@@ -580,29 +583,14 @@ export function AgentResultPage(props: {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 border-b border-line/80 bg-transparent px-6 py-2.5">
-          <div className="mx-auto flex w-full max-w-[1480px] items-center justify-end gap-10 xl:gap-14">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-              <FlowModeSwitch mode="agent" onModeChange={(mode) => {
-                if (mode === "workspace") props.onShowProcess();
-              }} />
-              {workThreads.length > 1 && (
-                <select
-                  aria-label="Current thread"
-                  value={conv.id}
-                  onChange={(event) => props.onOpen(event.target.value)}
-                  className="min-w-0 max-w-[280px] rounded-xl border border-line bg-card px-3 py-2 text-[13px] text-ink"
-                >
-                  {workThreads.map((thread) => (
-                    <option key={thread.id} value={thread.id}>
-                      {thread.parentThreadId ? (thread.canvasBranchKind === "fork" ? "Fork: " : "Follow up: ") : "Thread: "}
-                      {thread.summary || thread.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            {hasProcess && <div className={cn("flex w-auto shrink-0 justify-end gap-2", headerRailWidth)}>
+        <ChatHeader
+          alignToComposer={conv.temporary}
+          divider={!conv.temporary}
+          onModeChange={(mode) => {
+            if (mode === "workspace") props.onShowProcess();
+          }}
+          actions={hasProcess && (
+            <div className={cn("flex w-auto shrink-0 justify-end gap-2", headerRailWidth)}>
               <IconHint label={toolsCardOpen ? "Hide steps" : "Show steps"}>
                 <button
                   onClick={() => setToolsCardOpen((v) => !v)}
@@ -631,16 +619,33 @@ export function AgentResultPage(props: {
                   {processOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
                 </button>
               </IconHint>
-            </div>}
-          </div>
-        </header>
+            </div>
+          )}
+        >
+          {conv.temporary && <TemporaryChatControl active onToggle={props.onNewFlow} />}
+          {workThreads.length > 1 && (
+            <select
+              aria-label="Current thread"
+              value={conv.id}
+              onChange={(event) => props.onOpen(event.target.value)}
+              className="min-w-0 max-w-[280px] rounded-xl border border-line bg-card px-3 py-2 text-[13px] text-ink"
+            >
+              {workThreads.map((thread) => (
+                <option key={thread.id} value={thread.id}>
+                  {thread.parentThreadId ? "Follow up: " : "Thread: "}
+                  {thread.summary || thread.title}
+                </option>
+              ))}
+            </select>
+          )}
+        </ChatHeader>
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">
           <div className="mx-auto flex w-full max-w-[1480px] items-start gap-10 xl:gap-14">
             <div className="min-w-0 flex-1 xl:pr-6">
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
                 {/* Error — conversation level */}
-                {conv.status === "error" && (
+                {conv.status === "error" && !conv.provisional && (
                   <section className="rounded-2xl border border-danger bg-danger-soft p-4">
                     <div className="mb-1 flex items-center gap-1.5 text-[12px] font-semibold text-danger">
                       <TriangleAlert className="h-4 w-4" />
@@ -701,11 +706,11 @@ export function AgentResultPage(props: {
                           )} */}
 
                           <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
-                          {round.result && (
+                          {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />
                           )}
 
-                          {round.result && (
+                          {!conv.temporary && round.result && (
                             <>
                               <div className="mt-0 flex flex-col gap-3">
                                 <div className="flex justify-end gap-1.5 pr-1">
@@ -774,7 +779,15 @@ export function AgentResultPage(props: {
                         </>
                       )}
 
-                      {isLast && isRunning && !showOptimistic && <RunningState currentStep={result.currentStep} />}
+                      {isLast && conv.provisional && (
+                        <ChatStartupNotice conversation={conv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
+                      )}
+                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && (
+                        <RunningState
+                          title={conv.provisional ? (conv.source ? "Starting your chat" : "Choosing a database") : undefined}
+                          currentStep={conv.provisional && !conv.source ? "Matching your question to your connected data" : result.currentStep}
+                        />
+                      )}
                     </section>
                   );
                 })}
@@ -919,6 +932,7 @@ export function AgentResultPage(props: {
                   ref={followUpInputRef}
                   rows={1}
                   value={followUp}
+                  disabled={conv.provisional}
                   onChange={(e) => setFollowUp(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
@@ -942,7 +956,7 @@ export function AgentResultPage(props: {
                   <button
                     aria-label="Ask"
                     onClick={() => void submitFollowUp()}
-                    disabled={!followUp.trim()}
+                    disabled={conv.provisional || !followUp.trim()}
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-invert text-invert-ink hover:opacity-90 disabled:cursor-not-allowed disabled:bg-hover disabled:text-faint disabled:opacity-100 disabled:hover:opacity-100"
                   >
                     <ArrowUp className="h-4 w-4" />

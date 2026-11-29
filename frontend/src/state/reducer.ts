@@ -3,6 +3,7 @@ import { buildNodes } from "../lib/buildNodes";
 import { conversationWorkId } from "../lib/conversationHistory";
 import type { Action, AppState, Conversation } from "./types";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
+import { assignHistoryAvatar } from "../lib/historyAvatar";
 
 function patch(
   state: AppState,
@@ -55,27 +56,76 @@ export function reducer(state: AppState, action: Action): AppState {
       const width = normalizeSidebarWidth(action.width);
       return state.sidebar_width === width ? state : { ...state, sidebar_width: width };
     }
-    case "PENDING_CHAT_STARTED":
-      return { ...state, pendingChats: [action.chat, ...state.pendingChats] };
-    case "PENDING_CHAT_DATABASE":
+    case "CHAT_SUBMITTED": {
+      const conversation: Conversation = {
+        id: action.id,
+        provisional: true,
+        database: "",
+        databases: [],
+        mode: "agent",
+        canvasWorkId: null,
+        parentThreadId: null,
+        parentNodeId: null,
+        title: action.title,
+        summary: null,
+        rawEvents: [],
+        timeline: [],
+        pendingQuestion: null,
+        status: "starting",
+        turnInFlight: true,
+        sseConnected: false,
+        error: null,
+        createdAt: action.createdAt,
+      };
+      Object.assign(conversation, assignHistoryAvatar(state.conversations, conversation));
       return {
         ...state,
-        pendingChats: state.pendingChats.map((chat) => chat.id === action.id ? { ...chat, database: action.database } : chat),
+        conversations: [conversation, ...state.conversations],
+        activeId: conversation.id,
+        view: "result",
+        canvasDb: null,
+        currentCanvasWorkId: conversation.id,
+        canvasScope: "all",
+        entryMode: "agent",
+        answerTarget: null,
       };
-    case "PENDING_CHAT_FINISHED":
-      return { ...state, pendingChats: state.pendingChats.filter((chat) => chat.id !== action.id) };
+    }
+    case "CHAT_SOURCE_SELECTED":
+      return patch(state, action.id, (conversation) => ({
+        ...conversation,
+        source: action.source,
+        sourceMismatch: undefined,
+        database: action.source.display_name,
+        databases: [action.source.display_name],
+      }));
+    case "CHAT_SOURCE_MISMATCH":
+      return patch(state, action.id, (conversation) => ({ ...conversation, sourceMismatch: action.mismatch }));
+    case "CHAT_START_DISCARDED": {
+      const conversations = state.conversations.filter((c) => c.id !== action.id || !c.provisional);
+      if (conversations.length === state.conversations.length) return state;
+      const active = state.activeId === action.id;
+      return {
+        ...state,
+        conversations,
+        view: active ? "home" : state.view,
+        activeId: active ? null : state.activeId,
+        currentCanvasWorkId: state.currentCanvasWorkId === action.id ? null : state.currentCanvasWorkId,
+        canvasDb: active ? null : state.canvasDb,
+        entryMode: active ? "agent" : state.entryMode,
+      };
+    }
     case "CONVERSATION_STARTED": {
-      const pending = state.pendingChats.find((chat) => chat.id === action.pendingId);
+      const pending = state.conversations.find((c) => c.id === action.provisionalId && c.provisional);
       const conv: Conversation = {
         id: action.id,
+        ...(action.temporary ? { temporary: true } : {}),
         source: action.source,
         database: action.database,
         databases: action.databases,
         mode: action.mode,
-        canvasWorkId: action.mode === "workspace" ? action.canvasWorkId ?? action.id : null,
+        canvasWorkId: action.temporary || action.mode === "workspace" ? action.canvasWorkId ?? action.id : null,
         parentThreadId: action.parentThreadId ?? null,
         parentNodeId: action.parentNodeId ?? null,
-        canvasBranchKind: action.canvasBranchKind,
         canvasTone: action.canvasTone,
         title: action.title, // verbatim — buildNodes dedupes the SSE echo by exact match; display layers truncate visually
         summary: null,
@@ -88,11 +138,28 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: pending?.createdAt ?? action.createdAt,
       };
-      const pendingChats = state.pendingChats.filter((chat) => chat.id !== action.pendingId);
-      if (action.background) return { ...state, pendingChats, conversations: [conv, ...state.conversations] };
+      Object.assign(conv, pending ? {
+        historyAvatar: pending.historyAvatar, historyAvatarVariant: pending.historyAvatarVariant,
+        historyAvatarShapes: pending.historyAvatarShapes,
+      } : assignHistoryAvatar(state.conversations, conv));
+      if (pending) {
+        return {
+          ...patch(state, pending.id, () => conv),
+          activeId: state.activeId === pending.id ? conv.id : state.activeId,
+          currentCanvasWorkId: state.currentCanvasWorkId === pending.id ? conv.id : state.currentCanvasWorkId,
+          canvasDb: state.activeId === pending.id ? conv.database : state.canvasDb,
+        };
+      }
+      if (conv.temporary) {
+        return {
+          ...state,
+          view: action.mode === "workspace" ? "canvas" : "result",
+          activeId: conv.id,
+          conversations: [conv, ...state.conversations],
+        };
+      }
       return {
         ...state,
-        pendingChats,
         // agent mode lands on the answer-first result page; canvas mode goes straight to canvas.
         // Embedded canvas starts the same real thread but stays on the home surface until expanded.
         view: action.preserveView ? state.view : action.mode === "agent" ? "result" : "canvas",
@@ -114,7 +181,6 @@ export function reducer(state: AppState, action: Action): AppState {
         canvasWorkId: action.canvasWorkId ?? action.parentThreadId,
         parentThreadId: action.parentThreadId,
         parentNodeId: action.parentNodeId,
-        canvasBranchKind: action.canvasBranchKind,
         canvasTone: action.canvasTone,
         title: action.title,
         summary: null,
@@ -127,6 +193,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: action.createdAt,
       };
+      Object.assign(conv, assignHistoryAvatar(state.conversations, conv));
       return {
         ...state,
         view: "canvas",
@@ -258,11 +325,20 @@ export function reducer(state: AppState, action: Action): AppState {
     case "DELETE_CONVERSATION": {
       const conversations = state.conversations.filter((c) => c.id !== action.id);
       const wasActive = state.activeId === action.id;
+      const deletedConversation = state.conversations.find((c) => c.id === action.id) ?? null;
+      if (deletedConversation?.temporary) {
+        return {
+          ...state,
+          conversations,
+          view: wasActive ? "home" : state.view,
+          activeId: wasActive ? null : state.activeId,
+          answerTarget: state.answerTarget === action.id ? null : state.answerTarget,
+        };
+      }
       const nextActiveId = wasActive ? conversations[0]?.id ?? null : state.activeId;
       const nextActiveConversation = nextActiveId
         ? conversations.find((c) => c.id === nextActiveId) ?? null
         : null;
-      const deletedConversation = state.conversations.find((c) => c.id === action.id) ?? null;
       return {
         ...state,
         conversations,
@@ -333,8 +409,8 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         view,
         activeId: action.id,
-        currentCanvasWorkId: conversationWorkId(state.conversations, conv),
-        canvasDb: conv.database,
+        currentCanvasWorkId: conv.temporary ? state.currentCanvasWorkId : conversationWorkId(state.conversations, conv),
+        canvasDb: conv.temporary ? state.canvasDb : conv.database,
         canvasScope: "all",
         entryMode: view === "canvas" ? "workspace" : "agent",
         answerTarget: conv.pendingQuestion ? conv.id : null,
@@ -365,8 +441,8 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         view: action.view,
         canvasScope: action.view === "canvas" ? action.canvasScope ?? state.canvasScope : state.canvasScope,
-        canvasDb: action.view === "canvas" && active ? active.database : state.canvasDb,
-        currentCanvasWorkId: action.view === "canvas" && active
+        canvasDb: action.view === "canvas" && active && !active.temporary ? active.database : state.canvasDb,
+        currentCanvasWorkId: action.view === "canvas" && active && !active.temporary
           ? conversationWorkId(state.conversations, active)
           : state.currentCanvasWorkId,
         entryMode: action.view === "canvas" ? "workspace" : action.view === "result" ? "agent" : state.entryMode,

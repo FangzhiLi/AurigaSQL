@@ -101,4 +101,19 @@ describe("bff api contract", () => {
     expect(response.connections).toHaveLength(1);
     expect(response.connections[0].source_group).toBe("bird");
   });
+
+  it.each([
+    [{}, false],
+    [{ features: { temporary_chat: false } }, false],
+    [{ features: { temporary_chat: true } }, true],
+  ])("requires an explicit Temporary Chat capability", async (body, enabled) => {
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body))));
+    const { bff } = await import("./bff");
+    await expect(bff.temporaryChatEnabled()).resolves.toBe(enabled);
+  });
 });

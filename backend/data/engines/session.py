@@ -1,30 +1,38 @@
 from __future__ import annotations
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from data.models import DataSource
 
 from .models import DataSourceSession
 
 
-def create_data_session(source: DataSource, task_id: str) -> DataSourceSession:
+def create_data_session(source: DataSource, task_id: str, *, temporary: bool = False) -> DataSourceSession:
     if not source.ready:
         raise ValueError(source.reason or f"Data source is not ready: {source.id}")
     if source.engine == "postgres":
-        from . import postgres
+        from . import postgres as engine
+    elif source.engine == "mysql":
+        from . import mysql as engine
+    elif source.engine == "sqlite":
+        from . import sqlite as engine
+    elif source.engine == "duckdb":
+        from . import duckdb as engine
+    else:
+        raise ValueError(f"Unsupported data engine: {source.engine}")
 
-        return postgres.create_session(source, task_id)
-    if source.engine == "mysql":
-        from . import mysql
+    if not temporary:
+        return engine.create_session(source, task_id)
 
-        return mysql.create_session(source, task_id)
-    if source.engine == "sqlite":
-        from . import sqlite
-
-        return sqlite.create_session(source, task_id)
-    if source.engine == "duckdb":
-        from . import duckdb
-
-        return duckdb.create_session(source, task_id)
-    raise ValueError(f"Unsupported data engine: {source.engine}")
+    workspace = TemporaryDirectory(prefix="aurigasql-temporary-")
+    try:
+        session = engine.create_session(source, task_id, workspace_dir=Path(workspace.name))
+    except Exception:
+        workspace.cleanup()
+        raise
+    session.temporary_workspace = workspace
+    return session
 
 
 def execute_final_sql(session: DataSourceSession, sql: str) -> str:
@@ -48,6 +56,9 @@ def execute_final_sql(session: DataSourceSession, sql: str) -> str:
 
 
 def cleanup_data_session(session: DataSourceSession) -> None:
+    if session.temporary_workspace is not None:
+        session.temporary_workspace.cleanup()
+        return
     if session.source.engine == "postgres":
         from . import postgres
 

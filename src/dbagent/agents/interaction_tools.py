@@ -207,15 +207,19 @@ def build_interaction_handlers(
     kb_entries: list[dict[str, Any]] | None,
     column_meanings: dict[str, str] | None,
     ipc_dir: str | None = None,
+    ask_callback: Callable[[str], str] | None = None,
 ) -> dict[str, Callable[..., str]]:
     """Handlers bound to the per-case visible knowledge and column meanings."""
     kb = kb_entries or []
     cols = column_meanings or {}
 
     def ask_handler(**kw: Any) -> str:
+        question = str(kw.get("question", ""))
+        if ask_callback is not None:
+            return ask_callback(question)
         if not ipc_dir:
             return ASK_STUB_RESPONSE
-        return ask_via_ipc(ipc_dir, str(kw.get("question", "")))
+        return ask_via_ipc(ipc_dir, question)
 
     return {
         "get_all_column_meanings": lambda **_: get_all_column_meanings(cols),

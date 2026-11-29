@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from dbagent.agents.dbtools import DBType
@@ -24,6 +25,7 @@ class DataSourceSession:
     run_config: AgentRunConfig
     workspace_dir: Path
     cleanup_paths: list[Path] | None = None
+    temporary_workspace: TemporaryDirectory | None = None
 
     def public_source(self) -> dict:
         return self.source.to_public_dict()

@@ -11,7 +11,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 # Support direct module execution when PYTHONPATH is not configured.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +34,7 @@ except Exception:
         pass
 
 from dbagent.agents.dbtools import database_connection_scope
+from dbagent.agents.interaction_tools import ASK_IPC_TIMEOUT_SECS, ASK_STUB_RESPONSE
 from dbagent.agents.sql_agent import SQLAgent
 from dbagent.config import AgentConfig
 from dbagent.connectors.base import LLMConnector, LLMResponse, UsageStats
@@ -54,6 +55,7 @@ _FENCED_SQL_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _SQL_START_RE = re.compile(r"\b(?:SELECT|WITH|EXPLAIN)\b", re.IGNORECASE)
+TEMPORARY_CHAT_IDLE_SECONDS = 24 * 60 * 60
 
 
 def extract_executable_sql(*candidates: str) -> str:
@@ -76,13 +78,14 @@ def extract_executable_sql(*candidates: str) -> str:
 class RegistryLiteLLMConnector(LLMConnector):
     """LiteLLM connector backed by the BFF's frontend model registry."""
 
-    def __init__(self, model_id: Optional[str]) -> None:
+    def __init__(self, model_id: Optional[str], *, temporary: bool = False) -> None:
         import litellm
 
         self._litellm = litellm
         self.spec = get_spec(model_id)
         self.provider_name = self.spec.provider
         self.model_name = self.spec.litellm_model
+        self.temporary = temporary
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
         kwargs: dict[str, Any] = {
@@ -95,6 +98,9 @@ class RegistryLiteLLMConnector(LLMConnector):
             **llm_call_kwargs(self.spec.litellm_model),
         }
         kwargs.update(resolve_credentials(self.spec))
+        if self.temporary:
+            kwargs["no-log"] = True
+            kwargs["caching"] = False
         try:
             response = self._litellm.completion(**kwargs)
         except Exception as exc:
@@ -140,6 +146,9 @@ class SessionState:
     ipc_dir: Optional[Path] = None
     pending_question: Optional[str] = None
     pending_answer: Optional[asyncio.Future[str]] = None
+    temporary: bool = False
+    discard_requested: bool = False
+    expiry: Optional[asyncio.TimerHandle] = None
 
 
 class DbAgentRuntime:
@@ -156,6 +165,7 @@ class DbAgentRuntime:
         user_query: str,
         model: Optional[str],
         parent_context: Optional[str] = None,
+        temporary: bool = False,
     ) -> dict[str, Any]:
         async with self._lock:
             state = SessionState(
@@ -164,8 +174,11 @@ class DbAgentRuntime:
                 user_query=user_query,
                 model=model,
                 parent_context=parent_context,
+                temporary=temporary,
             )
             self._sessions[task_id] = state
+            if temporary:
+                self._schedule_temporary_expiry(state)
         return {
             "task_id": task_id,
             "mode": "dbagent",
@@ -188,6 +201,9 @@ class DbAgentRuntime:
             raise ValueError("A turn is already running for this session")
         if model:
             state.model = model
+        if state.expiry is not None:
+            state.expiry.cancel()
+            state.expiry = None
         state.cancelled = False
         state.done = False
         state.error = None
@@ -202,13 +218,28 @@ class DbAgentRuntime:
         ipc_task: Optional[asyncio.Task[None]] = None
         streamed_index = start_index
         try:
-            state.ipc_dir = self._ipc_dir_for_task(task_id)
-            stream_task = asyncio.create_task(self._stream_trajectory_file(state, start_index, stop_aux))
-            ipc_task = asyncio.create_task(self._bridge_ipc_requests(state, stop_aux))
-            output = await asyncio.to_thread(self._run_agent_sync, state, message)
+            ask_callback = None
+            if state.temporary:
+                loop = asyncio.get_running_loop()
+
+                def ask_callback(question: str) -> str:
+                    future = asyncio.run_coroutine_threadsafe(self._request_user_answer(state, question), loop)
+                    try:
+                        return future.result(timeout=ASK_IPC_TIMEOUT_SECS)
+                    except TimeoutError:
+                        future.cancel()
+                        return ASK_STUB_RESPONSE
+
+            else:
+                state.ipc_dir = self._ipc_dir_for_task(task_id)
+                stream_task = asyncio.create_task(self._stream_trajectory_file(state, start_index, stop_aux))
+                ipc_task = asyncio.create_task(self._bridge_ipc_requests(state, stop_aux))
+            output = await asyncio.to_thread(self._run_agent_sync, state, message, ask_callback)
             stop_aux.set()
-            streamed_index = await stream_task
-            await ipc_task
+            if stream_task:
+                streamed_index = await stream_task
+            if ipc_task:
+                await ipc_task
             state.trajectory = list(output.trajectory or [])
             self._publish_trajectory_items(
                 state,
@@ -251,13 +282,18 @@ class DbAgentRuntime:
             state.pending_question = None
             state.pending_answer = None
             state.running = False
+            snapshot = self.public_state(task_id) if state.temporary else None
+            if state.discard_requested:
+                self.cleanup(task_id)
+            elif state.temporary:
+                self._schedule_temporary_expiry(state)
 
         return {
             "task_id": task_id,
             "mode": "dbagent",
             "session_id": task_id,
             "response": response,
-            "state": self.public_state(task_id),
+            "state": snapshot if snapshot is not None else self.public_state(task_id),
             "agent_available": True,
             "adk_available": True,
         }
@@ -314,16 +350,30 @@ class DbAgentRuntime:
             "error": state.error,
         }
 
+    def has_session(self, task_id: str) -> bool:
+        return task_id in self._sessions
+
     def session_response(self, task_id: str) -> dict[str, Any]:
         return {"task_id": task_id, "mode": "dbagent", "state": self.public_state(task_id)}
 
     def cleanup(self, task_id: str) -> None:
-        state = self._sessions.pop(task_id, None)
-        if state is not None:
-            cleanup_data_session(state.data_session)
+        state = self._sessions.get(task_id)
+        if state is None:
+            return
+        if state.temporary and state.running:
+            state.discard_requested = True
+            self.request_cancel(task_id)
+            return
+        self._sessions.pop(task_id)
+        if state.expiry is not None:
+            state.expiry.cancel()
+        cleanup_data_session(state.data_session)
 
-    def _run_agent_sync(self, state: SessionState, message: str):
-        connector = RegistryLiteLLMConnector(state.model)
+    def _schedule_temporary_expiry(self, state: SessionState) -> None:
+        state.expiry = asyncio.get_running_loop().call_later(TEMPORARY_CHAT_IDLE_SECONDS, self.cleanup, state.task_id)
+
+    def _run_agent_sync(self, state: SessionState, message: str, ask_callback: Callable[[str], str] | None = None):
+        connector = RegistryLiteLLMConnector(state.model, temporary=True) if state.temporary else RegistryLiteLLMConnector(state.model)
         agent = SQLAgent(
             connector,
             AgentConfig(max_steps=30),
@@ -331,7 +381,7 @@ class DbAgentRuntime:
         prompt = self._build_prompt(state, message)
         run_config = state.data_session.run_config
         with database_connection_scope(run_config.db_type, run_config.db_path):
-            persist_agent_logs = os.getenv("AURIGASQL_ENABLE_LLM_LOGGER", "").lower() == "true"
+            persist_agent_logs = not state.temporary and os.getenv("AURIGASQL_ENABLE_LLM_LOGGER", "").lower() == "true"
             kwargs: dict[str, Any] = {
                 "ipc_dir": str(state.ipc_dir) if state.ipc_dir else None,
             }
@@ -347,8 +397,9 @@ class DbAgentRuntime:
                 db_type=run_config.db_type,
                 db_path=run_config.db_path,
                 log_dir=self._log_dir_for_task(state.task_id) if persist_agent_logs else None,
-                task_id=state.task_id,
+                task_id=None if state.temporary else state.task_id,
                 resume_messages=state.trajectory or None,
+                ask_callback=ask_callback,
                 **kwargs,
             )
 

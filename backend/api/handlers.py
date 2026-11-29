@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
 from runtime.runtime import DbAgentRuntime
@@ -30,7 +30,7 @@ from data.connections.demo import (
     disconnect_demo_group,
     list_connected_demo_groups,
 )
-from shared.config import CONFIG_DIR, RESOURCE_ROOT, RUNTIME_ROOT, settings
+from shared.config import RESOURCE_ROOT, RUNTIME_ROOT, settings
 from shared.llm import call_llm
 from shared.llm_compat import UserFacingLLMError, completion_text, friendly_llm_error, llm_call_kwargs
 from shared.llm_profile_store import (
@@ -45,6 +45,7 @@ from shared.llm_profile_store import (
 )
 from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
 from data.connections.user import (
+    IMPORTED_DATABASES_DIR,
     connection_public_dict,
     create_connection,
     delete_connection,
@@ -52,6 +53,7 @@ from data.connections.user import (
     update_connection,
 )
 from data.connections.validation import ConnectionEngine, validate_local_database
+from data.schema_text import duckdb_schema_text, mysql_schema_text, postgres_schema_text
 from api.schemas import (
     AnalyzeRequest,
     AnswerUserRequest,
@@ -75,9 +77,10 @@ from api.schemas import (
 
 logger = logging.getLogger(__name__)
 AGENT_RUNTIME = DbAgentRuntime()
+_STARTING_FREECHAT_IDS: set[str] = set()
 
 
-LOCAL_FILE_IMPORT_DIR = CONFIG_DIR / "imported_databases"
+LOCAL_FILE_IMPORT_DIR = IMPORTED_DATABASES_DIR
 
 DEMO_MODEL_LABEL = "GLM-5.2"
 DEMO_MODEL_PROVIDER = "zai"
@@ -545,82 +548,49 @@ def _source_schema_text(source: DataSource) -> str:
         import duckdb
 
         with duckdb.connect(database=str(source.db_path), read_only=True) as conn:
-            rows = conn.execute(
-                """
-                SELECT table_schema, table_name, column_name, data_type
-                FROM information_schema.columns
-                WHERE table_schema NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
-                ORDER BY table_schema, table_name, ordinal_position
-                """
-            ).fetchall()
-        return _schema_rows_to_text(rows)
+            return duckdb_schema_text(conn)
     if source.engine == "postgres" and source.source_type == "user_connection" and source.dsn:
-        query = """
-        SELECT table_schema, table_name, column_name, data_type
-        FROM information_schema.columns
-        WHERE table_schema NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
-        ORDER BY table_schema, table_name, ordinal_position
-        LIMIT 2000
-        """
         try:
             import psycopg
 
             with psycopg.connect(source.dsn, connect_timeout=10) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(query)
-                    rows = cur.fetchall()
+                return postgres_schema_text(conn)
         except ModuleNotFoundError:
             import psycopg2
 
             conn = psycopg2.connect(source.dsn, connect_timeout=10)
             try:
-                with conn.cursor() as cur:
-                    cur.execute(query)
-                    rows = cur.fetchall()
+                return postgres_schema_text(conn)
             finally:
                 conn.close()
-        return _schema_rows_to_text(rows)
     if source.engine == "mysql" and source.source_type == "user_connection" and source.dsn:
         from data.engines.mysql import connect_mysql
 
-        query = """
-        SELECT table_schema, table_name, column_name, column_type
-        FROM information_schema.columns
-        WHERE table_schema = DATABASE()
-        ORDER BY table_schema, table_name, ordinal_position
-        LIMIT 2000
-        """
         conn = connect_mysql(source.dsn)
         try:
-            with conn.cursor() as cur:
-                cur.execute(query)
-                rows = cur.fetchall()
+            return mysql_schema_text(conn)
         finally:
             conn.close()
-        return _schema_rows_to_text(rows)
     raise HTTPException(404, f"Schema not found for data source: {source.id}")
 
 
-def _schema_rows_to_text(rows: list[tuple[Any, ...]]) -> str:
-    lines: list[str] = []
-    current: tuple[str, str] | None = None
-    columns: list[str] = []
-    for schema, table, column, data_type in rows:
-        key = (schema, table)
-        if current is not None and current != key:
-            lines.append(f"Table: {current[0]}.{current[1]}\nColumns: {', '.join(columns)}")
-            columns = []
-        current = key
-        columns.append(f"{column} {data_type}")
-    if current is not None:
-        lines.append(f"Table: {current[0]}.{current[1]}\nColumns: {', '.join(columns)}")
-    return "\n\n".join(lines)
-
-
 def _source_for_display_name(name: str) -> DataSource:
-    for source in list_data_sources(include_not_ready=False):
-        if source.id == name or source.display_name == name or source.database == name:
+    """Find a source by id, or by display/database name when that name is unique.
+
+    Callers normally pass the source id. Older restored conversations only know a
+    name, and a user connection can share it with a demo database; guessing would
+    show another database's schema, so an ambiguous name is reported instead.
+    """
+    sources = list_data_sources(include_not_ready=False)
+    for source in sources:
+        if source.id == name:
             return source
+    matches = [source for source in sources if name in (source.display_name, source.database)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        names = ", ".join(f"{source.display_name} ({source.engine})" for source in matches)
+        raise HTTPException(409, f"Several data sources are named {name}: {names}. Open it from the data source list instead.")
     raise HTTPException(404, f"Unknown data source: {name}")
 
 
@@ -655,6 +625,8 @@ def _call_llm_for_selected_model(
     model: Optional[str],
     temperature: float,
     max_tokens: int,
+    *,
+    temporary: bool = False,
 ) -> str:
     """Call LiteLLM with the selected model id, or the user's default profile when none is given.
 
@@ -662,6 +634,13 @@ def _call_llm_for_selected_model(
     failures are raised as UserFacingLLMError with a readable message.
     """
     import litellm
+
+    def _private(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        # Temporary Chat: keep the call out of LiteLLM logging and caching.
+        if temporary:
+            kwargs["no-log"] = True
+            kwargs["caching"] = False
+        return kwargs
 
     if model or all_specs():
         spec = get_spec(model)
@@ -676,7 +655,7 @@ def _call_llm_for_selected_model(
         )
         kwargs.update(resolve_credentials(spec))
         try:
-            resp = litellm.completion(**kwargs)
+            resp = litellm.completion(**_private(kwargs))
         except Exception as exc:
             raise UserFacingLLMError(
                 friendly_llm_error(exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base)
@@ -684,7 +663,23 @@ def _call_llm_for_selected_model(
         return completion_text(resp)
 
     router_model = settings.db_router_model or settings.user_sim_model
-    return call_llm(messages, router_model, temperature, max_tokens)
+    if not temporary:
+        return call_llm(messages, router_model, temperature, max_tokens)
+
+    kwargs = dict(
+        model=router_model,
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        num_retries=5,
+        timeout=1500,
+        **llm_call_kwargs(router_model, side_call=True),
+    )
+    if settings.litellm_api_base:
+        kwargs["api_base"] = settings.litellm_api_base
+    if settings.litellm_api_key:
+        kwargs["api_key"] = settings.litellm_api_key
+    return completion_text(litellm.completion(**_private(kwargs)))
 
 
 def _llm_error_detail(exc: Exception, fallback: str) -> str:
@@ -925,7 +920,12 @@ def _test_profile_connection(
 
 
 async def health():
-    return {"status": "ok", "agent_runtime": "dbagent", "services": {}}
+    return {
+        "status": "ok",
+        "agent_runtime": "dbagent",
+        "services": {},
+        "features": {"temporary_chat": settings.temporary_chat_enabled},
+    }
 
 
 async def models():
@@ -1087,6 +1087,8 @@ async def demo_data_sources():
 
 async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     """Pick the most relevant connected data source for a free-form question."""
+    if req.temporary and not settings.temporary_chat_enabled:
+        raise HTTPException(403, "Temporary Chat is disabled.")
     query = (req.query or "").strip()
     if not query:
         raise HTTPException(400, "query is required")
@@ -1126,6 +1128,7 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
                 0.0,
                 # A reasoning model can spend ~150 tokens thinking before the JSON.
                 1024,
+                temporary=req.temporary,
             ),
             timeout=20,
         )
@@ -1138,7 +1141,8 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
                 "source": chosen.to_public_dict(),
                 "reason": reason or "Matched automatically from the question.",
             }
-        logger.warning("data source resolve returned invalid source_id=%r raw=%r", source_id, raw)
+        if not req.temporary:
+            logger.warning("data source resolve returned invalid source_id=%r raw=%r", source_id, raw)
         keyword_source, keyword_reason = _keyword_route_data_source(query, sources)
         if keyword_source:
             return {
@@ -1158,7 +1162,10 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("data source resolve failed: %s", exc)
+        if req.temporary:
+            logger.warning("temporary chat data source resolve failed: %s", type(exc).__name__)
+        else:
+            logger.warning("data source resolve failed: %s", exc)
         keyword_source, keyword_reason = _keyword_route_data_source(query, sources)
         if keyword_source:
             return {
@@ -1393,29 +1400,38 @@ async def tasks(limit: int = 200):
 
 async def freechat_start(req: FreechatStartRequest):
     """Create a product chat session over a selected demo data source."""
-    task_id = f"freechat_{uuid.uuid4().hex[:12]}"
+    if req.temporary and not settings.temporary_chat_enabled:
+        raise HTTPException(403, "Temporary Chat is disabled.")
+    task_id = str(req.task_id) if req.task_id else f"freechat_{uuid.uuid4().hex[:12]}"
     try:
         source = resolve_data_source(req.source_id)
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {req.source_id}") from None
     if not source.ready:
         raise HTTPException(409, source.reason or f"Data source is not ready: {source.id}")
+    if task_id in _STARTING_FREECHAT_IDS or AGENT_RUNTIME.has_session(task_id):
+        raise HTTPException(409, "A chat with this ID already exists.")
+    _STARTING_FREECHAT_IDS.add(task_id)
     try:
-        data_session = await asyncio.to_thread(create_data_session, source, task_id)
-    except Exception as exc:
-        raise HTTPException(500, f"Failed to initialize data source session: {exc}") from exc
+        try:
+            data_session = await asyncio.to_thread(create_data_session, source, task_id, temporary=req.temporary)
+        except Exception as exc:
+            raise HTTPException(500, f"Failed to initialize data source session: {exc}") from exc
 
-    try:
-        await AGENT_RUNTIME.init_session(
-            task_id=task_id,
-            data_session=data_session,
-            user_query=req.query,
-            model=req.model,
-            parent_context=req.parent_context,
-        )
-    except Exception:
-        await asyncio.to_thread(cleanup_data_session, data_session)
-        raise
+        try:
+            await AGENT_RUNTIME.init_session(
+                task_id=task_id,
+                data_session=data_session,
+                user_query=req.query,
+                model=req.model,
+                parent_context=req.parent_context,
+                temporary=req.temporary,
+            )
+        except Exception:
+            await asyncio.to_thread(cleanup_data_session, data_session)
+            raise
+    finally:
+        _STARTING_FREECHAT_IDS.remove(task_id)
 
     return {
         "task_id": task_id,
@@ -1681,7 +1697,7 @@ async def events_proxy(task_id: str, request: Request):
             AGENT_RUNTIME.event_bus.unsubscribe(task_id, q)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store",
         "X-Accel-Buffering": "no",
     })
 
@@ -1779,8 +1795,9 @@ async def events_socket(websocket: WebSocket):
             stop(task_id)
 
 
-async def session_snapshot(task_id: str):
+async def session_snapshot(task_id: str, response: Response):
     try:
+        response.headers["Cache-Control"] = "no-store"
         return AGENT_RUNTIME.session_response(task_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from None

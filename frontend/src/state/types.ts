@@ -3,6 +3,7 @@ import type { StreamEvent } from "../api/eventStream";
 import type { DataSource } from "../api/bff";
 import type { CanvasToneId } from "../lib/canvasTones";
 import { DEFAULT_SIDEBAR_WIDTH } from "../lib/sidebarWidth";
+import type { HistoryAvatarShapes } from "../lib/historyAvatar";
 
 export type ConversationStatus =
   | "starting"
@@ -12,19 +13,27 @@ export type ConversationStatus =
   | "stopped"
   | "error";
 export type QueryMode = "agent" | "workspace";
-export const CHAT_START_NAVIGATION = Symbol("chat startup navigation");
-export type CanvasBranchKind = "follow_up" | "fork";
+
+export type SourceMismatch = {
+  selectedSource: DataSource;
+  suggestedSource: DataSource;
+};
 
 export type Conversation = {
   id: string; // backend task_id
+  historyAvatar?: number; // legacy/default shape index; per-collection assignments take precedence
+  historyAvatarVariant?: number; // fixed palette variation, unique with its shape across saved works
+  historyAvatarShapes?: HistoryAvatarShapes; // independent saved shape for each collection size
+  temporary?: boolean;
+  provisional?: boolean;
+  sourceMismatch?: SourceMismatch;
   source?: DataSource;
   database: string;
   databases: string[];
   mode: QueryMode; // creation mode; the active view controls how history is displayed
   canvasWorkId: string | null; // groups all runs/cards that belong to one canvas work/session
-  parentThreadId: string | null; // branch threads: which conversation they forked from
-  parentNodeId: string | null; // branch threads: which card inside the parent thread they forked from
-  canvasBranchKind?: CanvasBranchKind;
+  parentThreadId: string | null; // branch threads: which conversation they follow up from
+  parentNodeId: string | null; // branch threads: which card inside the parent thread they follow up from
   canvasTone?: CanvasToneId;
   title: string; // the user's first query, verbatim — never truncate here (echo dedupe + root node depend on it)
   summary: string | null; // short AI-generated title for the sidebar (falls back to title)
@@ -41,17 +50,9 @@ export type Conversation = {
 export type View = "home" | "workspace_setup" | "result" | "canvas";
 export type CanvasScope = "all" | "active";
 
-export type PendingHistoryChat = {
-  id: string;
-  title: string;
-  database?: string;
-  createdAt: number;
-};
-
 export type AppState = {
   sidebar_width: number;
   view: View;
-  pendingChats: PendingHistoryChat[];
   conversations: Conversation[]; // newest first — this IS the History list
   activeId: string | null;
   canvasDb: string | null;      // canvas-level database (first thread's choice; per-root pickers are a future UI change)
@@ -65,7 +66,6 @@ export const initialState: AppState = {
   sidebar_width: DEFAULT_SIDEBAR_WIDTH,
   view: "home",
   conversations: [],
-  pendingChats: [],
   activeId: null,
   canvasDb: null,
   currentCanvasWorkId: null,
@@ -76,9 +76,10 @@ export const initialState: AppState = {
 
 export type Action =
   | { type: "SET_SIDEBAR_WIDTH"; width: number }
-  | { type: "PENDING_CHAT_STARTED"; chat: PendingHistoryChat }
-  | { type: "PENDING_CHAT_DATABASE"; id: string; database: string }
-  | { type: "PENDING_CHAT_FINISHED"; id: string }
+  | { type: "CHAT_SUBMITTED"; id: string; title: string; createdAt: number }
+  | { type: "CHAT_SOURCE_SELECTED"; id: string; source: DataSource }
+  | { type: "CHAT_SOURCE_MISMATCH"; id: string; mismatch: SourceMismatch }
+  | { type: "CHAT_START_DISCARDED"; id: string }
   | {
       type: "CONVERSATION_STARTED";
       id: string;
@@ -91,12 +92,11 @@ export type Action =
       canvasWorkId?: string | null;
       parentThreadId?: string | null;
       parentNodeId?: string | null;
-      canvasBranchKind?: CanvasBranchKind;
       canvasTone?: CanvasToneId;
       canvasScope?: CanvasScope;
       preserveView?: boolean;
-      background?: boolean;
-      pendingId?: string;
+      temporary?: boolean;
+      provisionalId?: string;
     }
   | {
       type: "LOCAL_BRANCH_STARTED";
@@ -109,7 +109,6 @@ export type Action =
       canvasWorkId?: string | null;
       parentThreadId: string;
       parentNodeId: string;
-      canvasBranchKind?: CanvasBranchKind;
       canvasTone?: CanvasToneId;
       canvasScope?: CanvasScope;
     }

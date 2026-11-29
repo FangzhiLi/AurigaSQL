@@ -14,6 +14,7 @@ import os
 import sys
 from pathlib import Path
 from dotenv import load_dotenv
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 CODE_ROOT = Path(__file__).resolve().parent.parent
@@ -51,6 +52,7 @@ except Exception as _e:  # pragma: no cover
 
 class Settings(BaseSettings):
     llm_provider: str = "litellm"
+    temporary_chat_enabled: bool = Field(False, validation_alias="AURIGASQL_ENABLE_TEMPORARY_CHAT")
 
     user_sim_model: str = "anthropic/claude-haiku-4-5-20251001"
     system_agent_model: str = "anthropic/claude-sonnet-4-20250514"

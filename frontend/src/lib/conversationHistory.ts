@@ -17,6 +17,7 @@ export function conversationWorkId(conversations: Conversation[], conversation: 
 export function buildHistoryItems(conversations: Conversation[]) {
   const groups = new Map<string, Conversation[]>();
   conversations.forEach((conversation) => {
+    if (conversation.temporary) return;
     const key = conversationWorkId(conversations, conversation);
     groups.set(key, [...(groups.get(key) ?? []), conversation]);
   });

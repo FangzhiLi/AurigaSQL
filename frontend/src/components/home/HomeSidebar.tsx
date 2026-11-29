@@ -1,22 +1,20 @@
 import { useContext, useMemo, useState } from "react";
-import { Database, Loader2, PanelLeft, PanelLeftClose, Settings2, SquarePen, Trash2 } from "lucide-react";
+import { Loader2, PanelLeft, PanelLeftClose, Settings2, SquarePen, Trash2 } from "lucide-react";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { buildHistoryItems } from "../../lib/conversationHistory";
 import { DialectIcon } from "./DialectIcon";
-import { HistoryAvatar, HistoryAvatarPlaceholder } from "./HistoryAvatar";
+import { HistoryAvatar } from "./HistoryAvatar";
 import { useResizable } from "../../lib/useResizable";
 import { ResizeHandle } from "../ResizeHandle";
 import { cn } from "../../lib/cn";
 import { useOpenSettings } from "../../state/settingsContext";
 import { inferDataEngine } from "../../lib/databaseEngine";
-import { PendingChatsContext } from "../../state/pendingChatsContext";
 import { SidebarWidthContext } from "../../state/sidebarWidthContext";
 import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from "../../lib/sidebarWidth";
 
 const SIDEBAR_BG = "app-shell-bg";
 type SidebarSection = "chat" | "workspace";
-type PendingChat = { id?: string; title: string; database?: string };
 
 function HistoryTitle({ title, selected, running }: { title: string; selected: boolean; running: boolean }) {
   return (
@@ -36,7 +34,6 @@ function HistoryTitle({ title, selected, running }: { title: string; selected: b
 
 export function HomeSidebar(props: {
   conversations: Conversation[];
-  pendingChat?: PendingChat | null;
   onNewFlow: () => void;
   onOpen: (id: string) => void;
   onDeleteConversation?: (id: string) => void;
@@ -50,8 +47,6 @@ export function HomeSidebar(props: {
 }) {
   const openSettings = useOpenSettings();
   const sidebarState = useContext(SidebarWidthContext);
-  const pendingState = useContext(PendingChatsContext);
-  const pendingChats = pendingState?.chats ?? (props.pendingChat ? [{ ...props.pendingChat, id: "pending" }] : []);
   const [collapsed, setCollapsed] = useState(false);
   const { width, dragging, onPointerDown } = useResizable({
     initial: sidebarState?.width ?? DEFAULT_SIDEBAR_WIDTH,
@@ -157,28 +152,12 @@ export function HomeSidebar(props: {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mb-2 px-2 text-[16px] font-semibold text-muted">History</div>
-        {pendingChats.map((pending) => (
-          <div
-            key={pending.id}
-            className={cn("flex items-center gap-2.5 rounded-xl px-3 py-2.5", pending.id === props.pendingChat?.id && "bg-accent-soft", props.onDeleteConversation && "pr-12")}
-            role="status"
-          >
-            <HistoryAvatarPlaceholder className="h-8 w-8 shrink-0 rounded-full bg-hover" />
-            <div className="min-w-0 flex-1">
-              <HistoryTitle title={pending.title} selected={pending.id === props.pendingChat?.id} running />
-              <div className="mt-1 flex items-center gap-1.5 text-[12px] text-accent/75">
-                <Database aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{pending.database ?? "Choosing a database…"}</span>
-              </div>
-            </div>
-          </div>
-        ))}
-        {pendingChats.length === 0 && recentItems.length === 0 && (
+        {recentItems.length === 0 && (
           <p className="px-2 text-[12px] text-faint">No conversations yet.</p>
         )}
         {recentItems.map((item) => {
           const c = item.primary;
-          const selected = !props.pendingChat && item.conversations.some((conversation) => conversation.id === props.activeConversationId);
+          const selected = item.conversations.some((conversation) => conversation.id === props.activeConversationId);
           const running = item.conversations.some(({ status }) => status === "starting" || status === "active");
           return (
             <div
@@ -189,16 +168,17 @@ export function HomeSidebar(props: {
               )}
             >
               <button
+                aria-current={selected ? "true" : undefined}
                 onClick={() => props.onOpen(item.latest.id)}
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
-                <HistoryAvatar seed={item.key} className="h-8 w-8 shrink-0 text-muted" />
+                <HistoryAvatar seed={item.key} index={c.historyAvatar} shapes={c.historyAvatarShapes} variant={c.historyAvatarVariant} className="h-8 w-8 shrink-0 text-muted" />
                 <span className="block min-w-0 flex-1">
                   <HistoryTitle title={c.summary ?? c.title} selected={selected} running={running} />
                   <span className={cn("mt-1 flex items-center gap-1.5 text-[12px]", selected ? "text-accent/75" : "text-faint")}>
                     <DialectIcon dialect={c.source?.engine ?? inferDataEngine(c.database)} className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
-                      {c.database}
+                      {c.database || (c.status === "error" ? "Could not start" : "Choosing a database…")}
                       {c.databases.length > 1 ? ` +${c.databases.length - 1}` : ""}
                     </span>
                   </span>

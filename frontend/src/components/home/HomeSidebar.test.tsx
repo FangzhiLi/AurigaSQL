@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { reducer } from "../../state/reducer";
 import { initialState, type ConversationStatus } from "../../state/types";
 import { HomeSidebar } from "./HomeSidebar";
-import { PendingChatsContext } from "../../state/pendingChatsContext";
 import { CanvasRail } from "../canvas/CanvasRail";
 
 const query = "Compare average credit utilization across customer segments.";
@@ -26,33 +25,31 @@ const callbacks = {
   onOpen: () => {},
 };
 
+function submittedChat(title: string, id = "pending") {
+  return reducer(initialState, { type: "CHAT_SUBMITTED", id, title, createdAt: 2 }).conversations[0];
+}
+
 describe("History loading indicators", () => {
-  it("keeps background pending questions visible without a foreground preview", () => {
+  it("keeps background pending questions visible without selecting them", () => {
     const history = renderToStaticMarkup(
-      <PendingChatsContext.Provider value={{
-        chats: [
-          { id: "first", title: "First question", createdAt: 1 },
-          { id: "second", title: "Second question", database: "Credit data", createdAt: 2 },
-        ],
-        dispatch: () => {},
-      }}>
-        <HomeSidebar {...callbacks} conversations={[]} pendingChat={null} />
-      </PendingChatsContext.Provider>,
+      <HomeSidebar {...callbacks} conversations={[submittedChat("First question", "first"), submittedChat("Second question", "second")]} />,
     );
     expect(history).toContain("First question");
     expect(history).toContain("Second question");
     expect(history).toContain("Choosing a database…");
     expect(history.match(/title="Working"/g)).toHaveLength(2);
     expect(history).not.toContain("No conversations yet.");
+    expect(history).not.toContain('aria-current="true"');
   });
 
-  it("shows the submitted question while its database is still being selected", () => {
+  it("selects the submitted question while its database is still being selected", () => {
     const history = renderToStaticMarkup(
-      <HomeSidebar {...callbacks} conversations={[]} pendingChat={{ title: query }} />,
+      <HomeSidebar {...callbacks} conversations={[submittedChat(query)]} activeConversationId="pending" />,
     );
     expect(history).toContain(query);
     expect(history).toContain("Choosing a database…");
     expect(history).toContain('title="Working"');
+    expect(history).toContain('aria-current="true"');
     expect(history.indexOf('title="Working"')).toBeLessThan(history.indexOf(query));
     expect(history).not.toContain("No conversations yet.");
   });
@@ -123,16 +120,27 @@ describe("History icons", () => {
     expect(strip(icon(chat))).toBe(strip(icon(canvas)));
   });
 
-  it("shows a neutral disc for a chat that is still starting", () => {
-    const history = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={[]} pendingChat={{ title: query }} />);
-    expect(history).toContain("rounded-full bg-hover");
-    expect(history).not.toMatch(retroPetsSvg);
+  it("shows the same avatar immediately, in canvas, and after the backend confirms the chat", () => {
+    const submitted = reducer(initialState, { type: "CHAT_SUBMITTED", id: "new", title: query, createdAt: 2 });
+    const confirmed = reducer(submitted, {
+      type: "CONVERSATION_STARTED", id: "new", provisionalId: "new", title: query,
+      database: "Credit data", databases: ["Credit data"], createdAt: 3, mode: "agent",
+    });
+    const history = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={submitted.conversations} />);
+    const canvas = renderToStaticMarkup(<CanvasRail conversations={submitted.conversations} activeId="new" onSelectThread={() => {}} />);
+    const started = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={confirmed.conversations} />);
+    const icon = (html: string) => html.match(/<svg viewBox="2 2 36 36"[\s\S]*?<\/svg>/)?.[0]
+      .replace(/ha-[^"\)]+/g, "ID").replace(/class="[^"]*"/, "");
+    expect(history.match(retroPetsSvg)).toHaveLength(1);
+    expect(history).not.toContain("rounded-full bg-hover");
+    expect(icon(history)).toBe(icon(canvas));
+    expect(icon(history)).toBe(icon(started));
   });
 
   it("shows no icons when turned off, and the canvas keeps its status dot", () => {
     useStoredIconStyle("off");
     const chat = renderToStaticMarkup(
-      <HomeSidebar {...callbacks} conversations={conversations} pendingChat={{ title: query }} />,
+      <HomeSidebar {...callbacks} conversations={[submittedChat(query), ...conversations]} />,
     );
     const canvas = renderToStaticMarkup(<CanvasRail conversations={conversations} activeId={null} onSelectThread={() => {}} />);
     expect(chat).not.toContain("<svg viewBox=");

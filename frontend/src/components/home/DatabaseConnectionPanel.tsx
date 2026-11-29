@@ -22,6 +22,7 @@ import {
 } from "../../api/bff";
 import { cn } from "../../lib/cn";
 import { parseConnectionUri, VALID_SSL_MODES, type PostgresSslMode } from "../../lib/connectionUri";
+import { draftRequest } from "../../lib/draftRequest";
 import { DialectIcon, dialectLabel } from "./DialectIcon";
 import { SchemaPreviewCard } from "./SchemaPreviewCard";
 
@@ -34,8 +35,8 @@ const SSL_MODE_HINTS: Record<PostgresSslMode, string> = {
   allow: "Tries unencrypted first, then falls back to SSL if the server requires it.",
   prefer: "Tries SSL first without certificate verification; falls back to plaintext.",
   require: "Encrypts traffic with TLS but skips server certificate verification.",
-  "verify-ca": "Encrypts and verifies the server certificate chain against a trusted CA.",
-  "verify-full": "Strictest mode: verifies both the CA chain and the server hostname.",
+  "verify-ca": "Needs the server's own CA certificate, which can't be added yet. Use verify-full instead.",
+  "verify-full": "Strictest mode: checks the certificate against trusted CAs and the server hostname.",
 };
 
 type TestFeedback = {
@@ -320,21 +321,24 @@ export function DatabaseConnectionPanel(props: {
     const fileEngine = localEngine();
     if (!fileEngine) return;
     invalidateDraftResults();
-    const requestRevision = draftRevisionRef.current;
+    const request = draftRequest(draftRevisionRef);
 
     const desktopPicker = window.aurigaDesktop?.selectDatabaseFile;
     if (desktopPicker) {
       setBusy("file");
       try {
         const selectedPath = await desktopPicker(fileEngine);
-        if (draftRevisionRef.current !== requestRevision) return;
-        if (selectedPath) applySelectedPath(selectedPath);
+        if (!request.isCurrent()) return;
+        if (selectedPath) {
+          applySelectedPath(selectedPath);
+          request.claim(); // applySelectedPath bumped the revision; this pick still owns `busy`
+        }
       } catch (error) {
-        if (draftRevisionRef.current !== requestRevision) return;
+        if (!request.isCurrent()) return;
         setMessage(`Failed to select file: ${String(error)}`);
         setMessageTone("error");
       } finally {
-        if (draftRevisionRef.current === requestRevision) setBusy(null);
+        if (request.isCurrent()) setBusy(null);
       }
       return;
     }
@@ -346,13 +350,14 @@ export function DatabaseConnectionPanel(props: {
     const fileEngine = localEngine();
     if (!fileEngine) return;
     invalidateDraftResults();
-    const requestRevision = draftRevisionRef.current;
+    const request = draftRequest(draftRevisionRef);
     setBusy("file");
     try {
       const result = await bff.importDatabaseFile(fileEngine, file);
-      if (draftRevisionRef.current !== requestRevision) return;
+      if (!request.isCurrent()) return;
       if (result.ok) {
         applySelectedPath(result.path);
+        request.claim(); // applySelectedPath bumped the revision; this upload still owns `busy`
         setMessage(result.message || "File selected");
         setMessageTone("info");
       } else {
@@ -360,11 +365,11 @@ export function DatabaseConnectionPanel(props: {
         setMessageTone("error");
       }
     } catch (error) {
-      if (draftRevisionRef.current !== requestRevision) return;
+      if (!request.isCurrent()) return;
       setMessage(`Failed to import file: ${String(error)}`);
       setMessageTone("error");
     } finally {
-      if (draftRevisionRef.current === requestRevision) setBusy(null);
+      if (request.isCurrent()) setBusy(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }

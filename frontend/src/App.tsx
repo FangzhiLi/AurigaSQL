@@ -13,17 +13,18 @@ import { bff, type DemoGroupId, type DataSource, type ModelInfo } from "./api/bf
 import { ModelContext } from "./state/modelContext";
 import { loadAppState, saveAppState } from "./state/persistence";
 import { conversationWorkId } from "./lib/conversationHistory";
-import { buildNodes, type ThreadNode } from "./lib/buildNodes";
+import { buildBranchParentContext } from "./lib/branchContext";
 import type { Conversation } from "./state/types";
 import type { BranchTarget } from "./components/canvas/CanvasComposer";
 import type { CanvasToneId } from "./lib/canvasTones";
-import { PendingChatsContext } from "./state/pendingChatsContext";
 import { SidebarWidthContext } from "./state/sidebarWidthContext";
 
-const BRANCH_FIELD_LIMIT = 2400;
-const BRANCH_CONTEXT_LIMIT = 14000;
 const CANVAS_TRANSITION_MS = 520;
+const AUTO_MATCH_MANUAL_SELECT_HINT =
+  "Auto match could not choose a database. Please select a data source manually, then send again.";
 type CanvasTransitionPhase = "enter" | "exit" | null;
+type TemporarySession = { workId: string; controller: AbortController };
+type ChatStartup = { controller: AbortController; confirmSource?: (source: DataSource) => void };
 type CanvasSourceMismatch = {
   query: string;
   branchTarget: BranchTarget | null;
@@ -41,6 +42,10 @@ function createCanvasWorkId() {
   return `canvas_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function createTemporarySession(): TemporarySession {
+  return { workId: createCanvasWorkId(), controller: new AbortController() };
+}
+
 function canvasWorkIdForStart(
   conversations: Conversation[],
   currentCanvasWorkId: string | null,
@@ -53,89 +58,13 @@ function canvasWorkIdForStart(
   return currentCanvasWorkId ?? createCanvasWorkId();
 }
 
-function compactForBranchContext(text: string, limit = BRANCH_FIELD_LIMIT): string {
-  if (text.length <= limit) return text;
-  return `${text.slice(0, limit).trimEnd()}\n...[truncated for branch context]`;
-}
-
-function formatNodeForBranchContext(node: ThreadNode): string {
-  const parts: string[] = [];
-  switch (node.kind) {
-    case "question":
-      parts.push(`User: ${compactForBranchContext(node.body)}`);
-      break;
-    case "thinking":
-      parts.push(`Assistant reasoning: ${compactForBranchContext(node.body, 1200)}`);
-      break;
-    case "tool":
-      parts.push(`Tool call: ${node.title ?? "tool"}`);
-      if (node.summary) parts.push(`Purpose: ${compactForBranchContext(node.summary, 800)}`);
-      if (node.reasoning) parts.push(`Reasoning: ${compactForBranchContext(node.reasoning, 1000)}`);
-      if (node.body) parts.push(`Input:\n${compactForBranchContext(node.body, 1400)}`);
-      if (node.result !== undefined) parts.push(`Result:\n${compactForBranchContext(node.result)}`);
-      break;
-    case "agent_question":
-      parts.push(`Assistant asked user: ${compactForBranchContext(node.body)}`);
-      break;
-    case "user_answer":
-      parts.push(`User answered: ${compactForBranchContext(node.body)}`);
-      break;
-    case "answer":
-      parts.push("Assistant submitted final SQL:");
-      if (node.body) parts.push(compactForBranchContext(node.body, 2000));
-      if (node.result !== undefined) parts.push(`Execution result:\n${compactForBranchContext(node.result)}`);
-      break;
-    case "agent_text":
-      parts.push(`Assistant: ${compactForBranchContext(node.body)}`);
-      break;
-  }
-  return parts.join("\n");
-}
-
-function conversationTranscript(conv: Conversation, throughNodeId?: string | null): string {
-  const nodes = buildNodes(conv.timeline, conv.title);
-  const endIndex = throughNodeId ? nodes.findIndex((node) => node.id === throughNodeId) : -1;
-  const included = endIndex >= 0 ? nodes.slice(0, endIndex + 1) : nodes;
-  return [
-    `Thread ${conv.id}`,
-    `Database: ${conv.database}`,
-    `Original user query: ${conv.title}`,
-    ...included.map((node, index) => `\n[Card ${index + 1}: ${node.kind}${node.title ? `/${node.title}` : ""}]\n${formatNodeForBranchContext(node)}`),
-  ].join("\n");
-}
-
-function buildBranchParentContext(conversations: Conversation[], target?: BranchTarget | null): string | undefined {
-  if (!target) return undefined;
-  const byId = new Map(conversations.map((conv) => [conv.id, conv]));
-  const parent = byId.get(target.parentThreadId);
-  if (!parent) return undefined;
-
-  const chain: Conversation[] = [];
-  const seen = new Set<string>();
-  let current: Conversation | undefined = parent;
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id);
-    chain.unshift(current);
-    current = current.parentThreadId ? byId.get(current.parentThreadId) : undefined;
-  }
-
-  const sections = chain.map((conv, index) =>
-    conversationTranscript(conv, index === chain.length - 1 ? target.parentNodeId : null),
-  );
-
-  const context = [
-    "The new user message starts a branch from an existing canvas thread.",
-    `Branch anchor: thread ${target.parentThreadId}, card ${target.parentNodeId} (${target.label}).`,
-    "Treat the next user message as a follow-up question from that exact branch anchor, not as an unrelated new task. Use the compact parent-thread transcript below as prior conversation context. Continue from the branch anchor and preserve user intent, assumptions, SQL exploration, tool results, and clarifications. Re-fetch schema or knowledge if the compact context is insufficient.",
-    "",
-    sections.join("\n\n---\n\n"),
-  ].join("\n");
-  return compactForBranchContext(context, BRANCH_CONTEXT_LIMIT);
-}
-
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState, loadAppState);
   const chat = useChat(dispatch);
+  const startingChats = useRef(new Map<string, ChatStartup>());
+  const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
+  const [temporarySession, setTemporarySession] = useState<TemporarySession | null>(null);
+  const temporaryChat = temporarySession !== null;
   const [workspaceSource, setWorkspaceSource] = useState<DataSource | null>(null);
   const [workspaceSources, setWorkspaceSources] = useState<DataSource[]>([]);
   const [canvasSourceMismatch, setCanvasSourceMismatch] = useState<CanvasSourceMismatch | null>(null);
@@ -172,6 +101,7 @@ export default function App() {
 
   useEffect(() => {
     refreshModels().catch(() => {}); // picker just shows the fallback label if /models is unreachable
+    bff.temporaryChatEnabled().then(setTemporaryChatEnabled).catch(() => {});
   }, []);
 
   async function refreshWorkspaceSources() {
@@ -197,14 +127,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    saveAppState(state);
-  }, [state]);
+    saveAppState(state, temporaryChat);
+  }, [state, temporaryChat]);
 
   useEffect(() => {
     state.conversations
       .filter(
         (conversation) =>
-          !conversation.id.startsWith("local_") &&
+          !conversation.provisional && !conversation.id.startsWith("local_") &&
           (conversation.status === "starting" ||
             conversation.status === "active" ||
             conversation.status === "waiting_user"),
@@ -213,39 +143,128 @@ export default function App() {
   }, [chat.subscribe, state.conversations]);
 
   const activeConversation = state.conversations.find((c) => c.id === state.activeId) ?? null;
-  // Both modes start a real agent thread immediately; canvas mode simply opens
-  // that thread on the canvas instead of the answer-first result page.
-  const onStart = (
+  useEffect(() => {
+    if (!temporarySession) return;
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      temporarySession.controller.abort();
+      for (const conversation of state.conversations) {
+        if (conversation.temporary) void bff.cleanup(conversation.id, true).catch(() => {});
+      }
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [temporarySession, state.conversations]);
+
+  function discardTemporaryChat() {
+    if (!temporarySession) return;
+    temporarySession.controller.abort();
+    setTemporarySession(null);
+    setCanvasSourceMismatch(null);
+    for (const conversation of state.conversations) {
+      if (conversation.temporary) void chat.deleteConversation(conversation.id);
+    }
+  }
+
+  function newFlow() {
+    discardTemporaryChat();
+    if (activeConversation?.provisional && activeConversation.status === "error") {
+      discardSubmittedChat(activeConversation.id);
+    }
+    dispatch({ type: "NEW_FLOW" });
+  }
+  const startTemporaryHomeChat = (
     source: DataSource,
     query: string,
-    mode: QueryMode,
-    signal?: AbortSignal,
-    branchTarget?: BranchTarget | null,
-    parentContext?: string,
-    options?: { preserveView?: boolean; canvasTone?: CanvasToneId; pendingId?: string },
-  ) =>
-    {
-      const canvasWorkId =
-        mode === "workspace"
-          ? canvasWorkIdForStart(state.conversations, state.currentCanvasWorkId, branchTarget)
-          : null;
-      return chat.startConversation(
-        source,
-        query,
-        mode,
-        modelId,
-        branchTarget ? { ...branchTarget, parentContext } : null,
-        mode === "workspace" ? "all" : undefined,
-        signal,
-        { ...options, canvasWorkId },
-      );
-    };
+    signal: AbortSignal,
+    getMode: () => QueryMode,
+  ) => chat.startConversation(source, query, "agent", modelId, null, undefined, signal, {
+    temporary: true,
+    canvasWorkId: temporarySession?.workId,
+    getMode,
+  });
+
+  function failChatStartup(id: string, controller: AbortController, error: unknown) {
+    startingChats.current.delete(id);
+    if (controller.signal.aborted) return;
+    dispatch({ type: "CONV_ERROR", id, message: error instanceof Error ? error.message : String(error) });
+  }
+
+  async function createSubmittedChat(
+    id: string,
+    query: string,
+    source: DataSource,
+    model: string,
+    controller: AbortController,
+  ) {
+    dispatch({ type: "CHAT_SOURCE_SELECTED", id, source });
+    try {
+      await chat.startConversation(source, query, "agent", model, null, undefined, controller.signal, { taskId: id });
+      startingChats.current.delete(id);
+    } catch (error) {
+      failChatStartup(id, controller, error);
+    }
+  }
+
+  async function submitHomeChat(query: string, selectedSource: DataSource | null) {
+    const id = crypto.randomUUID();
+    const controller = new AbortController();
+    const startup: ChatStartup = { controller };
+    startingChats.current.set(id, startup);
+    dispatch({ type: "CHAT_SUBMITTED", id, title: query, createdAt: Date.now() });
+
+    let source: DataSource;
+    try {
+      const resolved = await bff.resolveDataSource(query, modelId, controller.signal);
+      source = resolved.source;
+    } catch {
+      if (controller.signal.aborted) return;
+      if (!selectedSource) {
+        failChatStartup(id, controller, new Error(AUTO_MATCH_MANUAL_SELECT_HINT));
+        return;
+      }
+      source = selectedSource;
+    }
+    if (controller.signal.aborted) return;
+    if (selectedSource && selectedSource.id !== source.id) {
+      startup.confirmSource = (choice) => {
+        startup.confirmSource = undefined;
+        void createSubmittedChat(id, query, choice, modelId, controller);
+      };
+      dispatch({
+        type: "CHAT_SOURCE_MISMATCH",
+        id,
+        mismatch: { selectedSource, suggestedSource: source },
+      });
+      return;
+    }
+    await createSubmittedChat(id, query, source, modelId, controller);
+  }
+
+  function confirmSubmittedSource(source: DataSource) {
+    if (activeConversation) startingChats.current.get(activeConversation.id)?.confirmSource?.(source);
+  }
+
+  function discardSubmittedChat(id: string) {
+    startingChats.current.get(id)?.controller.abort();
+    startingChats.current.delete(id);
+    dispatch({ type: "CHAT_START_DISCARDED", id });
+  }
+
+  function stopConversation(id: string) {
+    if (startingChats.current.has(id)) discardSubmittedChat(id);
+    else chat.cancel(id);
+  }
 
   const onDeleteConversation = (id: string) => {
-    void chat.deleteConversation(id);
+    if (state.conversations.find((conversation) => conversation.id === id)?.provisional) discardSubmittedChat(id);
+    else void chat.deleteConversation(id);
   };
 
   const openConversation = (id: string, view?: "result" | "canvas") => {
+    const conversation = state.conversations.find((item) => item.id === id);
+    if (!conversation) return;
+    if (!conversation.temporary) discardTemporaryChat();
     setCanvasSourceMismatch(null);
     dispatch({ type: "OPEN_CONVERSATION", id, view });
   };
@@ -277,7 +296,15 @@ export default function App() {
     clearCanvasTransitionTimer();
     setCanvasTransitionPhase("enter");
     setWorkspaceSource(source);
-    dispatch({ type: "OPEN_WORKSPACE", database: source?.display_name ?? "Canvas", preserveActiveThread });
+    if (temporarySession) {
+      dispatch({ type: "SET_VIEW", view: "canvas", canvasScope: "all" });
+    } else {
+      dispatch({
+        type: "OPEN_WORKSPACE",
+        database: source?.display_name ?? "Canvas",
+        preserveActiveThread,
+      });
+    }
     canvasTransitionTimeoutRef.current = window.setTimeout(() => {
       setCanvasTransitionPhase(null);
       canvasTransitionTimeoutRef.current = null;
@@ -292,6 +319,13 @@ export default function App() {
   const startOverWorkspace = (view: "home" | "canvas" = "home") => {
     setCanvasSourceMismatch(null);
     setWorkspaceResetToken((token) => token + 1);
+    if (temporarySession) {
+      discardTemporaryChat();
+      setTemporarySession(createTemporarySession());
+      dispatch({ type: "NEW_FLOW" });
+      dispatch({ type: "SET_VIEW", view });
+      return;
+    }
     dispatch({ type: "START_OVER_WORKSPACE", view, canvasWorkId: createCanvasWorkId() });
   };
 
@@ -313,7 +347,9 @@ export default function App() {
   };
 
   async function resolveWorkspaceSource(query: string): Promise<DataSource> {
-    const resolved = await bff.resolveDataSource(query, modelId);
+    const signal = temporarySession?.controller.signal;
+    const resolved = await bff.resolveDataSource(query, modelId, signal, temporaryChat);
+    signal?.throwIfAborted();
     return resolved.source;
   }
 
@@ -325,7 +361,7 @@ export default function App() {
     canvasTone?: CanvasToneId,
   ) {
     setCanvasSourceMismatch(null);
-    const canvasWorkId = canvasWorkIdForStart(state.conversations, state.currentCanvasWorkId, branchTarget);
+    const canvasWorkId = temporarySession?.workId ?? canvasWorkIdForStart(state.conversations, state.currentCanvasWorkId, branchTarget);
     return chat.startConversation(
       source,
       query,
@@ -333,8 +369,8 @@ export default function App() {
       modelId,
       branchTarget ? { ...branchTarget, parentContext } : null,
       "all",
-      undefined,
-      { canvasTone, canvasWorkId },
+      temporarySession?.controller.signal,
+      { canvasTone, canvasWorkId, temporary: temporaryChat },
     );
   }
 
@@ -365,7 +401,7 @@ export default function App() {
         conversation={activeConversation}
         conversations={state.conversations}
         onShowProcess={() => dispatch({ type: "SET_VIEW", view: "canvas", canvasScope: "all" })}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        onNewFlow={newFlow}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
         onRevertConversation={chat.revertConversationToNode}
@@ -375,7 +411,8 @@ export default function App() {
             chat.sendMessage(activeConversation.id, query, modelId, activeConversation.rawEvents.length - 1),
           )
         }
-        onStop={chat.cancel}
+        onStop={stopConversation}
+        onConfirmStartupSource={confirmSubmittedSource}
         onOpenLlmConfig={() => openSettings("models")}
         dataSources={connectedSidebarSources}
       />
@@ -384,35 +421,48 @@ export default function App() {
     content = (
       <WorkspaceSetupPage
         conversations={state.conversations}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        onNewFlow={newFlow}
         onBack={() => dispatch({ type: "SET_VIEW", view: "home" })}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
         onOpenLlmConfig={() => openSettings("models")}
       />
     );
-  } else if (state.view === "canvas" && state.canvasDb) {
+  } else if (state.view === "canvas" && (temporarySession || state.canvasDb || activeConversation)) {
     content = (
       <CanvasPage
         conversations={state.conversations}
-        key={state.currentCanvasWorkId}
+        key={temporarySession?.workId ?? state.currentCanvasWorkId}
         onSelectConversation={(id) => openConversation(id, "canvas")}
-        canvasDb={state.canvasDb}
+        canvasDb={activeConversation?.database || (temporarySession ? workspaceSource?.display_name : state.canvasDb) || "Canvas"}
         activeId={state.activeId}
         onDeleteConversation={onDeleteConversation}
         onRevertConversation={chat.revertConversationToNode}
         onShowChat={() => activeConversation
           ? dispatch({ type: "SET_VIEW", view: "result" })
           : dispatch({ type: "NEW_FLOW" })}
+        temporaryChat={temporaryChat}
+        onToggleTemporaryChat={temporaryChatEnabled ? () => {
+          if (temporarySession) {
+            newFlow();
+          } else {
+            setTemporarySession(createTemporarySession());
+            setCanvasSourceMismatch(null);
+            dispatch({ type: "NEW_FLOW" });
+            dispatch({ type: "SET_VIEW", view: "canvas", canvasScope: "all" });
+          }
+        } : undefined}
         onStart={(database, query, branchTarget, canvasTone) => {
           const parentContext = buildBranchParentContext(state.conversations, branchTarget);
           const parentConversation = branchTarget
             ? state.conversations.find((conversation) => conversation.id === branchTarget.parentThreadId)
             : null;
-          const lockedSource = parentConversation?.source ?? activeConversation?.source ?? null;
+          const lockedSource = parentConversation?.source ?? (temporarySession ? null : activeConversation?.source);
           if (lockedSource) return startCanvasConversationWithSource(lockedSource, query, branchTarget, parentContext, canvasTone);
           if (workspaceSource) {
-            return bff.resolveDataSource(query, modelId).then((resolved) => {
+            const signal = temporarySession?.controller.signal;
+            return bff.resolveDataSource(query, modelId, signal, temporaryChat).then((resolved) => {
+              signal?.throwIfAborted();
               if (resolved.source.id !== workspaceSource.id) {
                 setCanvasSourceMismatch({
                   query,
@@ -436,8 +486,9 @@ export default function App() {
           );
         }}
         onAnswer={chat.answerPending}
-        onStop={chat.cancel}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        onStop={stopConversation}
+        onConfirmStartupSource={confirmSubmittedSource}
+        onNewFlow={newFlow}
         onStartOverWorkspace={() => startOverWorkspace("canvas")}
         workspaceResetToken={workspaceResetToken}
         transitionPhase={canvasTransitionPhase}
@@ -473,10 +524,16 @@ export default function App() {
       <HomePage
         conversations={state.conversations}
         activeId={state.activeId}
-        onNewFlow={() => dispatch({ type: "NEW_FLOW" })}
+        temporaryChat={temporaryChat}
+        onToggleTemporaryChat={temporaryChatEnabled ? () => {
+          if (temporarySession) discardTemporaryChat();
+          else setTemporarySession(createTemporarySession());
+        } : undefined}
+        onNewFlow={newFlow}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
-        onStart={onStart}
+        onSubmitChat={submitHomeChat}
+        onStartTemporaryChat={startTemporaryHomeChat}
         selectedDataSource={workspaceSource}
         selectedSourceToken={dataSelectionToken}
         onOpenCanvas={openWorkspace}
@@ -491,7 +548,6 @@ export default function App() {
   return (
     <ModelContext.Provider value={{ models, selectedId: modelId, setSelectedId: setModelId }}>
       <SettingsContext.Provider value={openSettings}>
-      <PendingChatsContext.Provider value={{ chats: state.pendingChats, dispatch }}>
       <SidebarWidthContext.Provider value={{ width: state.sidebar_width, dispatch }}>
       {content}
       <SettingsModal
@@ -506,7 +562,7 @@ export default function App() {
           setCanvasSourceMismatch(null);
           setDataSelectionToken((token) => token + 1);
           setDataConnectionVersion((version) => version + 1);
-          if (state.view !== "home") dispatch({ type: "NEW_FLOW" });
+          if (state.view !== "home" && !temporarySession) newFlow();
           setSettingsTab(null);
         }}
         onOpenDataSourceInCanvas={(source) => {
@@ -518,7 +574,6 @@ export default function App() {
         }}
       />
       </SidebarWidthContext.Provider>
-      </PendingChatsContext.Provider>
       </SettingsContext.Provider>
     </ModelContext.Provider>
   );

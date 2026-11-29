@@ -4,6 +4,7 @@ import { inferDataEngine, normalizeDataEngine } from "../lib/databaseEngine";
 import type { DataSource } from "../api/bff";
 import { CANVAS_TONES, type CanvasToneId } from "../lib/canvasTones";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
+import { HISTORY_AVATAR_COUNTS, normalizeHistoryAvatars, type HistoryAvatarShapes } from "../lib/historyAvatar";
 
 const STORAGE_KEY = "aurigasql.app-state.v1";
 const LEGACY_STORAGE_KEY = "dbagent.app-state.v1";
@@ -73,10 +74,20 @@ function readSource(value: unknown, fallbackDatabase: string): DataSource | unde
   };
 }
 
+function readAvatarShapes(value: unknown): HistoryAvatarShapes | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const shapes = value as Record<number, unknown>;
+  const entries = [...new Set(Object.values(HISTORY_AVATAR_COUNTS))].map((count) => [count, shapes[count]] as const);
+  return entries.every(([count, index]) => typeof index === "number" && Number.isInteger(index) && index >= 0 && index < count)
+    ? Object.fromEntries(entries) as HistoryAvatarShapes : undefined;
+}
+
 function readConversation(value: unknown): Conversation | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
   if (
+    record.temporary === true ||
+    record.provisional === true ||
     typeof record.id !== "string" ||
     typeof record.database !== "string" ||
     !Array.isArray(record.databases) ||
@@ -92,6 +103,11 @@ function readConversation(value: unknown): Conversation | null {
   const rawEvents = record.rawEvents as RawAgentEvent[];
   return {
     id: record.id,
+    historyAvatar: typeof record.historyAvatar === "number" && Number.isSafeInteger(record.historyAvatar) && record.historyAvatar >= 0
+      ? record.historyAvatar : undefined,
+    historyAvatarVariant: typeof record.historyAvatarVariant === "number" && Number.isSafeInteger(record.historyAvatarVariant) && record.historyAvatarVariant >= 0
+      ? record.historyAvatarVariant : undefined,
+    historyAvatarShapes: readAvatarShapes(record.historyAvatarShapes),
     source: readSource(record.source, record.database),
     database: record.database,
     databases: record.databases as string[],
@@ -99,10 +115,6 @@ function readConversation(value: unknown): Conversation | null {
     canvasWorkId: typeof record.canvasWorkId === "string" ? record.canvasWorkId : null,
     parentThreadId: typeof record.parentThreadId === "string" ? record.parentThreadId : null,
     parentNodeId: typeof record.parentNodeId === "string" ? record.parentNodeId : null,
-    canvasBranchKind:
-      record.canvasBranchKind === "follow_up" || record.canvasBranchKind === "fork"
-        ? record.canvasBranchKind
-        : undefined,
     canvasTone: isCanvasTone(record.canvasTone) ? record.canvasTone : undefined,
     title: record.title,
     summary: typeof record.summary === "string" ? record.summary : null,
@@ -135,8 +147,7 @@ function normalizeState(value: unknown): AppState {
   return {
     view: "home",
     sidebar_width: normalizeSidebarWidth(record.sidebar_width),
-    conversations,
-    pendingChats: [],
+    conversations: normalizeHistoryAvatars(conversations),
     activeId: null,
     canvasDb: typeof record.canvasDb === "string" ? record.canvasDb : null,
     currentCanvasWorkId: typeof record.currentCanvasWorkId === "string" ? record.currentCanvasWorkId : null,
@@ -163,16 +174,26 @@ export function loadAppState(): AppState {
   }
 }
 
-export function saveAppState(state: AppState) {
+export function saveAppState(state: AppState, temporaryMode = false) {
   if (typeof window === "undefined") return;
   try {
+    const transientIds = new Set(
+      state.conversations.filter((conversation) => conversation.temporary || conversation.provisional)
+        .map((conversation) => conversation.id),
+    );
+    const transientIsActive = state.activeId !== null && transientIds.has(state.activeId);
     const payload: PersistedState = {
       ...state,
-      pendingChats: [],
-      conversations: state.conversations.map((conversation) => ({
-        ...conversation,
-        sseConnected: false,
-      })),
+      view: temporaryMode || transientIsActive ? "home" : state.view,
+      entryMode: temporaryMode ? "agent" : state.entryMode,
+      activeId: transientIsActive ? null : state.activeId,
+      answerTarget: state.answerTarget !== null && transientIds.has(state.answerTarget) ? null : state.answerTarget,
+      currentCanvasWorkId: state.currentCanvasWorkId !== null && transientIds.has(state.currentCanvasWorkId)
+        ? null
+        : state.currentCanvasWorkId,
+      conversations: state.conversations
+        .filter((conversation) => !transientIds.has(conversation.id))
+        .map((conversation) => ({ ...conversation, sseConnected: false })),
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     window.localStorage.removeItem(LEGACY_STORAGE_KEY);

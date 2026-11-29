@@ -16,12 +16,14 @@ import {
   type NodeMouseHandler,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ChevronsDown, ChevronsUp, Clock3, Database, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, Unplug } from "lucide-react";
+import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
 import { CanvasRail } from "./CanvasRail";
 import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
 import { CanvasSchemaPanel } from "./CanvasSchemaPanel";
 import { FlowModeSwitch } from "../FlowModeSwitch";
+import { ChatStartupNotice } from "../ChatStartupNotice";
+import { TemporaryChatControl } from "../TemporaryChatControl";
 import { DialectIcon, dialectLabel } from "../home/DialectIcon";
 import { buildNodes } from "../../lib/buildNodes";
 import type { ThreadNode } from "../../lib/buildNodes";
@@ -29,7 +31,7 @@ import { cardLabel } from "./cardKind";
 import { cn } from "../../lib/cn";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
-import { ThreadNodeCard, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
+import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
 import type { CanvasToneId } from "../../lib/canvasTones";
@@ -53,6 +55,7 @@ const MAX_LEFT_PANEL_H = 980;
 const CARD_W = 320;
 const FLOATING_DRAFT_W = 360;
 const FLOATING_DRAFT_H = 178;
+const BRANCH_DRAFT_H = 270; // rendered height of a follow-up draft box, incl. its model row
 const ANSWER_CARD_W = 560;
 const TOOL_GROUP_BUTTON_W = 320;
 const TOOL_GROUP_CARD_W = 704;
@@ -65,14 +68,13 @@ const DEFAULT_FIT_VIEW = { padding: DEFAULT_THREAD_FOCUS.padding, maxZoom: DEFAU
 
 type CanvasNode = CardNode | FloatingDraftNodeT;
 type LeftPanel = "threads" | "schema" | "data" | null;
-type BranchDraftKind = "follow_up" | "fork";
 type BranchDraft = {
   id: string;
   x: number;
   y: number;
   parentCanvasNodeId: string;
+  sourceHandle?: string; // set when the follow-up starts from a sub-tool row
   target: BranchTarget;
-  kind: BranchDraftKind;
 };
 type ResizeEdge =
   | "right"
@@ -161,6 +163,14 @@ function canvasNodeIdForThreadNode(threadId: string, groups: ThreadGroup[], node
   return `${threadId}:${groupCardContent(group.nodes).id}`;
 }
 
+/** Follow-ups anchored on a tool inside a tool-group card leave from that
+ *  tool's row handle; anything else uses the card's default handle. */
+function subToolSourceHandle(groups: ThreadGroup[], nodeId: string): string | undefined {
+  const group = groups.find((item) => item.nodes.some((node) => node.id === nodeId));
+  if (!group) return undefined;
+  return groupCardContent(group.nodes).kind === "tool_group" ? toolHandleId(nodeId) : undefined;
+}
+
 type ThreadGroup = {
   nodes: CardContent[];
 };
@@ -194,6 +204,7 @@ function opensInspector(tn: CardContent) {
 }
 
 function syntheticTail(conv: Conversation): CardContent | null {
+  if (conv.provisional && (conv.sourceMismatch || conv.status === "error")) return null;
   if (conv.status === "error") return { id: "error", kind: "error", body: conv.error ?? "error" };
   const terminal = conv.status === "done" || conv.status === "stopped";
   if (!terminal && conv.turnInFlight && !conv.pendingQuestion) return { id: "working", kind: "working", body: "" };
@@ -365,6 +376,9 @@ function CanvasInner(props: {
   onStartOverWorkspace?: () => void;
   workspaceResetToken?: number;
   onShowChat: () => void;
+  onConfirmStartupSource: (source: DataSource) => void;
+  temporaryChat?: boolean;
+  onToggleTemporaryChat?: () => void;
   onSelectConversation: (id: string) => void;
   embedded?: boolean;
   hideModeSwitch?: boolean;
@@ -496,7 +510,7 @@ function CanvasInner(props: {
       const createDraft = selectedNode?.data.onCreateBranchDraft;
       if (!createDraft) return;
       event.preventDefault();
-      createDraft("follow_up");
+      createDraft();
     }
 
     window.addEventListener("keydown", onKeyDown);
@@ -680,24 +694,35 @@ function CanvasInner(props: {
   }, [props.prefillDraft?.token, setNodes]);
 
   const addBranchDraft = useCallback(
-    (parentCanvasNodeId: string, target: BranchTarget, kind: BranchDraftKind) => {
+    (parentCanvasNodeId: string, target: BranchTarget, sourceHandle?: string) => {
       const parentNode = nodesRef.current.find((node) => node.id === parentCanvasNodeId && node.type === "card") as CardNode | undefined;
       if (!parentNode) return;
       const parentWidth = cardWidth(parentNode.data.tn);
-      const parentHeight = nodeHeights[parentCanvasNodeId] ?? estimateHeight(parentNode.data.tn);
-      const draftId = `branch-draft:${kind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-      const x =
-        kind === "fork"
-          ? parentNode.position.x + Math.max(BRANCH_MIN_X_OFFSET, parentWidth + BRANCH_X_PADDING)
-          : parentNode.position.x + parentWidth / 2 - FLOATING_DRAFT_W / 2;
-      const y =
-        kind === "fork"
-          ? parentNode.position.y
-          : parentNode.position.y + parentHeight + 94;
+      const draftId = `branch-draft:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      const x = parentNode.position.x + Math.max(BRANCH_MIN_X_OFFSET, parentWidth + BRANCH_X_PADDING);
+      // Start level with the card, then slide down past any card already on the
+      // right (earlier follow-ups of this card, or other threads) so the draft
+      // never lands on top of one.
+      const y = resolveCanvasRowY(
+        parentNode.position.y,
+        BRANCH_DRAFT_H,
+        BRANCH_GAP_Y,
+        x,
+        x + FLOATING_DRAFT_W,
+        nodesRef.current.flatMap((node) => {
+          if (node.type !== "card") return [];
+          return [{
+            top: node.position.y,
+            bottom: node.position.y + (nodeHeights[node.id] ?? estimateHeight(node.data.tn)),
+            left: node.position.x,
+            right: node.position.x + cardWidth(node.data.tn),
+          }];
+        }),
+      );
 
       setBranchDrafts((current) => [
-        ...current.filter((draft) => !(draft.parentCanvasNodeId === parentCanvasNodeId && draft.kind === kind)),
-        { id: draftId, x, y, parentCanvasNodeId, target, kind },
+        ...current.filter((draft) => !(draft.parentCanvasNodeId === parentCanvasNodeId && draft.sourceHandle === sourceHandle)),
+        { id: draftId, x, y, parentCanvasNodeId, sourceHandle, target },
       ]);
       setSelectedBranchDraftId(draftId);
       setNodes((current) => current.map((node) => ({ ...node, selected: node.id === draftId })));
@@ -982,11 +1007,11 @@ function CanvasInner(props: {
           type: "floatingDraft",
           position: { x: draft.x, y: draft.y },
           data: {
-            title: draft.kind === "fork" ? "Fork question" : "Follow-up question",
-            placeholder: draft.kind === "fork" ? "Explore a parallel direction..." : "Ask a follow-up from this card...",
+            title: "Follow-up question",
+            placeholder: draft.sourceHandle ? "Ask a follow-up from this tool..." : "Ask a follow-up from this card...",
             onOpenLlmConfig: props.onOpenLlmConfig,
             onSubmit: async (text: string, toneId: CanvasToneId) => {
-              const started = await startCanvasQuestion(text, { ...draft.target, branchKind: draft.kind }, toneId);
+              const started = await startCanvasQuestion(text, draft.target, toneId);
               if (!started) return false;
               setBranchDrafts((currentDrafts) => currentDrafts.filter((item) => item.id !== draft.id));
               setSelectedBranchDraftId((current) => (current === draft.id ? null : current));
@@ -1013,7 +1038,7 @@ function CanvasInner(props: {
           parentForCanvasNode && conv.parentNodeId
             ? threadNodes(parentForCanvasNode).find((node) => node.id === conv.parentNodeId) ?? null
             : null;
-        const branchOrigin = parentAnchorNode ? { label: cardLabel(parentAnchorNode), kind: conv.canvasBranchKind } : null;
+        const branchOrigin = parentAnchorNode ? { label: cardLabel(parentAnchorNode) } : null;
         const siblingCount = parentCanvasNodeId ? branchCounts.get(parentCanvasNodeId) ?? 1 : 0;
         const branchIndex =
           parentCanvasNodeId && siblingCount > 0
@@ -1028,30 +1053,17 @@ function CanvasInner(props: {
             : -1;
         const floatingPosition =
           !parentCanvasNodeId ? floatingThreadPositions[conv.id] : undefined;
-        const isFollowUpBranch = conv.canvasBranchKind === "follow_up";
-        const parentWidth = parentNode ? cardWidth(parentNode.data.tn) : CARD_W;
-        const parentHeight = parentNode
-          ? nodeHeights[parentNode.id] ?? estimateHeight(parentNode.data.tn)
-          : 0;
         const branchOffsetX = parentNode
           ? Math.max(BRANCH_MIN_X_OFFSET, cardWidth(parentNode.data.tn) + BRANCH_X_PADDING)
           : COLUMN_W;
         const baseY = parentNode
-          ? isFollowUpBranch
-            ? parentNode.position.y + parentHeight + BRANCH_GAP_Y
-            : parentNode.position.y + Math.max(0, branchIndex) * BRANCH_SIBLING_Y
+          ? parentNode.position.y + Math.max(0, branchIndex) * BRANCH_SIBLING_Y
           : floatingPosition?.y ?? 40;
         const baseX = parentNode
-          ? isFollowUpBranch
-            ? parentNode.position.x + parentWidth / 2 - CARD_W / 2
-            : parentNode.position.x + branchOffsetX
+          ? parentNode.position.x + branchOffsetX
           : floatingPosition?.x ?? columnIndex(conv, ci) * COLUMN_W + 40;
         const rowGapY = parentNode ? BRANCH_GAP_Y : GAP_Y;
-        let threadCenterX = parentNode
-          ? isFollowUpBranch
-            ? parentNode.position.x + parentWidth / 2
-            : baseX + CARD_W / 2
-          : baseX + CARD_W / 2;
+        let threadCenterX = baseX + CARD_W / 2;
 
         let cursorY = baseY;
         groups.forEach((group, gi) => {
@@ -1067,6 +1079,17 @@ function CanvasInner(props: {
             rowX,
             rowX + cardWidth(tn),
             out.flatMap((node) => {
+              // A follow-up draft being written is an obstacle too, so a thread
+              // that gets re-laid out (e.g. after a tool group expands) never
+              // lands on top of it.
+              if (node.type === "floatingDraft" && node.id.startsWith("branch-draft:")) {
+                return [{
+                  top: node.position.y,
+                  bottom: node.position.y + (nodeHeights[node.id] ?? BRANCH_DRAFT_H),
+                  left: node.position.x,
+                  right: node.position.x + FLOATING_DRAFT_W,
+                }];
+              }
               if (node.type !== "card") return [];
               const blockerTop = node.position.y;
               return [{
@@ -1101,8 +1124,8 @@ function CanvasInner(props: {
               onHeightChange: (height) => onCardHeightChange(id, height),
               compact: props.embedded,
               onCreateBranchDraft:
-                tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question"
-                  ? (kind) =>
+                !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
+                  ? () =>
                       addBranchDraft(id, {
                         parentThreadId: conv.id,
                         parentNodeId: tn.id,
@@ -1111,23 +1134,21 @@ function CanvasInner(props: {
                           tn.kind === "question" || (tn.kind === "answer" && conv.parentThreadId === null)
                             ? "auto"
                             : "manual",
-                        branchKind: kind,
-                      }, kind)
+                      })
                   : undefined,
               onRevert:
                 !props.onRevertConversation || (gi === 0 && tn.kind === "question" && !branchOrigin)
                   ? undefined
                   : () => props.onRevertConversation?.(conv.id, tn.id),
-              onBranchTool:
-                tn.kind === "tool_group"
-                  ? async (tool, prompt) => {
-                      await startCanvasQuestion(prompt, {
+              onCreateToolBranchDraft:
+                !conv.provisional && tn.kind === "tool_group"
+                  ? (tool) =>
+                      addBranchDraft(id, {
                         parentThreadId: conv.id,
                         parentNodeId: tool.id,
                         label: cardLabel(tool),
                         mode: "manual",
-                      });
-                    }
+                      }, toolHandleId(tool.id))
                   : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined
@@ -1192,13 +1213,15 @@ function CanvasInner(props: {
 
       if (conv.parentThreadId && conv.parentNodeId) {
         const parent = allConversationById.get(conv.parentThreadId);
-        const sourceId = parent
-          ? canvasNodeIdForThreadNode(conv.parentThreadId, buildThreadGroups(threadNodes(parent)), conv.parentNodeId)
+        const parentGroups = parent ? buildThreadGroups(threadNodes(parent)) : null;
+        const sourceId = parentGroups
+          ? canvasNodeIdForThreadNode(conv.parentThreadId, parentGroups, conv.parentNodeId)
           : `${conv.parentThreadId}:${conv.parentNodeId}`;
         const targetNode = groupCardContent(groups[0].nodes);
         es.push({
           id: `e:branch:${conv.parentThreadId}:${conv.parentNodeId}:${conv.id}:${targetNode.id}`,
           source: sourceId,
+          sourceHandle: parentGroups ? subToolSourceHandle(parentGroups, conv.parentNodeId) : undefined,
           target: `${conv.id}:${targetNode.id}`,
           style: solid,
         });
@@ -1220,8 +1243,9 @@ function CanvasInner(props: {
       es.push({
         id: `e:draft:${draft.parentCanvasNodeId}:${draft.id}`,
         source: draft.parentCanvasNodeId,
+        sourceHandle: draft.sourceHandle,
         target: draft.id,
-        style: draft.kind === "fork" ? solid : dashed,
+        style: solid,
       });
     });
 
@@ -1387,22 +1411,6 @@ function CanvasInner(props: {
             </button>
             <div className={cn("h-px bg-line/70", props.embedded ? "my-3 w-6" : "my-4 w-7")} />
             <button
-              onClick={toggleAllCardsExpanded}
-              title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-              aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-              className={cn(
-                "flex items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink",
-                props.embedded ? "mt-2.5 h-9 w-9 rounded-[16px]" : "mt-3 h-11 w-11 rounded-[20px]",
-                allCardsExpanded && "bg-hover text-ink",
-              )}
-            >
-              {allCardsExpanded ? (
-                <ChevronsUp className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
-              ) : (
-                <ChevronsDown className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
-              )}
-            </button>
-            <button
               onClick={props.onNewFlow}
               title="Home"
               aria-label="Home"
@@ -1562,6 +1570,11 @@ function CanvasInner(props: {
                 </div>
               </Panel>
             )}
+            {activeConv?.provisional && (activeConv.sourceMismatch || activeConv.status === "error") && (
+              <Panel position="top-center" className="pointer-events-auto max-w-md">
+                <ChatStartupNotice conversation={activeConv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
+              </Panel>
+            )}
             {!props.hideModeSwitch && (
               <Panel position="top-left" className="flex flex-wrap items-center gap-2">
                 <FlowModeSwitch
@@ -1570,6 +1583,9 @@ function CanvasInner(props: {
                     if (mode === "agent") props.onShowChat();
                   }}
                 />
+                {props.onToggleTemporaryChat && (
+                  <TemporaryChatControl active={props.temporaryChat ?? false} onToggle={props.onToggleTemporaryChat} />
+                )}
                 {selectedDataSource && (
                   <button
                     type="button"
@@ -1595,8 +1611,8 @@ function CanvasInner(props: {
               className={cn(
                 "flex items-center border border-line bg-card font-semibold text-ink shadow-sm",
                 props.embedded
-                  ? "h-10 gap-2.5 rounded-[20px] px-3 text-[12px]"
-                  : "h-12 gap-4 rounded-[24px] px-4 text-[13px]",
+                  ? "h-10 gap-1.5 rounded-[20px] px-1.5 text-[12px]"
+                  : "h-12 gap-2 rounded-[24px] px-2 text-[13px]",
               )}
             >
               {props.onStartOverWorkspace && (
@@ -1606,24 +1622,22 @@ function CanvasInner(props: {
                     onClick={props.onStartOverWorkspace}
                     aria-label="Start over"
                     title="Start over"
-                    className={cn(
-                      "inline-flex items-center rounded-lg px-1 transition-colors hover:bg-hover hover:text-ink",
-                      props.embedded ? "gap-1 py-0.5 text-muted" : "gap-1.5 py-1 text-muted",
-                    )}
+                    className={props.embedded ? toolbarIconButton(true) : cn(toolbarTextButton(false), "text-muted hover:text-ink")}
                   >
                     <RotateCcw className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
                     {!props.embedded && <span>Start over</span>}
                   </button>
-                  <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+                  <ToolbarDivider embedded={props.embedded} />
                 </>
               )}
               {((props.embedded && props.onExpandCanvas) || props.onCollapseCanvas) && (
                 <>
                   <button
+                    type="button"
                     aria-label={props.embedded && props.onExpandCanvas ? "Expand canvas" : "Shrink canvas"}
                     title={props.embedded && props.onExpandCanvas ? "Expand canvas" : "Shrink canvas"}
                     onClick={props.embedded && props.onExpandCanvas ? props.onExpandCanvas : props.onCollapseCanvas}
-                    className="rounded-lg p-1 text-muted transition-colors hover:bg-hover hover:text-ink"
+                    className={toolbarIconButton(props.embedded)}
                   >
                     {props.embedded ? (
                       <Maximize2 className="h-3.5 w-3.5" />
@@ -1631,15 +1645,16 @@ function CanvasInner(props: {
                       <Minimize2 className="h-4 w-4" />
                     )}
                   </button>
-                  <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+                  <ToolbarDivider embedded={props.embedded} />
                 </>
               )}
-              <div className={cn("flex items-center", props.embedded ? "gap-1.5" : "gap-2")}>
+              <div className="flex items-center">
                 <button
+                  type="button"
                   aria-label="Fit view"
                   title="Fit view"
                   onClick={resetThreadLayout}
-                  className="rounded-lg p-1 text-muted transition-colors hover:bg-hover hover:text-ink"
+                  className={toolbarIconButton(props.embedded)}
                 >
                   <Scan className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
                 </button>
@@ -1648,8 +1663,21 @@ function CanvasInner(props: {
                   embedded={props.embedded}
                   onChange={(percent) => void rf.zoomTo(percent / 100, { duration: 180 })}
                 />
+                <button
+                  type="button"
+                  aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  onClick={toggleAllCardsExpanded}
+                  className={toolbarIconButton(props.embedded)}
+                >
+                  {allCardsExpanded ? (
+                    <FoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  ) : (
+                    <UnfoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  )}
+                </button>
               </div>
-              <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+              <ToolbarDivider embedded={props.embedded} />
               <button
                 type="button"
                 onClick={() => {
@@ -1658,15 +1686,12 @@ function CanvasInner(props: {
                 disabled={!runningConversation}
                 aria-label="Pause AurigaSQL"
                 title={runningConversation ? "Pause AurigaSQL" : "AurigaSQL is idle"}
-                className={cn(
-                  "inline-flex items-center rounded-lg px-1 transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent",
-                  props.embedded ? "gap-1 py-0.5" : "gap-1.5 py-1",
-                )}
+                className={toolbarTextButton(props.embedded)}
               >
                 <Pause className={props.embedded ? "h-3 w-3" : "h-3.5 w-3.5"} />
                 Pause
               </button>
-              <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+              <ToolbarDivider embedded={props.embedded} />
               <button
                 type="button"
                 onClick={() => {
@@ -1675,10 +1700,7 @@ function CanvasInner(props: {
                 disabled={!inspectorNode}
                 aria-label="Open detail"
                 title={inspectorNode ? "Detail" : "Select a card to view detail"}
-                className={cn(
-                  "rounded-lg px-1 transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent",
-                  props.embedded ? "py-0.5" : "py-1",
-                )}
+                className={toolbarTextButton(props.embedded)}
               >
                 Detail
               </button>
@@ -1694,6 +1716,26 @@ function CanvasInner(props: {
       </div>
     </div>
   );
+}
+
+// Top-right canvas toolbar: every control shares one height, so spacing comes
+// from button padding plus a fixed gap around each divider.
+function toolbarIconButton(embedded?: boolean) {
+  return cn(
+    "inline-flex shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink",
+    embedded ? "h-7 w-7" : "h-8 w-8",
+  );
+}
+
+function toolbarTextButton(embedded?: boolean) {
+  return cn(
+    "inline-flex shrink-0 items-center rounded-lg transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent",
+    embedded ? "h-7 gap-1 px-2.5" : "h-8 gap-1.5 px-3",
+  );
+}
+
+function ToolbarDivider(props: { embedded?: boolean }) {
+  return <div className={cn("w-px shrink-0 bg-line", props.embedded ? "h-5" : "h-6")} />;
 }
 
 export function CanvasPage(props: Parameters<typeof CanvasInner>[0]) {
