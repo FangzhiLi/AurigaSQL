@@ -15,7 +15,7 @@ export const RECOMMENDED_OLLAMA_MODELS: Array<{
   recommended?: boolean;
 }> = [
   { name: "qwen3:8b", label: "Qwen3 8B", size: "5.2 GB", note: "Good balance of speed and accuracy", recommended: true },
-  { name: "qwen3:4b", label: "Qwen3 4B", size: "2.5 GB", note: "Faster on laptops, less accurate" },
+  { name: "qwen3:4b-instruct", label: "Qwen3 4B Instruct", size: "2.5 GB", note: "Faster on laptops, less accurate" },
   { name: "gpt-oss:20b", label: "GPT-OSS 20B", size: "14 GB", note: "Best answers, needs 16 GB+ memory" },
 ];
 
@@ -224,7 +224,13 @@ export function ollamaProfileLabel(name: string, mode: OllamaMode): string {
 
   let tagLabel = "";
   if (tag && tag.toLowerCase() !== "latest") {
-    tagLabel = /^\d+(\.\d+)?[bm]$/i.test(tag) ? tag.toUpperCase() : tag;
+    const [size, ...rest] = tag.split("-");
+    if (/^\d+(\.\d+)?[bm]$/i.test(size)) {
+      // A size tag followed by -word parts reads "4B Instruct"; other parts stay as they are.
+      tagLabel = [size.toUpperCase(), ...rest.map((w) => (/^[a-z]+$/i.test(w) ? w.charAt(0).toUpperCase() + w.slice(1) : w))].join(" ");
+    } else {
+      tagLabel = tag;
+    }
   }
 
   let label = [familyLabel, tagLabel].filter(Boolean).join(" ") || raw.trim() || "Ollama model";

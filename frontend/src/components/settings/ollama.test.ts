@@ -219,7 +219,7 @@ describe("recommended models", () => {
   it("lists the three fixed models", () => {
     expect(RECOMMENDED_OLLAMA_MODELS.map((r) => [r.name, r.size, !!r.recommended])).toEqual([
       ["qwen3:8b", "5.2 GB", true],
-      ["qwen3:4b", "2.5 GB", false],
+      ["qwen3:4b-instruct", "2.5 GB", false],
       ["gpt-oss:20b", "14 GB", false],
     ]);
   });
@@ -270,6 +270,8 @@ describe("ollamaProfileLabel", () => {
     expect(ollamaProfileLabel("gpt-oss:20b", "local")).toBe("Gpt Oss 20B");
     expect(ollamaProfileLabel("qwen3:0.6b", "local")).toBe("Qwen3 0.6B");
     expect(ollamaProfileLabel("qwen3:8b", "cloud")).toBe("Qwen3 8B (Cloud)");
+    expect(ollamaProfileLabel("qwen3:4b-instruct", "local")).toBe("Qwen3 4B Instruct");
+    expect(ollamaProfileLabel("qwen3:4b-instruct-2507-q4_K_M", "local")).toBe("Qwen3 4B Instruct 2507 q4_K_M");
   });
   it("ollamaProfileLabel odd names", () => {
     const odd = ollamaProfileLabel("hf.co/bartowski/Qwen3-8B-GGUF:Q4_K_M", "local");
