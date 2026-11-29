@@ -4,7 +4,7 @@ import { inferDataEngine, normalizeDataEngine } from "../lib/databaseEngine";
 import type { DataSource } from "../api/bff";
 import { CANVAS_TONES, type CanvasToneId } from "../lib/canvasTones";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
-import { normalizeHistoryAvatars } from "../lib/historyAvatar";
+import { HISTORY_AVATAR_COUNTS, normalizeHistoryAvatars, type HistoryAvatarShapes } from "../lib/historyAvatar";
 
 const STORAGE_KEY = "aurigasql.app-state.v1";
 const LEGACY_STORAGE_KEY = "dbagent.app-state.v1";
@@ -74,6 +74,14 @@ function readSource(value: unknown, fallbackDatabase: string): DataSource | unde
   };
 }
 
+function readAvatarShapes(value: unknown): HistoryAvatarShapes | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const shapes = value as Record<number, unknown>;
+  const entries = [...new Set(Object.values(HISTORY_AVATAR_COUNTS))].map((count) => [count, shapes[count]] as const);
+  return entries.every(([count, index]) => typeof index === "number" && Number.isInteger(index) && index >= 0 && index < count)
+    ? Object.fromEntries(entries) as HistoryAvatarShapes : undefined;
+}
+
 function readConversation(value: unknown): Conversation | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
@@ -99,6 +107,7 @@ function readConversation(value: unknown): Conversation | null {
       ? record.historyAvatar : undefined,
     historyAvatarVariant: typeof record.historyAvatarVariant === "number" && Number.isSafeInteger(record.historyAvatarVariant) && record.historyAvatarVariant >= 0
       ? record.historyAvatarVariant : undefined,
+    historyAvatarShapes: readAvatarShapes(record.historyAvatarShapes),
     source: readSource(record.source, record.database),
     database: record.database,
     databases: record.databases as string[],

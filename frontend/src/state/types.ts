@@ -3,6 +3,7 @@ import type { StreamEvent } from "../api/eventStream";
 import type { DataSource } from "../api/bff";
 import type { CanvasToneId } from "../lib/canvasTones";
 import { DEFAULT_SIDEBAR_WIDTH } from "../lib/sidebarWidth";
+import type { HistoryAvatarShapes } from "../lib/historyAvatar";
 
 export type ConversationStatus =
   | "starting"
@@ -21,8 +22,9 @@ export type SourceMismatch = {
 
 export type Conversation = {
   id: string; // backend task_id
-  historyAvatar?: number; // assigned once per History work; reduced modulo the selected icon set
+  historyAvatar?: number; // legacy/default shape index; per-collection assignments take precedence
   historyAvatarVariant?: number; // fixed palette variation, unique with its shape across saved works
+  historyAvatarShapes?: HistoryAvatarShapes; // independent saved shape for each collection size
   temporary?: boolean;
   provisional?: boolean;
   sourceMismatch?: SourceMismatch;

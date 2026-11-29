@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { PET_COUNT, renderPet } from "./historyAvatarPets";
 import { useHistoryIconStyle, type HistoryIconStyle } from "../../lib/historyIcons";
 import { INK, INK_ON_DARK, isDark, RETRO_EXPRESSIONS, RetroFace, type FaceSpot } from "./retroFace";
-import { HISTORY_AVATAR_COUNTS, historyAvatarHue, historyAvatarIndex } from "../../lib/historyAvatar";
+import { HISTORY_AVATAR_COUNTS, historyAvatarHue, historyAvatarIndex, type HistoryAvatarShapes } from "../../lib/historyAvatar";
 export { HISTORY_AVATAR_COUNTS, historyAvatarIndex } from "../../lib/historyAvatar";
 
 /* History icons use a saved assignment, with a stable key hash for older entries.
@@ -427,11 +427,12 @@ export function HistoryAvatar(props: {
   /** Saved assignment or Settings preview index; defaults to the seed's hash. */
   index?: number;
   variant?: number;
+  shapes?: HistoryAvatarShapes;
   className?: string;
 }) {
   const preference = useHistoryIconStyle();
   const set = props.set ?? (preference === "off" ? null : preference);
-  return set ? <AvatarSvg {...props} set={set} /> : null;
+  return set ? <AvatarSvg {...props} set={set} index={props.shapes?.[HISTORY_AVATAR_COUNTS[set]] ?? props.index} /> : null;
 }
 
 function AvatarSvg({ seed, set, index, variant = 0, className }: { seed: string; set: HistoryAvatarSet; index?: number; variant?: number; className?: string }) {

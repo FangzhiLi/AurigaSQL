@@ -16,12 +16,26 @@ export function historyAvatarIndex(seed: string, count: number): number {
   return (hash >>> 0) % count;
 }
 
-export type HistoryAvatarAssignment = { historyAvatar: number; historyAvatarVariant: number };
+export type HistoryAvatarShapes = Record<number, number>;
+export type HistoryAvatarAssignment = {
+  historyAvatar: number;
+  historyAvatarVariant: number;
+  historyAvatarShapes: HistoryAvatarShapes;
+};
+
+const collectionSizes = [...new Set(Object.values(HISTORY_AVATAR_COUNTS))];
+
+export function historyAvatarAvoidCount(count: number): number {
+  return Math.floor(count / 2);
+}
 
 function assignment(key: string, conversation: Conversation): HistoryAvatarAssignment {
+  const index = conversation.historyAvatar ?? historyAvatarIndex(key, 2 ** 32);
   return {
-    historyAvatar: conversation.historyAvatar ?? historyAvatarIndex(key, 2 ** 32),
+    historyAvatar: index,
     historyAvatarVariant: conversation.historyAvatarVariant ?? 0,
+    historyAvatarShapes: Object.fromEntries(collectionSizes.map((count) =>
+      [count, conversation.historyAvatarShapes?.[count] ?? index % count])),
   };
 }
 
@@ -34,28 +48,32 @@ export function assignHistoryAvatar(conversations: Conversation[], conversation:
   if (existing) return assignment(key, existing.primary);
 
   const saved = history.map((item) => assignment(item.key, item.primary));
-  const recent = saved.slice(0, 3);
-  const counts = [...new Set(Object.values(HISTORY_AVATAR_COUNTS))];
   const start = historyAvatarIndex(key, 2 ** 32);
-  let chosen = start;
-  let bestScore = Infinity;
-  // Ten and twelve repeat every sixty slots; three exclusions per set leave room.
-  for (let offset = 0; offset < 60; offset += 1) {
-    const candidate = start + offset;
-    if (counts.every((count) => recent.every(({ historyAvatar }) => historyAvatar % count !== candidate % count))) {
-      // Prefer unused pet shapes, then unused shapes in the smaller collections.
-      const uses = (count: number) => saved.filter(({ historyAvatar }) => historyAvatar % count === candidate % count).length;
-      const score = uses(12) * (saved.length + 1) + uses(10);
-      if (score < bestScore) {
-        chosen = candidate;
-        bestScore = score;
+  const chosen: HistoryAvatarShapes = {};
+  for (const count of collectionSizes) {
+    // Keep half the collection available for UUID-seeded selection. Independent
+    // choices let every icon collection honor its own nearby exclusion window.
+    const blocked = new Set(saved.slice(0, historyAvatarAvoidCount(count)).map((avatar) => avatar.historyAvatarShapes[count]));
+    let candidates = Array.from({ length: count }, (_, offset) => (start + offset) % count)
+      .filter((candidate) => !blocked.has(candidate));
+    // Avoid replaying the preceding full collection in the same order.
+    const previousRound = saved[count - 1]?.historyAvatarShapes[count];
+    if (candidates.length > 1) candidates = candidates.filter((candidate) => candidate !== previousRound);
+    let bestUses = Infinity;
+    for (const candidate of candidates) {
+      const uses = saved.filter((avatar) => avatar.historyAvatarShapes[count] === candidate).length;
+      if (uses < bestUses) {
+        chosen[count] = candidate;
+        bestUses = uses;
       }
     }
   }
   let variant = 0;
   while (saved.some((avatar) => avatar.historyAvatarVariant === variant &&
-    counts.some((count) => avatar.historyAvatar % count === chosen % count))) variant += 1;
-  return { historyAvatar: chosen, historyAvatarVariant: variant };
+    collectionSizes.some((count) => avatar.historyAvatarShapes[count] === chosen[count]))) variant += 1;
+  return {
+    historyAvatar: chosen[HISTORY_AVATAR_COUNTS.retroPets], historyAvatarVariant: variant, historyAvatarShapes: chosen,
+  };
 }
 
 /** Older histories acquire saved assignments once. Existing assignments stay fixed.
@@ -64,7 +82,7 @@ export function normalizeHistoryAvatars(conversations: Conversation[]): Conversa
   const assigned: Conversation[] = [];
   const assignments = new Map<string, HistoryAvatarAssignment>();
   for (const item of buildHistoryItems(conversations).reverse()) {
-    const avatar = item.primary.historyAvatar !== undefined && item.primary.historyAvatarVariant !== undefined
+    const avatar = item.primary.historyAvatarShapes !== undefined && item.primary.historyAvatarVariant !== undefined
       ? assignment(item.key, item.primary)
       : assignHistoryAvatar(assigned, item.primary);
     assignments.set(item.key, avatar);

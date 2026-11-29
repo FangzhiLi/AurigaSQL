@@ -141,6 +141,7 @@ export function reducer(state: AppState, action: Action): AppState {
       };
       Object.assign(conv, pending ? {
         historyAvatar: pending.historyAvatar, historyAvatarVariant: pending.historyAvatarVariant,
+        historyAvatarShapes: pending.historyAvatarShapes,
       } : assignHistoryAvatar(state.conversations, conv));
       if (pending) {
         return {
