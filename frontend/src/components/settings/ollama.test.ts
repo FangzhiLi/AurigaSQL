@@ -9,10 +9,14 @@ import {
   isLatestProbe,
   isOllamaCloud,
   modeForBase,
+  OLLAMA_LOCAL_TEST_TIMEOUT_MS,
   normalizeOllamaBase,
+  ollamaModelName,
   ollamaProfileLabel,
   ollamaSaveNeedsTest,
   pickDefaultOllamaModel,
+  planOllamaSave,
+  reconcileOllamaModel,
   savedKeyReusable,
   type OllamaModel,
 } from "./ollama";
@@ -100,6 +104,13 @@ describe("recommended models", () => {
       ["gpt-oss:20b", "14 GB", false],
     ]);
   });
+  it("uses the mockup's notes", () => {
+    expect(RECOMMENDED_OLLAMA_MODELS.map((r) => r.note)).toEqual([
+      "Good balance of speed and accuracy",
+      "Faster on laptops, less accurate",
+      "Best answers, needs 16 GB+ memory",
+    ]);
+  });
 });
 
 describe("pickDefaultOllamaModel prefers local tool models", () => {
@@ -185,5 +196,93 @@ describe("isLatestProbe", () => {
   it("accepts only the newest sequence number", () => {
     expect(isLatestProbe(3, 3)).toBe(true);
     expect(isLatestProbe(2, 3)).toBe(false);
+  });
+});
+
+describe("ollamaModelName", () => {
+  it("strips the litellm prefix only", () => {
+    expect(ollamaModelName("ollama_chat/qwen3:8b")).toBe("qwen3:8b");
+    expect(ollamaModelName("ollama/llama3.1")).toBe("llama3.1");
+    expect(ollamaModelName("ollama_chat/hf.co/bartowski/Qwen3-8B-GGUF:Q4_K_M")).toBe("hf.co/bartowski/Qwen3-8B-GGUF:Q4_K_M");
+    expect(ollamaModelName("qwen3:8b")).toBe("qwen3:8b");
+    expect(ollamaModelName("")).toBe("");
+  });
+});
+
+describe("reconcileOllamaModel", () => {
+  const models = [m("gemma3:4b", false), m("qwen3:8b", true), m("llama3.1:8b", true)];
+  it("keeps a current model that is in the list", () => {
+    expect(reconcileOllamaModel("ollama_chat/llama3.1:8b", undefined, models)).toBe("ollama_chat/llama3.1:8b");
+    expect(reconcileOllamaModel("ollama/gemma3:4b", undefined, models)).toBe("ollama/gemma3:4b");
+  });
+  it("keeps the saved model even when it is missing, so opening an edit changes nothing", () => {
+    expect(reconcileOllamaModel("ollama_chat/glm-5.2:cloud", "ollama_chat/glm-5.2:cloud", models)).toBe(
+      "ollama_chat/glm-5.2:cloud",
+    );
+    expect(reconcileOllamaModel("ollama_chat/glm-5.2:cloud", "ollama_chat/glm-5.2:cloud", [])).toBe("ollama_chat/glm-5.2:cloud");
+  });
+  it("picks the default for an empty or unknown model", () => {
+    expect(reconcileOllamaModel("", undefined, models)).toBe("ollama_chat/qwen3:8b");
+    expect(reconcileOllamaModel("ollama_chat/gone:1b", "ollama_chat/other:2b", models)).toBe("ollama_chat/qwen3:8b");
+  });
+  it("clears the model when nothing can be picked", () => {
+    expect(reconcileOllamaModel("ollama_chat/gone:1b", undefined, [])).toBe("");
+    expect(reconcileOllamaModel("", undefined, [m("gemma3:4b", false)])).toBe("");
+  });
+});
+
+describe("planOllamaSave", () => {
+  const local = {
+    mode: "local" as const,
+    apiBase: "http://localhost:11434",
+    apiKey: "",
+    model: "ollama_chat/qwen3:8b",
+    typedLabel: "",
+  };
+  const cloud = { ...local, mode: "cloud" as const, apiBase: "https://ollama.com", apiKey: "k", model: "ollama_chat/glm-5.2" };
+
+  it("create: tests, labels from the model and mode, waits long enough for a local preload", () => {
+    const plan = planOllamaSave(local, null);
+    expect(plan).toMatchObject({ runTest: true, label: "Qwen3 8B", apiBase: "http://localhost:11434", model: "ollama_chat/qwen3:8b" });
+    expect(plan.testTimeoutMs).toBe(OLLAMA_LOCAL_TEST_TIMEOUT_MS);
+    expect(OLLAMA_LOCAL_TEST_TIMEOUT_MS).toBe(140000);
+    const cloudPlan = planOllamaSave(cloud, null);
+    expect(cloudPlan.label).toBe("Glm 5.2 (Cloud)");
+    expect(cloudPlan.testTimeoutMs).toBeUndefined();
+  });
+
+  it("create: keeps a typed label and fills an empty endpoint", () => {
+    expect(planOllamaSave({ ...local, typedLabel: "  My Qwen ", apiBase: " " }, null)).toMatchObject({
+      label: "My Qwen",
+      apiBase: "http://localhost:11434",
+    });
+  });
+
+  it("edit: skips the test when nothing connection-relevant changed", () => {
+    const saved = { model: "ollama_chat/qwen3:8b", api_base: "http://127.0.0.1:11434" };
+    expect(planOllamaSave({ ...local, typedLabel: "Renamed" }, saved)).toMatchObject({ runTest: false, label: "Renamed" });
+    expect(planOllamaSave({ ...local, model: "ollama_chat/qwen3:4b" }, saved).runTest).toBe(true);
+    expect(planOllamaSave({ ...local, apiKey: "secret" }, saved).runTest).toBe(true);
+  });
+
+  it("edit: an untouched auto label follows a model change, a custom one stays", () => {
+    const saved = { model: "ollama_chat/qwen3:8b", api_base: "http://localhost:11434" };
+    expect(planOllamaSave({ ...local, model: "ollama_chat/qwen3:4b", typedLabel: "Qwen3 8B" }, saved).label).toBe("Qwen3 4B");
+    expect(planOllamaSave({ ...cloud, typedLabel: "Qwen3 8B" }, saved).label).toBe("Glm 5.2 (Cloud)");
+    expect(planOllamaSave({ ...local, model: "ollama_chat/qwen3:4b", typedLabel: "Work" }, saved).label).toBe("Work");
+  });
+
+  it("edit: Cloud to local clears the saved key, otherwise only a typed key is sent", () => {
+    const savedCloud = { model: "ollama_chat/glm-5.2", api_base: "https://ollama.com" };
+    const savedLocal = { model: "ollama_chat/qwen3:8b", api_base: "http://localhost:11434" };
+    expect(planOllamaSave(local, savedCloud).updateApiKey).toBe("");
+    expect(planOllamaSave({ ...local, apiKey: "lan-key" }, savedCloud).updateApiKey).toBe("lan-key");
+    expect(planOllamaSave(local, savedLocal).updateApiKey).toBeUndefined();
+    expect(planOllamaSave({ ...cloud, apiKey: "" }, savedCloud).updateApiKey).toBeUndefined();
+    expect(planOllamaSave({ ...cloud, apiKey: " new-key\n" }, savedCloud).updateApiKey).toBe("new-key");
+  });
+
+  it("trims a pasted key for the create and the test", () => {
+    expect(planOllamaSave({ ...cloud, apiKey: "  abc \n" }, null).apiKey).toBe("abc");
   });
 });

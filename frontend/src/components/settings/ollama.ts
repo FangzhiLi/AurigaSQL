@@ -14,9 +14,9 @@ export const RECOMMENDED_OLLAMA_MODELS: Array<{
   note: string;
   recommended?: boolean;
 }> = [
-  { name: "qwen3:8b", label: "Qwen3 8B", size: "5.2 GB", note: "Best balance of quality and speed", recommended: true },
-  { name: "qwen3:4b", label: "Qwen3 4B", size: "2.5 GB", note: "Lighter, for smaller machines" },
-  { name: "gpt-oss:20b", label: "GPT-OSS 20B", size: "14 GB", note: "Stronger, needs plenty of memory" },
+  { name: "qwen3:8b", label: "Qwen3 8B", size: "5.2 GB", note: "Good balance of speed and accuracy", recommended: true },
+  { name: "qwen3:4b", label: "Qwen3 4B", size: "2.5 GB", note: "Faster on laptops, less accurate" },
+  { name: "gpt-oss:20b", label: "GPT-OSS 20B", size: "14 GB", note: "Best answers, needs 16 GB+ memory" },
 ];
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -233,4 +233,60 @@ export function ollamaSaveNeedsTest(
 
 export function isLatestProbe(seq: number, latest: number): boolean {
   return seq === latest;
+}
+
+// The backend preloads a local model before the draft test and can take up to 130 s; leave headroom.
+export const OLLAMA_LOCAL_TEST_TIMEOUT_MS = 140000;
+
+/** The Ollama model name without the litellm prefix: "ollama_chat/qwen3:8b" -> "qwen3:8b". */
+export function ollamaModelName(model: string): string {
+  return (model ?? "").replace(/^ollama(_chat)?\//, "");
+}
+
+/**
+ * The model to select once a probe has listed `models`. A current model that is listed, or that is
+ * the saved one, stays put (opening an edit must not change it); anything else gets the default pick.
+ */
+export function reconcileOllamaModel(current: string, saved: string | undefined, models: OllamaModel[]): string {
+  if (current && models.some((model) => model.name === ollamaModelName(current))) return current;
+  if (current && saved && current === saved) return current;
+  const pick = pickDefaultOllamaModel(models);
+  return pick ? `ollama_chat/${pick}` : "";
+}
+
+export type OllamaSavePlan = {
+  label: string;
+  model: string;
+  apiBase: string;
+  /** Trimmed key, for the draft test and for a create. */
+  apiKey: string;
+  runTest: boolean;
+  testTimeoutMs: number | undefined;
+  /** api_key for an update: "" clears the saved key, undefined keeps it. */
+  updateApiKey: string | undefined;
+};
+
+/** What to send when saving an Ollama profile. `saved` is the profile being edited, null for a create. */
+export function planOllamaSave(
+  next: { mode: OllamaMode; apiBase: string; apiKey: string; model: string; typedLabel: string },
+  saved: { model: string; api_base: string } | null,
+): OllamaSavePlan {
+  const model = next.model.trim();
+  const apiBase = next.mode === "cloud" ? OLLAMA_CLOUD_BASE : next.apiBase.trim() || DEFAULT_OLLAMA_BASE;
+  const apiKey = next.apiKey.trim();
+  const autoLabel = ollamaProfileLabel(ollamaModelName(model), next.mode);
+  const typed = next.typedLabel.trim();
+  // A label still equal to the saved model's automatic one was never customised, so it follows the model.
+  const savedAutoLabel = saved ? ollamaProfileLabel(ollamaModelName(saved.model), modeForBase(saved.api_base)) : null;
+  const label = typed && typed !== savedAutoLabel ? typed : autoLabel;
+  const leftCloud = saved !== null && modeForBase(saved.api_base) === "cloud" && next.mode === "local";
+  return {
+    label,
+    model,
+    apiBase,
+    apiKey,
+    runTest: saved === null || ollamaSaveNeedsTest(saved, { model, api_base: apiBase, apiKeyEntered: apiKey !== "" }),
+    testTimeoutMs: next.mode === "local" ? OLLAMA_LOCAL_TEST_TIMEOUT_MS : undefined,
+    updateApiKey: apiKey || (leftCloud ? "" : undefined),
+  };
 }

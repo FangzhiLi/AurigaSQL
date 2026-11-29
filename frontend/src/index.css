@@ -24,6 +24,10 @@
   --pause: var(--accent);  /* pause/interrupt action */
   --danger: #dc2626;
   --danger-soft: #fef2f2;
+  --success: #15803d;      /* ready / supported status */
+  --success-soft: #dcfce7;
+  --warn: #9a3412;         /* a choice that will not work, short of an error */
+  --warn-soft: #fff7ed;
   --shell-bg: #ffffff;
   --overlay: rgba(0, 0, 0, 0.3);
   --dot: rgba(0, 0, 0, 0.1);
@@ -48,6 +52,10 @@
   --pause: var(--accent);
   --danger: #f87171;
   --danger-soft: #3a1d1d;
+  --success: #4ade80;
+  --success-soft: #16301f;
+  --warn: #fdba74;
+  --warn-soft: #3a2616;
   --shell-bg: #161616;
   --overlay: rgba(0, 0, 0, 0.6);
   --dot: rgba(255, 255, 255, 0.08);
@@ -85,6 +93,10 @@
   --color-pause: var(--pause);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
   --color-overlay: var(--overlay);
 }
 

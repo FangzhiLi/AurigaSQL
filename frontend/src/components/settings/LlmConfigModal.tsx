@@ -12,6 +12,8 @@ import {
   type ModelOption,
   type ProviderId,
 } from "./llmModelOptions";
+import { OllamaModelPanel, initialOllamaValue, saveOllamaProfile, type OllamaPanelValue } from "./OllamaModelPanel";
+import { ollamaModelName, ollamaProfileLabel } from "./ollama";
 
 const NEW_ID = "__new__";
 const SCROLLBAR =
@@ -107,6 +109,8 @@ function optionLabelByValue(model: string): string {
 }
 
 function displayLabelForProfile(profile: LlmProfile): string {
+  // Ollama models are not in a preset list, so the saved label is the readable name.
+  if (profile.provider === "ollama") return profile.label;
   const mapped = optionLabelByValue(profile.model);
   return mapped || profile.label;
 }
@@ -170,6 +174,9 @@ export function LlmConfigModal(props: {
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [view, setView] = useState<"list" | "form">("form");
   const [demoSelected, setDemoSelected] = useState(false);
+  const [ollama, setOllama] = useState<OllamaPanelValue>(() => initialOllamaValue(null));
+  const [ollamaLoadingLabel, setOllamaLoadingLabel] = useState<string | null>(null);
+  const [saveAnywayOffered, setSaveAnywayOffered] = useState(false);
   const providerMenuRef = useRef<HTMLDivElement | null>(null);
 
   const selectedProfile = useMemo(
@@ -186,6 +193,8 @@ export function LlmConfigModal(props: {
     form.profileLabel.trim() || (activeOption.custom ? resolvedModel || activeOption.displayName : activeOption.displayName);
   const ActiveProviderLogo = PROVIDER_LOGO[form.provider];
   const confirmDisabled = readOnly || saving || (deletePending && !selectedProfile);
+  const usesOllamaPanel = form.provider === "ollama" && !demoSelected;
+  const ollamaConnectBlocked = usesOllamaPanel && !deletePending && (!ollamaModelName(ollama.model) || Boolean(ollama.blockReason));
 
   async function loadConfigs() {
     setLoading(true);
@@ -250,6 +259,8 @@ export function LlmConfigModal(props: {
   }, [providerMenuOpen]);
 
   useEffect(() => {
+    setOllama(initialOllamaValue(selectedProfile?.provider === "ollama" ? selectedProfile : null));
+    setSaveAnywayOffered(false);
     if (!selectedProfile) {
       setForm(formForProvider("openai"));
       setMessage("");
@@ -297,6 +308,10 @@ export function LlmConfigModal(props: {
   async function handleSave() {
     if (deletePending) {
       await handleConfirmDelete();
+      return;
+    }
+    if (usesOllamaPanel) {
+      await handleSaveOllama();
       return;
     }
     setSaving(true);
@@ -353,6 +368,37 @@ export function LlmConfigModal(props: {
     } catch (err) {
       setError(String(err));
     } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveOllama(skipTest = false) {
+    setSaving(true);
+    setError("");
+    setMessage("");
+    setSaveAnywayOffered(false);
+    try {
+      const outcome = await saveOllamaProfile({
+        value: ollama,
+        typedLabel: form.profileLabel,
+        profile: isEdit ? selectedProfile : null,
+        skipTest,
+        onLoadingModel: setOllamaLoadingLabel,
+      });
+      if (!outcome.ok) {
+        setError(outcome.error);
+        setSaveAnywayOffered(outcome.timedOut);
+        return;
+      }
+      setData(outcome.response);
+      setOllama((current) => ({ ...current, apiKey: "" }));
+      toast.success(isEdit ? `${outcome.label} updated` : `${outcome.label} added`);
+      showList(outcome.response);
+      await props.onModelsChanged(outcome.selectId);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setOllamaLoadingLabel(null);
       setSaving(false);
     }
   }
@@ -656,6 +702,7 @@ export function LlmConfigModal(props: {
                               onClick={() => {
                                 setDemoSelected(false);
                                 setForm(formForProvider(provider.id));
+                                setOllama(initialOllamaValue(null));
                                 setError("");
                                 setMessage("");
                                 setProviderMenuOpen(false);
@@ -684,6 +731,45 @@ export function LlmConfigModal(props: {
                   Runs on this computer — no API key needed. The first time, it downloads {LOCAL_DEMO_MODEL.sizeLabel}.
                   Good for trying AurigaSQL; answers are less accurate than hosted models.
                 </p>
+              ) : usesOllamaPanel ? (
+                <>
+                  <OllamaModelPanel
+                    value={ollama}
+                    onChange={(next) => {
+                      setOllama(next);
+                      setSaveAnywayOffered(false);
+                    }}
+                    profileId={isEdit ? selectedProfile?.id : undefined}
+                    savedApiBase={selectedProfile?.provider === "ollama" ? selectedProfile.api_base : undefined}
+                    savedModel={selectedProfile?.provider === "ollama" ? selectedProfile.model : undefined}
+                    disabled={readOnly || saving}
+                  />
+                  {ollamaModelName(ollama.model) && (
+                    <label className="block space-y-1.5">
+                      <span className={labelClass}>
+                        Display name<span className="text-faint"> (optional)</span>
+                      </span>
+                      <input
+                        value={form.profileLabel}
+                        onChange={(e) => setForm((current) => ({ ...current, profileLabel: e.target.value }))}
+                        disabled={readOnly || saving}
+                        className={inputClass}
+                        placeholder={ollamaProfileLabel(ollamaModelName(ollama.model), ollama.mode)}
+                      />
+                    </label>
+                  )}
+                  {ollamaLoadingLabel && (
+                    <div className="flex flex-col gap-2.5 rounded-[14px] border border-line bg-surface px-4 py-3.5">
+                      <span className="text-[13.5px] font-medium text-ink">Loading {ollamaLoadingLabel} into memory…</span>
+                      <span className="text-[12.5px] leading-[19px] text-muted">
+                        The first time can take up to a minute, depending on your computer. After that, answers start much faster.
+                      </span>
+                      <div role="progressbar" aria-label="Loading model" className="h-1 overflow-hidden rounded-full bg-hover">
+                        <div className="h-1 w-1/3 animate-pulse rounded-full bg-invert" />
+                      </div>
+                    </div>
+                  )}
+                </>
               ) : (
                 <>
                   {activeOption.showEndpoint && (
@@ -782,6 +868,16 @@ export function LlmConfigModal(props: {
                   </span>
                 )}
                 {!loading && error && <span className="text-danger">{error}</span>}
+                {!loading && error && saveAnywayOffered && usesOllamaPanel && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveOllama(true)}
+                    disabled={saving}
+                    className="ml-2 font-medium text-ink underline underline-offset-2 hover:text-muted disabled:opacity-45"
+                  >
+                    Save anyway
+                  </button>
+                )}
                 {!loading && !error && message && <span className={deletePending ? "text-danger" : "text-accent"}>{message}</span>}
               </div>
             </div>
@@ -812,14 +908,22 @@ export function LlmConfigModal(props: {
                 <button
                   type="button"
                   onClick={demoSelected ? () => void handleConnectDemoModel() : () => void handleSave()}
-                  disabled={confirmDisabled || loading}
+                  disabled={confirmDisabled || loading || ollamaConnectBlocked}
                   className={cn(
                     "inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13.5px] font-medium text-white transition hover:opacity-90 disabled:opacity-45",
                     deletePending ? "bg-danger" : "bg-invert",
                   )}
                 >
                   {(saving || demoConnecting || deleting) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {deletePending ? "Delete" : demoSelected ? "Connect demo" : selectedProfile ? "Save" : "Connect"}
+                  {deletePending
+                    ? "Delete"
+                    : demoSelected
+                      ? "Connect demo"
+                      : ollamaLoadingLabel
+                        ? "Loading model…"
+                        : selectedProfile
+                          ? "Save"
+                          : "Connect"}
                 </button>
               )}
             </footer>
