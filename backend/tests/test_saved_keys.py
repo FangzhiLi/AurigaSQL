@@ -94,6 +94,14 @@ class SavedKeyAddressTests(unittest.TestCase):
         self.assertEqual(reusable_saved_key(a, "anthropic", "", model="claude-sonnet-5-5"), "saved-key")
         self.assertEqual(reusable_saved_key(a, "anthropic", "", model="gemini/x"), "")
 
+    def test_compatible_profile_without_endpoint_needs_the_same_model(self):
+        # No endpoint and no prefix: LiteLLM guesses the host from the model name (claude-* -> Anthropic).
+        from shared.llm_profile_store import reusable_saved_key
+        p = self._profile(model="gpt-4o", base="")
+        self.assertEqual(reusable_saved_key(p, "other", "", model="gpt-4o"), "saved-key")
+        self.assertEqual(reusable_saved_key(p, "other", "", model="claude-haiku-4-5"), "")
+        self.assertEqual(reusable_saved_key(p, "other", "", model="command-nightly"), "")
+
     # --- connection test (draft) -----------------------------------------
 
     def test_draft_test_does_not_send_saved_key_to_new_endpoint(self):

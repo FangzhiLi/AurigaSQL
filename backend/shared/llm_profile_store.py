@@ -50,10 +50,20 @@ def reusable_saved_key(
         profile is not None
         and profile.provider == provider
         and _address_key(provider, profile.api_base) == _address_key(provider, api_base)
-        and (model is None or _model_route(profile.model) == _model_route(model))
+        and (model is None or _same_model_target(profile, model))
     ):
         return profile.api_key
     return ""
+
+
+def _same_model_target(profile: StoredProfile, model: str) -> bool:
+    if _model_route(profile.model) != _model_route(model):
+        return False
+    # Only OpenAI-compatible profiles accept any model string. With no endpoint and no prefix, LiteLLM guesses
+    # the host from the name (claude-* -> Anthropic, command-* -> Cohere), so only the saved model is safe.
+    if profile.provider == "other" and not profile.api_base.strip() and not _model_route(model):
+        return profile.model.strip() == model.strip()
+    return True
 
 
 def utc_now_iso() -> str:
