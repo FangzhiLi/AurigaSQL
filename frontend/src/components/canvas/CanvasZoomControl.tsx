@@ -50,7 +50,7 @@ export function CanvasZoomControl(props: {
       className={cn(
         "relative flex items-center rounded border border-transparent font-semibold text-ink focus-within:border-accent/40 focus-within:bg-accent/5",
         open && "border-line bg-hover",
-        props.embedded ? "h-6 text-[12px]" : "h-7 text-[13px]",
+        props.embedded ? "h-7 text-[12px]" : "h-8 text-[13px]",
       )}
     >
       <input
@@ -60,6 +60,8 @@ export function CanvasZoomControl(props: {
         autoComplete="off"
         spellCheck={false}
         value={draft ?? `${props.percent}%`}
+        // Size to the text so the value sits next to its chevron, not centered in a wide box.
+        style={{ width: `${(draft ?? `${props.percent}%`).length + 1}ch` }}
         onFocus={(event) => {
           setOpen(false);
           cancelled.current = false;
@@ -76,7 +78,7 @@ export function CanvasZoomControl(props: {
             event.currentTarget.blur();
           }
         }}
-        className="h-full w-[54px] rounded-l-lg bg-transparent px-1 py-0 text-center leading-normal tabular-nums outline-none"
+        className="box-content h-full min-w-[3ch] rounded-l-lg bg-transparent py-0 pl-0.5 pr-0 text-right leading-normal tabular-nums outline-none"
       />
       <button
         ref={toggleRef}
@@ -94,7 +96,7 @@ export function CanvasZoomControl(props: {
             setOpen(true);
           }
         }}
-        className="flex h-full w-5 items-center justify-center rounded-r hover:bg-hover focus:outline-none"
+        className="flex h-full w-6 items-center justify-center rounded-r hover:bg-hover focus:outline-none"
       >
         <ChevronDown aria-hidden="true" className={cn("h-3 w-3 transition-transform", open && "rotate-180")} />
       </button>
