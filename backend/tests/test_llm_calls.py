@@ -106,6 +106,18 @@ class ConnectionTestTests(unittest.TestCase):
         self.assertEqual(body["message"], "OpenAI rejected the API key. Check that it is copied in full and still active.")
         self.assertIn("Incorrect API key provided", body["detail"])
 
+    def test_ollama_test_sends_the_transport_base_not_the_api_suffix(self):
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake), patch("shared.ollama.preload_ollama_model"):
+            handlers._test_profile_connection("ollama", "ollama_chat/qwen3:8b", "", "http://localhost:11434/api/")
+        self.assertEqual(fake.calls[0]["api_base"], "http://localhost:11434")
+
+    def test_other_provider_test_keeps_its_base(self):
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake):
+            handlers._test_profile_connection("openai", "openai/gpt-5.4", "sk", "http://host/v1/api")
+        self.assertEqual(fake.calls[0]["api_base"], "http://host/v1/api")
+
     def test_local_ollama_test_preloads_then_calls_with_tools(self):
         fake = RecordingCompletion()
         preload = unittest.mock.Mock()

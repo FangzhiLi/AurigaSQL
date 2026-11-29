@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Literal, Optional
 
-from shared.ollama import is_ollama_cloud
+from shared.ollama import is_ollama_cloud, ollama_transport_base
 from shared.llm_profile_store import default_model_id_from_store, list_user_profiles
 
 ProviderName = Literal["openai", "gemini", "zai", "anthropic", "minimax", "xai", "kimi", "ollama", "other"]
@@ -148,7 +148,9 @@ def get_spec(model_id: Optional[str]) -> ModelSpec:
 def resolve_credentials(spec: ModelSpec) -> dict:
     out: dict = {}
     if spec.api_base:
-        out["api_base"] = spec.api_base
+        # LiteLLM chat appends /api/chat itself, so a saved ".../api" must not reach it.
+        is_ollama_chat = spec.provider == "ollama" and spec.litellm_model.startswith("ollama_chat/")
+        out["api_base"] = ollama_transport_base(spec.api_base) if is_ollama_chat else spec.api_base
     if spec.api_key:
         out["api_key"] = spec.api_key
     elif spec.provider == "other" and spec.api_base and spec.litellm_model.startswith("openai/"):

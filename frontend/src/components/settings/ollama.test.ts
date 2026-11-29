@@ -374,6 +374,11 @@ describe("planOllamaSave", () => {
     expect(OLLAMA_CLOUD_TEST_TIMEOUT_MS).toBe(100000);
   });
 
+  it("create: saves the transport base, without a trailing /api", () => {
+    expect(planOllamaSave({ ...local, apiBase: "http://localhost:11434/api/" }, null).apiBase).toBe("http://localhost:11434");
+    expect(planOllamaSave({ ...local, apiBase: "gpu-box:11434/API" }, null).apiBase).toBe("http://gpu-box:11434");
+  });
+
   it("create: keeps a typed label and fills an empty endpoint", () => {
     expect(planOllamaSave({ ...local, typedLabel: "  My Qwen ", apiBase: " " }, null)).toMatchObject({
       label: "My Qwen",

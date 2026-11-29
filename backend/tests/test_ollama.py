@@ -613,3 +613,20 @@ class KeyStaysWithAddressTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResolveCredentialsBaseTests(unittest.TestCase):
+    def _spec(self, provider, model, base):
+        from shared.model_registry import ModelSpec
+        return ModelSpec(id="x", label="x", provider=provider, litellm_model=model, api_base=base)
+
+    def test_ollama_chat_base_loses_a_trailing_api(self):
+        from shared.model_registry import resolve_credentials
+        spec = self._spec("ollama", "ollama_chat/qwen3:8b", "http://gpu-box:11434/api")
+        self.assertEqual(resolve_credentials(spec)["api_base"], "http://gpu-box:11434")
+
+    def test_other_providers_keep_their_base(self):
+        from shared.model_registry import resolve_credentials
+        for provider, model in (("other", "openai/foo"), ("openai", "openai/gpt-5.4")):
+            spec = self._spec(provider, model, "http://gpu-box:11434/api")
+            self.assertEqual(resolve_credentials(spec)["api_base"], "http://gpu-box:11434/api", provider)

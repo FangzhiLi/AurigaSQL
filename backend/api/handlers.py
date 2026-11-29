@@ -921,7 +921,9 @@ def _test_profile_connection(
         # Chat sends tools, so a model that cannot use them must fail here, not mid-conversation.
         kwargs["tools"] = [ollama_mod.OLLAMA_TOOL_PROBE]
     if api_base:
-        kwargs["api_base"] = api_base
+        # Chat appends /api/chat itself, so a typed ".../api" must not reach LiteLLM.
+        is_ollama_chat = provider == "ollama" and model.startswith("ollama_chat/")
+        kwargs["api_base"] = ollama_mod.ollama_transport_base(api_base) if is_ollama_chat else api_base
     if api_key:
         kwargs["api_key"] = api_key
     elif api_base and model.startswith("openai/"):

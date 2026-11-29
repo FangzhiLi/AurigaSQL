@@ -362,7 +362,7 @@ export function planOllamaSave(
   saved: { model: string; api_base: string } | null,
 ): OllamaSavePlan {
   const model = next.model.trim();
-  const apiBase = next.mode === "cloud" ? OLLAMA_CLOUD_BASE : next.apiBase.trim() || DEFAULT_OLLAMA_BASE;
+  const apiBase = next.mode === "cloud" ? OLLAMA_CLOUD_BASE : ollamaTransportBase(next.apiBase);
   const apiKey = next.apiKey.trim();
   const autoLabel = ollamaProfileLabel(ollamaModelName(model), next.mode);
   // What the Display name field shows is what gets saved; an empty field means the automatic label.
