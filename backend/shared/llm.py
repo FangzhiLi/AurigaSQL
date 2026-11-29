@@ -10,6 +10,7 @@ import logging
 from shared.config import settings
 from shared import llm_logger  # noqa: F401  registers LiteLlm callbacks
 from shared.llm_compat import completion_text, llm_call_kwargs
+from shared.ollama import is_local_ollama_model
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ except ImportError:
             max_tokens=max_tokens,
             num_retries=MAX_RETRIES,
             timeout=1500,
-            **llm_call_kwargs(model_name, side_call=True),
+            **llm_call_kwargs(model_name, side_call=True, api_base=settings.litellm_api_base or ""),
         )
         if settings.litellm_api_base:
             kwargs["api_base"] = settings.litellm_api_base
@@ -37,4 +38,6 @@ except ImportError:
             kwargs["api_key"] = settings.litellm_api_key
 
         resp = litellm.completion(**kwargs)
-        return completion_text(resp)
+        return completion_text(
+            resp, strip_orphan_think=is_local_ollama_model(model_name, settings.litellm_api_base or "")
+        )

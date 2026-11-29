@@ -12,6 +12,22 @@ def _response(content):
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
 
 
+QWEN3_TITLE_THINK_FALSE = (
+    "Hmm, the user wants me to create a very short title that summarizes a database question in 3 to 6 words. "
+    "They specified it should be in Title Case with no quotes or punctuation. The question they gave is: "
+    '"How many orders did each customer place last month?"\n\n'
+    "I need to distill this down to the essence.\n\n"
+    'I think this is the best fit. No need to overcomplicate it. The user said "very short," so I\'ll stick with this.\n'
+    "</think>\n\nCustomer Orders Last Month Count"
+)
+QWEN3_TITLE_TRUNCATED = (
+    "We are to write a very short title (3 to 6 words) in Title Case, no punctuation, no quotes.\n"
+    ' The question: "How many orders did each customer place last month?"\n\n'
+    " Possible titles:\n"
+    '   Option 1: "Customer Orders Last Month Count" -> 4 words'
+)
+
+
 def _http(status):
     return httpx.Response(status, request=httpx.Request("POST", "https://example.test/v1/chat/completions"))
 
@@ -22,6 +38,53 @@ class CompletionTextTests(unittest.TestCase):
 
     def test_text_is_stripped(self):
         self.assertEqual(completion_text(_response("  OK\n")), "OK")
+
+    def test_reasoning_before_an_orphan_closing_think_tag_is_dropped(self):
+        # Recorded from Ollama 0.30.11 qwen3:4b with think=false (trimmed): the template opens
+        # <think> in the prompt, so the reply has only the closing tag and Ollama does not split it.
+        # Only local Ollama calls opt in to this strip.
+        self.assertEqual(
+            completion_text(_response(QWEN3_TITLE_THINK_FALSE), strip_orphan_think=True), "Customer Orders Last Month Count"
+        )
+
+    def test_a_lone_closing_think_tag_is_kept_by_default(self):
+        for reply in (
+            "To end the block, write </think> and then the answer",
+            "```html\n</think>\n```",
+            "SELECT '</think>' AS tag FROM t",
+        ):
+            self.assertEqual(completion_text(_response(reply)), reply, reply)
+
+    def test_a_lone_closing_think_tag_is_stripped_when_asked(self):
+        reply = "To end the block, write </think> and then the answer"
+        self.assertEqual(completion_text(_response(reply), strip_orphan_think=True), "and then the answer")
+
+    def test_a_think_tag_after_the_start_is_not_a_reasoning_block(self):
+        reply = "Use <think>x</think> to mark reasoning."
+        self.assertEqual(completion_text(_response(reply)), reply)
+        self.assertEqual(completion_text(_response(reply), strip_orphan_think=True), reply)
+
+    def test_a_leading_think_block_is_dropped(self):
+        reply = "<think>\nThe user asks about orders {per customer}.\n</think>\n\nCustomer Order Counts"
+        self.assertEqual(completion_text(_response(reply)), "Customer Order Counts")
+
+    def test_only_reasoning_leaves_no_text(self):
+        self.assertEqual(completion_text(_response("<think>\nhmm\n</think>\n")), "")
+
+    def test_clean_replies_from_other_providers_are_unchanged(self):
+        for reply in (
+            "County SAT Leaders",
+            '{"source_id": "a", "reason": "schools"}',
+            '```json\n{"source_id": "a"}\n```',
+            "Connection succeeded",
+            # A tag mentioned mid-answer is content, not a reasoning block.
+            "Wrap the chain of thought in <think> and </think> tags.",
+        ):
+            self.assertEqual(completion_text(_response(reply)), reply, reply)
+
+    def test_truncated_reasoning_without_a_closing_tag_is_left_alone(self):
+        # Nothing marks where reasoning ends, so the text is returned as is; callers guard it.
+        self.assertEqual(completion_text(_response(QWEN3_TITLE_TRUNCATED)), QWEN3_TITLE_TRUNCATED)
 
 
 class LlmCallKwargsTests(unittest.TestCase):
@@ -157,11 +220,69 @@ class FriendlyErrorTests(unittest.TestCase):
         exc = litellm.AuthenticationError("bad key", "gemini", "gemini-4-carbon")
         self.assertTrue(friendly_llm_error(exc, model="gemini/gemini-4-carbon").startswith("Gemini rejected the API key."))
 
+    def test_tool_support_error_is_readable(self):
+        exc = litellm.BadRequestError(
+            "registry.ollama.ai/library/gemma3:4b does not support tools", "gemma3:4b", "ollama_chat"
+        )
+        self.assertEqual(
+            friendly_llm_error(exc, provider="ollama", model="ollama_chat/gemma3:4b"),
+            "\"gemma3:4b\" can't use tools, so it can't look up tables or run SQL. Pick a model that supports tools.",
+        )
+
     def test_unexpected_errors_still_read_as_a_sentence(self):
         self.assertEqual(
             friendly_llm_error(RuntimeError("boom"), provider="openai", model="openai/gpt-5.4"),
             "Something went wrong while calling OpenAI: boom",
         )
+
+
+class OllamaKwargsTests(unittest.TestCase):
+    LOCAL = "http://localhost:11434"
+
+    def test_local_ollama_gets_context_and_keep_alive(self):
+        kwargs = llm_call_kwargs("ollama_chat/qwen3:8b", api_base=self.LOCAL)
+        self.assertEqual(kwargs["num_ctx"], 16384)
+        self.assertEqual(kwargs["keep_alive"], "30m")
+        self.assertIs(kwargs["drop_params"], True)
+
+    def test_local_ollama_side_call_turns_thinking_off(self):
+        kwargs = llm_call_kwargs("ollama_chat/qwen3:8b", side_call=True, api_base=self.LOCAL)
+        self.assertEqual(kwargs["reasoning_effort"], "none")
+        self.assertNotIn("reasoning_effort", llm_call_kwargs("ollama_chat/qwen3:8b", api_base=self.LOCAL))
+
+    def test_local_gpt_oss_side_call_uses_low_effort(self):
+        kwargs = llm_call_kwargs("ollama_chat/gpt-oss:20b", side_call=True, api_base=self.LOCAL)
+        self.assertEqual(kwargs["reasoning_effort"], "low")
+        self.assertEqual(kwargs["num_ctx"], 16384)
+
+    def test_options_reach_the_ollama_request_body(self):
+        from litellm.llms.ollama.chat.transformation import OllamaChatConfig
+
+        kwargs = llm_call_kwargs("ollama_chat/qwen3:8b", api_base=self.LOCAL)
+        params = litellm.utils.get_optional_params(
+            model="qwen3:8b",
+            custom_llm_provider="ollama_chat",
+            drop_params=kwargs["drop_params"],
+            num_ctx=kwargs["num_ctx"],
+            keep_alive=kwargs["keep_alive"],
+            max_tokens=100,
+        )
+        body = OllamaChatConfig().transform_request(
+            model="qwen3:8b",
+            messages=[{"role": "user", "content": "hi"}],
+            optional_params=dict(params),
+            litellm_params={},
+            headers={},
+        )
+        self.assertEqual(body["options"]["num_ctx"], 16384)
+        self.assertEqual(body["keep_alive"], "30m")
+
+    def test_cloud_and_other_models_unchanged(self):
+        for model, base in (("ollama_chat/gpt-oss:120b", "https://ollama.com"), ("openai/gpt-6.2-sol", "")):
+            kwargs = llm_call_kwargs(model, side_call=True, api_base=base)
+            self.assertNotIn("num_ctx", kwargs, model)
+            self.assertNotIn("keep_alive", kwargs, model)
+            self.assertNotEqual(kwargs.get("reasoning_effort"), "none", model)
 
 
 if __name__ == "__main__":

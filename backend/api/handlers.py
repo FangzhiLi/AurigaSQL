@@ -43,6 +43,7 @@ from shared.llm_profile_store import (
     set_default_profile,
     update_profile,
 )
+from shared.ollama import is_local_ollama_model, is_ollama_cloud, probe_ollama, reusable_saved_key
 from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
 from data.connections.user import (
     IMPORTED_DATABASES_DIR,
@@ -68,6 +69,7 @@ from api.schemas import (
     LlmConfigCreateRequest,
     LlmConfigDraftTestRequest,
     LlmConfigUpdateRequest,
+    OllamaModelsRequest,
     ProviderInput,
     SetDefaultRequest,
     TitleRequest,
@@ -651,7 +653,7 @@ def _call_llm_for_selected_model(
             max_tokens=max_tokens,
             num_retries=5,
             timeout=1500,
-            **llm_call_kwargs(spec.litellm_model, side_call=True),
+            **llm_call_kwargs(spec.litellm_model, side_call=True, api_base=spec.api_base),
         )
         kwargs.update(resolve_credentials(spec))
         try:
@@ -660,7 +662,7 @@ def _call_llm_for_selected_model(
             raise UserFacingLLMError(
                 friendly_llm_error(exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base)
             ) from exc
-        return completion_text(resp)
+        return completion_text(resp, strip_orphan_think=is_local_ollama_model(spec.litellm_model, spec.api_base))
 
     router_model = settings.db_router_model or settings.user_sim_model
     if not temporary:
@@ -673,13 +675,16 @@ def _call_llm_for_selected_model(
         max_tokens=max_tokens,
         num_retries=5,
         timeout=1500,
-        **llm_call_kwargs(router_model, side_call=True),
+        **llm_call_kwargs(router_model, side_call=True, api_base=settings.litellm_api_base or ""),
     )
     if settings.litellm_api_base:
         kwargs["api_base"] = settings.litellm_api_base
     if settings.litellm_api_key:
         kwargs["api_key"] = settings.litellm_api_key
-    return completion_text(litellm.completion(**_private(kwargs)))
+    return completion_text(
+        litellm.completion(**_private(kwargs)),
+        strip_orphan_think=is_local_ollama_model(router_model, settings.litellm_api_base or ""),
+    )
 
 
 def _llm_error_detail(exc: Exception, fallback: str) -> str:
@@ -691,6 +696,18 @@ def _extract_json_object(text: str) -> dict[str, Any]:
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s*```$", "", cleaned)
+    # The first complete object wins, so braces in leaked reasoning or a second object after the
+    # answer do not break parsing ("Extra data").
+    decoder = json.JSONDecoder()
+    at = cleaned.find("{")
+    while at != -1:
+        try:
+            parsed, _ = decoder.raw_decode(cleaned, at)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+        at = cleaned.find("{", at + 1)
     start = cleaned.find("{")
     end = cleaned.rfind("}")
     if start >= 0 and end > start:
@@ -817,14 +834,6 @@ def _read_demo_questions() -> list[dict[str, Any]]:
     return [item for item in payload if isinstance(item, dict)]
 
 
-def _profile_available(provider: str, api_key: str, api_base: str, enabled: bool) -> bool:
-    if not enabled:
-        return False
-    if provider in {"ollama", "other"} and api_base.strip():
-        return bool(api_base.strip())
-    return bool(api_key.strip())
-
-
 def _serialize_llm_configs() -> dict:
     profiles = []
     for spec in all_specs():
@@ -872,6 +881,8 @@ def _validate_profile_payload(
         raise HTTPException(400, "xAI models must start with xai/")
     if provider == "ollama" and not model.startswith("ollama_chat/"):
         raise HTTPException(400, "Ollama models must start with ollama_chat/")
+    if provider == "ollama" and is_ollama_cloud(api_base) and not api_key:
+        raise HTTPException(400, "api_key is required for Ollama Cloud")
     if provider != "ollama" and provider != "other" and not api_key:
         raise HTTPException(400, "api_key is required")
     if provider in {"zai", "minimax", "xai", "kimi", "ollama"} and not api_base:
@@ -882,13 +893,15 @@ def _validate_profile_payload(
 
 def _test_profile_connection(
     provider: str, model: Optional[str], api_key: Optional[str], api_base: Optional[str]
-) -> tuple[bool, str, str]:
-    """Return (ok, message for the user, raw provider error or "")."""
+) -> tuple[bool, str, str, bool]:
+    """Return (ok, message for the user, raw provider error or "", timed_out)."""
     import litellm
+    from shared import ollama as ollama_mod
 
     model = (model or "").strip()
     api_key = (api_key or "").strip()
     api_base = (api_base or "").strip()
+    local_ollama = ollama_mod.is_local_ollama_model(model, api_base)
 
     kwargs = {
         "model": model,
@@ -899,24 +912,68 @@ def _test_profile_connection(
         "temperature": 0.0,
         # Room for a reasoning model to think before it writes "OK".
         "max_tokens": 256,
-        "num_retries": 1,
+        # A local model may need a long first load; retrying would only restart it.
+        "num_retries": 0 if local_ollama else 1,
         "timeout": 45,
-        **llm_call_kwargs(model, side_call=True),
+        **llm_call_kwargs(model, side_call=True, api_base=api_base),
     }
+    if model.startswith("ollama_chat/"):
+        # Chat sends tools, so a model that cannot use them must fail here, not mid-conversation.
+        kwargs["tools"] = [ollama_mod.OLLAMA_TOOL_PROBE]
     if api_base:
-        kwargs["api_base"] = api_base
+        # Chat appends /api/chat itself, so a typed ".../api" must not reach LiteLLM.
+        is_ollama_chat = provider == "ollama" and model.startswith("ollama_chat/")
+        kwargs["api_base"] = ollama_mod.ollama_transport_base(api_base) if is_ollama_chat else api_base
     if api_key:
         kwargs["api_key"] = api_key
     elif api_base and model.startswith("openai/"):
         kwargs["api_key"] = "not-needed"
+    if local_ollama:
+        # One 120 s budget covers preload and the call, so the timeout fires before the browser gives up.
+        started = time.monotonic()
+        try:
+            ollama_mod.preload_ollama_model(model, api_base, api_key, timeout=120)
+        except TimeoutError as exc:
+            logger.warning("ollama preload timed out model=%s", model)
+            return (
+                False,
+                f'"{model[len("ollama_chat/"):]}" did not finish loading in time. Try again, or pick a smaller model.',
+                str(exc),
+                True,
+            )
+        except ollama_mod.OllamaRedirectError as exc:
+            logger.warning("ollama preload redirected model=%s status=%s", model, exc.status)
+            return False, exc.message, exc.detail, False
+        except ollama_mod.OllamaLoadError as exc:
+            logger.warning("ollama preload refused model=%s status=%s", model, exc.status)
+            name = model[len("ollama_chat/"):]
+            if exc.status == 404:
+                message = f'Ollama is running, but {name} is not downloaded yet. Run "ollama pull {name}", then try again.'
+            else:
+                message = f"Ollama could not load {name}: {exc.reason}"
+            return False, message, str(exc), False
+        except OSError as exc:
+            logger.warning("ollama preload failed model=%s: %s", model, exc)
+            return (
+                False,
+                f"Could not reach Ollama at {api_base or ollama_mod.DEFAULT_OLLAMA_BASE}. Start Ollama, then try again.",
+                str(exc),
+                False,
+            )
+        kwargs["timeout"] = max(10, 120 - (time.monotonic() - started))
     try:
         resp = litellm.completion(**kwargs)
     except Exception as exc:
         logger.warning("llm connection test failed model=%s: %s", model, exc)
-        return False, friendly_llm_error(exc, provider=provider, model=model, api_base=api_base), str(exc)
+        return (
+            False,
+            friendly_llm_error(exc, provider=provider, model=model, api_base=api_base),
+            str(exc),
+            isinstance(exc, litellm.Timeout),
+        )
     # Any reply proves the key, endpoint and model work, even an empty one from a model
     # that spent the whole budget thinking.
-    return True, completion_text(resp) or "Connection succeeded", ""
+    return True, completion_text(resp, strip_orphan_think=local_ollama) or "Connection succeeded", "", False
 
 
 async def health():
@@ -953,7 +1010,7 @@ async def create_llm_config(req: LlmConfigCreateRequest):
     )
     if req.set_default:
         set_default_profile(profile.id)
-    return _serialize_llm_configs()
+    return {**_serialize_llm_configs(), "created_id": profile.id}
 
 
 async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
@@ -962,15 +1019,25 @@ async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
         raise HTTPException(404, "Profile not found or is read-only")
 
     model = req.model if req.model is not None else existing.model
-    api_key = existing.api_key if req.api_key is None or req.api_key in MASK_SENTINELS else req.api_key
     api_base = req.api_base if req.api_base is not None else existing.api_base
+    store_key = req.api_key
+    if existing.provider == "ollama":
+        # A saved key stays only with the address it was saved with.
+        if req.api_key is None or req.api_key in MASK_SENTINELS:
+            api_key = reusable_saved_key(existing, "ollama", api_base)
+            if not api_key:
+                store_key = ""
+        else:
+            api_key = req.api_key
+    else:
+        api_key = existing.api_key if req.api_key is None or req.api_key in MASK_SENTINELS else req.api_key
     _validate_profile_payload(existing.provider, model, api_key, api_base)
     try:
         update_profile(
             profile_id,
             label=req.label,
             model=req.model,
-            api_key=req.api_key,
+            api_key=store_key,
             api_base=req.api_base,
             enabled=req.enabled,
         )
@@ -1003,45 +1070,59 @@ async def set_llm_default(req: SetDefaultRequest):
     return _serialize_llm_configs()
 
 
+async def ollama_models(req: OllamaModelsRequest) -> dict:
+    if req.api_key and req.api_key not in MASK_SENTINELS:
+        api_key = req.api_key
+    else:
+        profile = get_user_profile(req.profile_id) if req.profile_id else None
+        api_key = reusable_saved_key(profile, "ollama", req.api_base)
+    return await asyncio.to_thread(probe_ollama, req.api_base, api_key)
+
+
 async def test_llm_config(profile_id: str):
     user_profile = get_user_profile(profile_id)
     if user_profile:
-        ok, message, detail = await asyncio.to_thread(
+        ok, message, detail, timed_out = await asyncio.to_thread(
             _test_profile_connection,
             user_profile.provider,
             user_profile.model,
             user_profile.api_key,
             user_profile.api_base,
         )
-        return {"ok": ok, "message": message, "detail": detail}
+        return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
     spec = next((item for item in all_specs() if item.id == profile_id), None)
     if not spec:
         raise HTTPException(404, "Profile not found")
-    ok, message, detail = await asyncio.to_thread(
+    ok, message, detail, timed_out = await asyncio.to_thread(
         _test_profile_connection,
         spec.provider,
         spec.litellm_model,
         spec.api_key,
         spec.api_base,
     )
-    return {"ok": ok, "message": message, "detail": detail}
+    return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
 
 async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     profile = get_user_profile(req.profile_id) if req.profile_id else None
     model = req.model if req.model is not None else (profile.model if profile else "")
-    api_key = req.api_key if req.api_key not in (None, "", *MASK_SENTINELS) else (profile.api_key if profile else "")
     api_base = req.api_base if req.api_base is not None else (profile.api_base if profile else "")
+    if req.api_key not in (None, "", *MASK_SENTINELS):
+        api_key = req.api_key
+    elif req.provider == "ollama" or (profile and profile.provider == "ollama"):
+        api_key = reusable_saved_key(profile, "ollama", api_base)
+    else:
+        api_key = profile.api_key if profile else ""
     _validate_profile_payload(req.provider, model, api_key, api_base)
-    ok, message, detail = await asyncio.to_thread(
+    ok, message, detail, timed_out = await asyncio.to_thread(
         _test_profile_connection,
         req.provider,
         model,
         api_key,
         api_base,
     )
-    return {"ok": ok, "message": message, "detail": detail}
+    return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
 
 async def local_model_status():
@@ -1083,6 +1164,19 @@ async def demo_data_sources():
     """Full demo source catalog, independent of one-click connection state."""
     sources = [source.to_public_dict() for source in list_demo_data_sources(include_not_ready=False)]
     return {"sources": sources}
+
+
+def _resolve_timeout_seconds(model_id: Optional[str]) -> float:
+    """A local Ollama model may need to reload into memory, which takes far longer than a hosted call."""
+    from shared import ollama as ollama_mod
+
+    try:
+        spec = get_spec(model_id)
+    except ValueError:
+        return 20.0
+    if ollama_mod.is_local_ollama_model(spec.litellm_model, spec.api_base):
+        return 120.0
+    return 20.0
 
 
 async def resolve_data_source_for_query(req: DataSourceResolveRequest):
@@ -1130,7 +1224,7 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
                 1024,
                 temporary=req.temporary,
             ),
-            timeout=20,
+            timeout=_resolve_timeout_seconds(req.model),
         )
         parsed = _extract_json_object(raw)
         source_id = str(parsed.get("source_id") or "").strip()
@@ -1471,6 +1565,19 @@ async def cancel_turn(req: CancelRequest):
     return {"status": "ok" if hit else "no_active_turn", "task_id": req.task_id}
 
 
+_TITLE_MAX_WORDS = 10
+
+
+def _short_title(out: str) -> str:
+    """The first line of the reply, or "" when it is too long to be a title.
+
+    A long first line is reasoning the model ran out of tokens inside (qwen3 on Ollama can spend
+    over 2,000 tokens thinking about a title); "" lets the sidebar keep the question instead.
+    """
+    line = out.splitlines()[0].strip().strip("\"'").strip() if out else ""
+    return "" if len(line.split()) > _TITLE_MAX_WORDS else line
+
+
 async def title(req: TitleRequest):
     """Generate a short conversation title."""
     text = (req.text or "").strip()
@@ -1494,7 +1601,7 @@ async def title(req: TitleRequest):
             0.0,
             512,
         )
-        title_text = out.splitlines()[0].strip().strip("\"'").strip() if out else ""
+        title_text = _short_title(out)
     except Exception as exc:
         logger.warning("title generation failed: %s", exc)
         title_text = ""

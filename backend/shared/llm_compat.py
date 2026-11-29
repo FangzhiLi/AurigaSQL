@@ -7,7 +7,8 @@ Every call site that talks to a user-configured model goes through these helpers
   calls (connection test, title, data-source routing...) also ask reasoning models to think
   less, so a small ``max_tokens`` is not spent entirely on reasoning.
 - ``completion_text`` reads the reply text; thinking models return ``None`` content when
-  they run out of tokens before writing any.
+  they run out of tokens before writing any, and some leave their reasoning in front of a
+  ``</think>`` tag, which is dropped.
 - ``friendly_llm_error`` turns a LiteLLM exception into a sentence a user can act on.
 """
 
@@ -19,6 +20,8 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 
 import litellm
+
+from shared.ollama import is_local_ollama_model, ollama_call_options
 
 PROVIDER_LABELS = {
     "openai": "OpenAI",
@@ -41,18 +44,43 @@ class UserFacingLLMError(RuntimeError):
         self.user_message = user_message
 
 
-def completion_text(response: Any) -> str:
-    content = response.choices[0].message.content
-    return (content or "").strip()
+_OPEN_THINK = "<think>"
+_CLOSE_THINK = "</think>"
+
+
+def _strip_reasoning(text: str, *, strip_orphan_think: bool) -> str:
+    """Drop chain of thought that a model left in front of its answer (``text`` is stripped).
+
+    A block that opens with ``<think>`` at the very start is always dropped. A bare ``</think>``
+    with no opening tag is reasoning only on local Ollama, whose qwen3 template opens the block in
+    the prompt and ignores ``think: false``; elsewhere it may be part of the answer, so callers opt in.
+    """
+    close = text.find(_CLOSE_THINK)
+    if close == -1:
+        return text
+    if text.startswith(_OPEN_THINK) or (strip_orphan_think and _OPEN_THINK not in text[:close]):
+        return text[close + len(_CLOSE_THINK):]
+    return text
+
+
+def completion_text(response: Any, *, strip_orphan_think: bool = False) -> str:
+    content = (response.choices[0].message.content or "").strip()
+    return _strip_reasoning(content, strip_orphan_think=strip_orphan_think).strip()
 
 
 def _is_anthropic(model: str) -> bool:
     return model.startswith(("claude-", "anthropic/"))
 
 
-def llm_call_kwargs(model: str, *, side_call: bool = False) -> dict[str, Any]:
+def llm_call_kwargs(model: str, *, side_call: bool = False, api_base: str = "") -> dict[str, Any]:
     kwargs: dict[str, Any] = {"drop_params": True}
-    if side_call and model.startswith("openai/glm-"):
+    if is_local_ollama_model(model, api_base):
+        kwargs.update(ollama_call_options(model, api_base))
+        if side_call:
+            # LiteLLM passes reasoning_effort through for gpt-oss, which accepts only low/medium/high.
+            name = model[len("ollama_chat/"):]
+            kwargs["reasoning_effort"] = "low" if name.startswith("gpt-oss") else "none"
+    elif side_call and model.startswith("openai/glm-"):
         # Z.ai GLM thinks for hundreds of tokens even on a title, and LiteLLM does not know it
         # reasons, so reasoning_effort would be dropped. Z.ai's own switch turns it off.
         kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
@@ -123,6 +151,8 @@ def friendly_llm_error(
     name = _model_name(model)
     reason = _provider_message(exc)
 
+    if "does not support tools" in reason:
+        return f'"{name}" can\'t use tools, so it can\'t look up tables or run SQL. Pick a model that supports tools.'
     if isinstance(exc, litellm.ContextWindowExceededError):
         return f'The conversation is too long for "{name}". Start a new chat or pick a model with a larger context window.'
     if isinstance(exc, litellm.UnsupportedParamsError):

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MODEL_OPTIONS, formatConnectionError } from "./llmModelOptions";
+import type { LlmProfile } from "../../api/bff";
+import { MODEL_OPTIONS, displayLabelForProfile, formatConnectionError, profileListSubtitle } from "./llmModelOptions";
 
 describe("xAI presets", () => {
   it("point at the versioned API path", () => {
@@ -33,5 +34,76 @@ describe("connection errors", () => {
       "litellm.APIConnectionError: OllamaException - model 'qwen3:1.7b' not found",
     );
     expect(text).toBe('Ollama is running, but qwen3:1.7b is not downloaded yet. Run "ollama pull qwen3:1.7b" in Terminal, then try again.');
+  });
+
+  it("shows Ollama Cloud's key rejection unchanged", () => {
+    // The Cloud model probe lists models for any key; this draft-test message is where a bad key surfaces.
+    const msg = "Ollama rejected the API key. Check that it is copied in full and still active.";
+    expect(
+      formatConnectionError("ollama", "ollama_chat/glm-5.2", msg, "litellm.AuthenticationError: unauthorized", "https://ollama.com"),
+    ).toBe(msg);
+  });
+
+  it("Ollama hints only for the local default base", () => {
+    const msg = "Could not reach the model.";
+    expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "https://ollama.com")).toBe(msg);
+    expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "http://192.168.1.5:11434")).toBe(msg);
+    expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "http://127.0.0.1:11434/")).toContain("Start Ollama");
+  });
+});
+
+describe("displayLabelForProfile", () => {
+  const profile = (provider: string, model: string, label: string): LlmProfile => ({
+    id: "p",
+    label,
+    provider,
+    model,
+    api_base: "",
+    enabled: true,
+    available: true,
+    source: "user",
+    read_only: false,
+    api_key_masked: "",
+  });
+
+  it("maps non-Ollama preset models to their preset label, as before", () => {
+    expect(displayLabelForProfile(profile("openai", "openai/gpt-6.2-sol", "My label"))).toBe("GPT-6.2 Sol");
+    expect(displayLabelForProfile(profile("gemini", "gemini/gemini-4-neon", "x"))).toBe("Gemini 4 Neon");
+  });
+
+  it("falls back to the raw model for a non-preset, non-Ollama model, as before", () => {
+    expect(displayLabelForProfile(profile("other", "openai/my-model", "Mine"))).toBe("openai/my-model");
+  });
+
+  it("uses the saved label for Ollama profiles", () => {
+    expect(displayLabelForProfile(profile("ollama", "ollama_chat/qwen3:8b", "Qwen3 8B (Cloud)"))).toBe("Qwen3 8B (Cloud)");
+  });
+});
+
+describe("profileListSubtitle", () => {
+  const base: LlmProfile = {
+    id: "p",
+    label: "x",
+    provider: "ollama",
+    model: "ollama_chat/qwen3:8b",
+    api_base: "http://localhost:11434",
+    enabled: true,
+    available: true,
+    source: "user",
+    read_only: false,
+    api_key_masked: "",
+  };
+  it("shows the Ollama model name, and Ollama Cloud for a Cloud base", () => {
+    expect(profileListSubtitle(base, "Ollama")).toBe("Ollama · qwen3:8b");
+    expect(profileListSubtitle({ ...base, api_base: "http://gpu-box:11434" }, "Ollama")).toBe("Ollama · qwen3:8b");
+    expect(profileListSubtitle({ ...base, model: "ollama_chat/glm-5.2", api_base: "https://www.ollama.com/" }, "Ollama")).toBe(
+      "Ollama Cloud · glm-5.2",
+    );
+  });
+  it("leaves other providers unchanged", () => {
+    const openai = { ...base, provider: "openai", model: MODEL_OPTIONS.openai[0].value, api_base: "" };
+    expect(profileListSubtitle(openai, "OpenAI")).toBe(`OpenAI · ${MODEL_OPTIONS.openai[0].label}`);
+    const other = { ...base, provider: "other", model: "openai/custom-x", api_base: "https://ollama.com" };
+    expect(profileListSubtitle(other, "Other")).toBe("Other · openai/custom-x");
   });
 });
