@@ -52,6 +52,7 @@ from data.connections.user import (
     update_connection,
 )
 from data.connections.validation import ConnectionEngine, validate_local_database
+from data.schema_text import duckdb_schema_text, mysql_schema_text, postgres_schema_text
 from api.schemas import (
     AnalyzeRequest,
     AnswerUserRequest,
@@ -546,82 +547,49 @@ def _source_schema_text(source: DataSource) -> str:
         import duckdb
 
         with duckdb.connect(database=str(source.db_path), read_only=True) as conn:
-            rows = conn.execute(
-                """
-                SELECT table_schema, table_name, column_name, data_type
-                FROM information_schema.columns
-                WHERE table_schema NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
-                ORDER BY table_schema, table_name, ordinal_position
-                """
-            ).fetchall()
-        return _schema_rows_to_text(rows)
+            return duckdb_schema_text(conn)
     if source.engine == "postgres" and source.source_type == "user_connection" and source.dsn:
-        query = """
-        SELECT table_schema, table_name, column_name, data_type
-        FROM information_schema.columns
-        WHERE table_schema NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
-        ORDER BY table_schema, table_name, ordinal_position
-        LIMIT 2000
-        """
         try:
             import psycopg
 
             with psycopg.connect(source.dsn, connect_timeout=10) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(query)
-                    rows = cur.fetchall()
+                return postgres_schema_text(conn)
         except ModuleNotFoundError:
             import psycopg2
 
             conn = psycopg2.connect(source.dsn, connect_timeout=10)
             try:
-                with conn.cursor() as cur:
-                    cur.execute(query)
-                    rows = cur.fetchall()
+                return postgres_schema_text(conn)
             finally:
                 conn.close()
-        return _schema_rows_to_text(rows)
     if source.engine == "mysql" and source.source_type == "user_connection" and source.dsn:
         from data.engines.mysql import connect_mysql
 
-        query = """
-        SELECT table_schema, table_name, column_name, column_type
-        FROM information_schema.columns
-        WHERE table_schema = DATABASE()
-        ORDER BY table_schema, table_name, ordinal_position
-        LIMIT 2000
-        """
         conn = connect_mysql(source.dsn)
         try:
-            with conn.cursor() as cur:
-                cur.execute(query)
-                rows = cur.fetchall()
+            return mysql_schema_text(conn)
         finally:
             conn.close()
-        return _schema_rows_to_text(rows)
     raise HTTPException(404, f"Schema not found for data source: {source.id}")
 
 
-def _schema_rows_to_text(rows: list[tuple[Any, ...]]) -> str:
-    lines: list[str] = []
-    current: tuple[str, str] | None = None
-    columns: list[str] = []
-    for schema, table, column, data_type in rows:
-        key = (schema, table)
-        if current is not None and current != key:
-            lines.append(f"Table: {current[0]}.{current[1]}\nColumns: {', '.join(columns)}")
-            columns = []
-        current = key
-        columns.append(f"{column} {data_type}")
-    if current is not None:
-        lines.append(f"Table: {current[0]}.{current[1]}\nColumns: {', '.join(columns)}")
-    return "\n\n".join(lines)
-
-
 def _source_for_display_name(name: str) -> DataSource:
-    for source in list_data_sources(include_not_ready=False):
-        if source.id == name or source.display_name == name or source.database == name:
+    """Find a source by id, or by display/database name when that name is unique.
+
+    Callers normally pass the source id. Older restored conversations only know a
+    name, and a user connection can share it with a demo database; guessing would
+    show another database's schema, so an ambiguous name is reported instead.
+    """
+    sources = list_data_sources(include_not_ready=False)
+    for source in sources:
+        if source.id == name:
             return source
+    matches = [source for source in sources if name in (source.display_name, source.database)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        names = ", ".join(f"{source.display_name} ({source.engine})" for source in matches)
+        raise HTTPException(409, f"Several data sources are named {name}: {names}. Open it from the data source list instead.")
     raise HTTPException(404, f"Unknown data source: {name}")
 
 

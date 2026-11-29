@@ -124,3 +124,24 @@ describe("primaryKeyColumns", () => {
     expect([...primaryKeyColumns(graph!.tables[1])]).toEqual(["id"]);
   });
 });
+
+describe("parseSchemaGraph with catalog DDL from Postgres/MySQL/DuckDB sources", () => {
+  // Same shape as backend/data/schema_text.py:schema_ddl().
+  const ddl = [
+    "CREATE TABLE gender (\n  id integer,\n  gender text,\n  PRIMARY KEY (id)\n);",
+    "CREATE TABLE colour (\n  id integer,\n  colour text,\n  PRIMARY KEY (id)\n);",
+    "CREATE TABLE superhero (\n  id integer,\n  gender_id integer,\n  eye_colour_id integer,\n  PRIMARY KEY (id),\n" +
+      "  FOREIGN KEY (gender_id) REFERENCES gender(id),\n  FOREIGN KEY (eye_colour_id) REFERENCES colour(id)\n);",
+  ].join("\n\n");
+
+  it("uses the declared keys instead of guessing from column names", () => {
+    const graph = parseSchemaGraph(ddl);
+
+    expect(graph?.relations).toEqual([
+      { fromTable: "superhero", fromColumn: "gender_id", toTable: "gender", toColumn: "id" },
+      { fromTable: "superhero", fromColumn: "eye_colour_id", toTable: "colour", toColumn: "id" },
+    ]);
+    const hero = graph?.tables.find((table) => table.name === "superhero");
+    expect(hero && [...primaryKeyColumns(hero)]).toEqual(["id"]);
+  });
+});
