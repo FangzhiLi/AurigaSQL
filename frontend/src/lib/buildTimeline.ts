@@ -29,7 +29,7 @@ export type AgentEvent =
   | { type: "tool_result"; id?: string; name: string; result: unknown }
   | { type: "clarification_request"; question: string }
   | { type: "clarification_answer"; answer: string }
-  | { type: "runtime_status"; status: "running" | "waiting_user" }
+  | { type: "runtime_status"; status: "running" | "waiting_user"; phase?: "preparing_result" }
   | { type: "final_answer"; text?: string; sql?: string | null; result?: string | null }
   | { type: "error"; message: string }
   | { type: "done" };

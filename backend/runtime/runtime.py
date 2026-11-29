@@ -212,16 +212,21 @@ class DbAgentRuntime:
         self._publish_event(state, user_evt)
         self._publish_event(state, {"type": "runtime_status", "status": "running"})
 
-        start_index = len(state.trajectory)
         stop_aux = asyncio.Event()
-        stream_task: Optional[asyncio.Task[int]] = None
         ipc_task: Optional[asyncio.Task[None]] = None
-        streamed_index = start_index
+        loop = asyncio.get_running_loop()
+
+        def publish_item(item: dict[str, Any]) -> None:
+            self._publish_trajectory_items(state, [item])
+
+        def on_trajectory_item(item: dict[str, Any]) -> None:
+            # The agent runs in a worker thread; publish on the event-loop thread
+            # so subscribers receive ordered events regardless of file logging.
+            loop.call_soon_threadsafe(publish_item, item)
+
         try:
             ask_callback = None
             if state.temporary:
-                loop = asyncio.get_running_loop()
-
                 def ask_callback(question: str) -> str:
                     future = asyncio.run_coroutine_threadsafe(self._request_user_answer(state, question), loop)
                     try:
@@ -232,24 +237,17 @@ class DbAgentRuntime:
 
             else:
                 state.ipc_dir = self._ipc_dir_for_task(task_id)
-                stream_task = asyncio.create_task(self._stream_trajectory_file(state, start_index, stop_aux))
                 ipc_task = asyncio.create_task(self._bridge_ipc_requests(state, stop_aux))
-            output = await asyncio.to_thread(self._run_agent_sync, state, message, ask_callback)
+            output = await asyncio.to_thread(self._run_agent_sync, state, message, ask_callback, on_trajectory_item)
             stop_aux.set()
-            if stream_task:
-                streamed_index = await stream_task
             if ipc_task:
                 await ipc_task
             state.trajectory = list(output.trajectory or [])
-            self._publish_trajectory_items(
-                state,
-                state.trajectory[streamed_index:],
-                skip_leading_user=streamed_index == start_index,
-            )
 
             state.final_text = output.final_text or ""
             state.final_sql = extract_executable_sql(output.final_sql or "", state.final_text)
             if state.final_sql and not state.cancelled:
+                self._publish_event(state, {"type": "runtime_status", "status": "running", "phase": "preparing_result"})
                 state.final_result = await self._execute_final_sql(task_id, state.final_sql)
                 for evt in final_answer_events(state.final_sql, state.final_result, state.final_text):
                     self._publish_event(state, evt)
@@ -262,8 +260,6 @@ class DbAgentRuntime:
             stop_aux.set()
             if state.pending_answer and not state.pending_answer.done():
                 state.pending_answer.set_result("The agent stopped before this question could be answered.")
-            if stream_task:
-                await stream_task
             if ipc_task:
                 await ipc_task
             if isinstance(exc, UserFacingLLMError):
@@ -372,7 +368,11 @@ class DbAgentRuntime:
     def _schedule_temporary_expiry(self, state: SessionState) -> None:
         state.expiry = asyncio.get_running_loop().call_later(TEMPORARY_CHAT_IDLE_SECONDS, self.cleanup, state.task_id)
 
-    def _run_agent_sync(self, state: SessionState, message: str, ask_callback: Callable[[str], str] | None = None):
+    def _run_agent_sync(
+        self, state: SessionState, message: str,
+        ask_callback: Callable[[str], str] | None = None,
+        on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
+    ):
         connector = RegistryLiteLLMConnector(state.model, temporary=True) if state.temporary else RegistryLiteLLMConnector(state.model)
         agent = SQLAgent(
             connector,
@@ -400,6 +400,7 @@ class DbAgentRuntime:
                 task_id=None if state.temporary else state.task_id,
                 resume_messages=state.trajectory or None,
                 ask_callback=ask_callback,
+                on_trajectory_item=on_trajectory_item,
                 **kwargs,
             )
 
@@ -442,51 +443,11 @@ class DbAgentRuntime:
         self,
         state: SessionState,
         items: list[dict[str, Any]],
-        *,
-        skip_leading_user: bool,
     ) -> None:
-        new_items = list(items)
-        if skip_leading_user:
-            while new_items and new_items[0].get("role") == "system":
-                new_items = new_items[1:]
-            if new_items and new_items[0].get("role") == "user":
-                new_items = new_items[1:]
-        for evt in trajectory_to_agent_events(new_items):
+        for evt in trajectory_to_agent_events(items):
             if state.cancelled:
                 break
             self._publish_event(state, evt)
-
-    async def _stream_trajectory_file(
-        self,
-        state: SessionState,
-        start_index: int,
-        stop_event: asyncio.Event,
-    ) -> int:
-        path = self._log_dir_for_task(state.task_id) / "trajectory.json"
-        cursor = start_index
-        while not stop_event.is_set():
-            cursor = self._publish_trajectory_file(state, path, cursor, start_index)
-            await asyncio.sleep(0.25)
-        return self._publish_trajectory_file(state, path, cursor, start_index)
-
-    def _publish_trajectory_file(
-        self,
-        state: SessionState,
-        path: Path,
-        cursor: int,
-        start_index: int,
-    ) -> int:
-        if not path.exists():
-            return cursor
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            return cursor
-        if not isinstance(data, list) or len(data) <= cursor:
-            return cursor
-        state.trajectory = data
-        self._publish_trajectory_items(state, data[cursor:], skip_leading_user=cursor == start_index)
-        return len(data)
 
     async def _bridge_ipc_requests(self, state: SessionState, stop_event: asyncio.Event) -> None:
         ipc_dir = state.ipc_dir

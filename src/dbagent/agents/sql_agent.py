@@ -51,6 +51,7 @@ class SQLAgent:
         resume_messages: list[dict[str, Any]] | None = None,
         ipc_dir: str | None = None,
         ask_callback: Callable[[str], str] | None = None,
+        on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
     ) -> AgentRunOutput:
         tool_handler_map = build_tool_handler_map()
         # Product interaction tools are optional: knowledge appears only when a
@@ -111,6 +112,8 @@ class SQLAgent:
                 logger.info("llm_response_saved task_id=%s turn=%d file=%s", task_id, turn, Path(llm_responses_path).name)
 
             trajectory.append(response.raw_message)
+            if on_trajectory_item:
+                on_trajectory_item(response.raw_message)
             tool_calls = response.tool_calls
 
             if response.finish_reason != "tool_calls" and not tool_calls:
@@ -153,14 +156,15 @@ class SQLAgent:
                     logger.warning("tool_call_exception task_id=%s turn=%d tool=%s error=%s", task_id, turn, tool_name, error)
                 tool_status = "error" if str(tool_response).startswith("Error:") else "success"
                 logger.info("tool_call_finished task_id=%s turn=%d tool=%s status=%s duration_secs=%.2f output_chars=%d", task_id, turn, tool_name, tool_status, time.monotonic() - tool_t0, len(str(tool_response)))
-                trajectory.append(
-                    {
-                        "tool_call_id": block.get("id"),
-                        "role": "tool",
-                        "name": tool_name,
-                        "content": tool_response,
-                    }
-                )
+                tool_item = {
+                    "tool_call_id": block.get("id"),
+                    "role": "tool",
+                    "name": tool_name,
+                    "content": tool_response,
+                }
+                trajectory.append(tool_item)
+                if on_trajectory_item:
+                    on_trajectory_item(tool_item)
 
             if not handled_any:
                 logger.warning("no_executable_tool_calls task_id=%s turn=%d finish_reason=tool_calls", task_id, turn)

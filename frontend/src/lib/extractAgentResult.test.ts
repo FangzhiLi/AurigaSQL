@@ -60,6 +60,32 @@ describe("extractAgentResult", () => {
     expect(r.steps).toBe(1); // preparatory thinking is downgraded; execute_sql remains visible
   });
 
+  it("advances the live label after a tool completes and while final results are prepared", () => {
+    for (const [name, expected] of [
+      ["list_sqlite_tables", "Writing SQL"],
+      ["run_sqlite_readonly", "Reviewing query results"],
+      ["validate_sqlite_query", "Preparing the answer"],
+    ]) {
+      expect(extractAgentResult(conv([
+        { kind: "tool_call", name, args: {} }, { kind: "tool_response", name, response: "ok" },
+      ])).currentStep).toBe(expected);
+    }
+    const preparing = {
+      ...conv([]),
+      rawEvents: [{ type: "runtime_status" as const, status: "running" as const, phase: "preparing_result" as const }],
+    };
+    expect(extractAgentResult(preparing).currentStep).toBe("Preparing results");
+    expect(extractAgentResult({ ...preparing, rawEvents: [...preparing.rawEvents, { type: "user_message", text: "next" }] }).currentStep).toBeNull();
+  });
+
+  it("does not carry a previous round's tool status into a new question", () => {
+    expect(extractAgentResult(conv([
+      { kind: "tool_call", name: "validate_sqlite_query", args: {} },
+      { kind: "tool_response", name: "validate_sqlite_query", response: "ok" },
+      { kind: "user_msg", text: "next question" },
+    ])).currentStep).toBeNull();
+  });
+
   it("strips the [SYSTEM NOTE: Remaining budget …] hint from the result", () => {
     const timeline: TimelineEvent[] = [
       { kind: "tool_call", name: "execute_sql", args: { sql: "SELECT 1" } },
