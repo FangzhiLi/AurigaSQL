@@ -16,7 +16,7 @@ import {
   type NodeMouseHandler,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ChevronsDown, ChevronsUp, Clock3, Database, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, Unplug } from "lucide-react";
+import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
 import { CanvasRail } from "./CanvasRail";
 import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
@@ -1411,22 +1411,6 @@ function CanvasInner(props: {
             </button>
             <div className={cn("h-px bg-line/70", props.embedded ? "my-3 w-6" : "my-4 w-7")} />
             <button
-              onClick={toggleAllCardsExpanded}
-              title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-              aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-              className={cn(
-                "flex items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink",
-                props.embedded ? "mt-2.5 h-9 w-9 rounded-[16px]" : "mt-3 h-11 w-11 rounded-[20px]",
-                allCardsExpanded && "bg-hover text-ink",
-              )}
-            >
-              {allCardsExpanded ? (
-                <ChevronsUp className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
-              ) : (
-                <ChevronsDown className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
-              )}
-            </button>
-            <button
               onClick={props.onNewFlow}
               title="Home"
               aria-label="Home"
@@ -1627,8 +1611,8 @@ function CanvasInner(props: {
               className={cn(
                 "flex items-center border border-line bg-card font-semibold text-ink shadow-sm",
                 props.embedded
-                  ? "h-10 gap-2.5 rounded-[20px] px-3 text-[12px]"
-                  : "h-12 gap-4 rounded-[24px] px-4 text-[13px]",
+                  ? "h-10 gap-1.5 rounded-[20px] px-1.5 text-[12px]"
+                  : "h-12 gap-2 rounded-[24px] px-2 text-[13px]",
               )}
             >
               {props.onStartOverWorkspace && (
@@ -1638,24 +1622,22 @@ function CanvasInner(props: {
                     onClick={props.onStartOverWorkspace}
                     aria-label="Start over"
                     title="Start over"
-                    className={cn(
-                      "inline-flex items-center rounded-lg px-1 transition-colors hover:bg-hover hover:text-ink",
-                      props.embedded ? "gap-1 py-0.5 text-muted" : "gap-1.5 py-1 text-muted",
-                    )}
+                    className={props.embedded ? toolbarIconButton(true) : cn(toolbarTextButton(false), "text-muted hover:text-ink")}
                   >
                     <RotateCcw className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
                     {!props.embedded && <span>Start over</span>}
                   </button>
-                  <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+                  <ToolbarDivider embedded={props.embedded} />
                 </>
               )}
               {((props.embedded && props.onExpandCanvas) || props.onCollapseCanvas) && (
                 <>
                   <button
+                    type="button"
                     aria-label={props.embedded && props.onExpandCanvas ? "Expand canvas" : "Shrink canvas"}
                     title={props.embedded && props.onExpandCanvas ? "Expand canvas" : "Shrink canvas"}
                     onClick={props.embedded && props.onExpandCanvas ? props.onExpandCanvas : props.onCollapseCanvas}
-                    className="rounded-lg p-1 text-muted transition-colors hover:bg-hover hover:text-ink"
+                    className={toolbarIconButton(props.embedded)}
                   >
                     {props.embedded ? (
                       <Maximize2 className="h-3.5 w-3.5" />
@@ -1663,15 +1645,16 @@ function CanvasInner(props: {
                       <Minimize2 className="h-4 w-4" />
                     )}
                   </button>
-                  <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+                  <ToolbarDivider embedded={props.embedded} />
                 </>
               )}
-              <div className={cn("flex items-center", props.embedded ? "gap-1.5" : "gap-2")}>
+              <div className="flex items-center">
                 <button
+                  type="button"
                   aria-label="Fit view"
                   title="Fit view"
                   onClick={resetThreadLayout}
-                  className="rounded-lg p-1 text-muted transition-colors hover:bg-hover hover:text-ink"
+                  className={toolbarIconButton(props.embedded)}
                 >
                   <Scan className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
                 </button>
@@ -1680,8 +1663,21 @@ function CanvasInner(props: {
                   embedded={props.embedded}
                   onChange={(percent) => void rf.zoomTo(percent / 100, { duration: 180 })}
                 />
+                <button
+                  type="button"
+                  aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  onClick={toggleAllCardsExpanded}
+                  className={toolbarIconButton(props.embedded)}
+                >
+                  {allCardsExpanded ? (
+                    <FoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  ) : (
+                    <UnfoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  )}
+                </button>
               </div>
-              <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+              <ToolbarDivider embedded={props.embedded} />
               <button
                 type="button"
                 onClick={() => {
@@ -1690,15 +1686,12 @@ function CanvasInner(props: {
                 disabled={!runningConversation}
                 aria-label="Pause AurigaSQL"
                 title={runningConversation ? "Pause AurigaSQL" : "AurigaSQL is idle"}
-                className={cn(
-                  "inline-flex items-center rounded-lg px-1 transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent",
-                  props.embedded ? "gap-1 py-0.5" : "gap-1.5 py-1",
-                )}
+                className={toolbarTextButton(props.embedded)}
               >
                 <Pause className={props.embedded ? "h-3 w-3" : "h-3.5 w-3.5"} />
                 Pause
               </button>
-              <div className={cn("w-px bg-line", props.embedded ? "h-6" : "h-7")} />
+              <ToolbarDivider embedded={props.embedded} />
               <button
                 type="button"
                 onClick={() => {
@@ -1707,10 +1700,7 @@ function CanvasInner(props: {
                 disabled={!inspectorNode}
                 aria-label="Open detail"
                 title={inspectorNode ? "Detail" : "Select a card to view detail"}
-                className={cn(
-                  "rounded-lg px-1 transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent",
-                  props.embedded ? "py-0.5" : "py-1",
-                )}
+                className={toolbarTextButton(props.embedded)}
               >
                 Detail
               </button>
@@ -1726,6 +1716,26 @@ function CanvasInner(props: {
       </div>
     </div>
   );
+}
+
+// Top-right canvas toolbar: every control shares one height, so spacing comes
+// from button padding plus a fixed gap around each divider.
+function toolbarIconButton(embedded?: boolean) {
+  return cn(
+    "inline-flex shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink",
+    embedded ? "h-7 w-7" : "h-8 w-8",
+  );
+}
+
+function toolbarTextButton(embedded?: boolean) {
+  return cn(
+    "inline-flex shrink-0 items-center rounded-lg transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent",
+    embedded ? "h-7 gap-1 px-2.5" : "h-8 gap-1.5 px-3",
+  );
+}
+
+function ToolbarDivider(props: { embedded?: boolean }) {
+  return <div className={cn("w-px shrink-0 bg-line", props.embedded ? "h-5" : "h-6")} />;
 }
 
 export function CanvasPage(props: Parameters<typeof CanvasInner>[0]) {
