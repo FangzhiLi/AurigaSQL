@@ -16,7 +16,7 @@ import {
   type NodeMouseHandler,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ChevronsDown, ChevronsUp, Clock3, Database, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, Unplug } from "lucide-react";
+import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
 import { CanvasRail } from "./CanvasRail";
 import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
@@ -1393,22 +1393,6 @@ function CanvasInner(props: {
             </button>
             <div className={cn("h-px bg-line/70", props.embedded ? "my-3 w-6" : "my-4 w-7")} />
             <button
-              onClick={toggleAllCardsExpanded}
-              title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-              aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-              className={cn(
-                "flex items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink",
-                props.embedded ? "mt-2.5 h-9 w-9 rounded-[16px]" : "mt-3 h-11 w-11 rounded-[20px]",
-                allCardsExpanded && "bg-hover text-ink",
-              )}
-            >
-              {allCardsExpanded ? (
-                <ChevronsUp className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
-              ) : (
-                <ChevronsDown className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
-              )}
-            </button>
-            <button
               onClick={props.onNewFlow}
               title="Home"
               aria-label="Home"
@@ -1649,6 +1633,19 @@ function CanvasInner(props: {
                 </>
               )}
               <div className={cn("flex items-center", props.embedded ? "gap-1.5" : "gap-2")}>
+                <button
+                  type="button"
+                  aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  onClick={toggleAllCardsExpanded}
+                  className="rounded-lg p-1 text-muted transition-colors hover:bg-hover hover:text-ink"
+                >
+                  {allCardsExpanded ? (
+                    <FoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  ) : (
+                    <UnfoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  )}
+                </button>
                 <button
                   aria-label="Fit view"
                   title="Fit view"
