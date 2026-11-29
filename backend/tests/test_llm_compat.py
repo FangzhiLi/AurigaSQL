@@ -42,7 +42,27 @@ class CompletionTextTests(unittest.TestCase):
     def test_reasoning_before_an_orphan_closing_think_tag_is_dropped(self):
         # Recorded from Ollama 0.30.11 qwen3:4b with think=false (trimmed): the template opens
         # <think> in the prompt, so the reply has only the closing tag and Ollama does not split it.
-        self.assertEqual(completion_text(_response(QWEN3_TITLE_THINK_FALSE)), "Customer Orders Last Month Count")
+        # Only local Ollama calls opt in to this strip.
+        self.assertEqual(
+            completion_text(_response(QWEN3_TITLE_THINK_FALSE), strip_orphan_think=True), "Customer Orders Last Month Count"
+        )
+
+    def test_a_lone_closing_think_tag_is_kept_by_default(self):
+        for reply in (
+            "To end the block, write </think> and then the answer",
+            "```html\n</think>\n```",
+            "SELECT '</think>' AS tag FROM t",
+        ):
+            self.assertEqual(completion_text(_response(reply)), reply, reply)
+
+    def test_a_lone_closing_think_tag_is_stripped_when_asked(self):
+        reply = "To end the block, write </think> and then the answer"
+        self.assertEqual(completion_text(_response(reply), strip_orphan_think=True), "and then the answer")
+
+    def test_a_think_tag_after_the_start_is_not_a_reasoning_block(self):
+        reply = "Use <think>x</think> to mark reasoning."
+        self.assertEqual(completion_text(_response(reply)), reply)
+        self.assertEqual(completion_text(_response(reply), strip_orphan_think=True), reply)
 
     def test_a_leading_think_block_is_dropped(self):
         reply = "<think>\nThe user asks about orders {per customer}.\n</think>\n\nCustomer Order Counts"

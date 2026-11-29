@@ -43,7 +43,7 @@ from shared.llm_profile_store import (
     set_default_profile,
     update_profile,
 )
-from shared.ollama import is_ollama_cloud, probe_ollama, reusable_saved_key
+from shared.ollama import is_local_ollama_model, is_ollama_cloud, probe_ollama, reusable_saved_key
 from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
 from data.connections.user import (
     IMPORTED_DATABASES_DIR,
@@ -662,7 +662,7 @@ def _call_llm_for_selected_model(
             raise UserFacingLLMError(
                 friendly_llm_error(exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base)
             ) from exc
-        return completion_text(resp)
+        return completion_text(resp, strip_orphan_think=is_local_ollama_model(spec.litellm_model, spec.api_base))
 
     router_model = settings.db_router_model or settings.user_sim_model
     if not temporary:
@@ -681,7 +681,10 @@ def _call_llm_for_selected_model(
         kwargs["api_base"] = settings.litellm_api_base
     if settings.litellm_api_key:
         kwargs["api_key"] = settings.litellm_api_key
-    return completion_text(litellm.completion(**_private(kwargs)))
+    return completion_text(
+        litellm.completion(**_private(kwargs)),
+        strip_orphan_think=is_local_ollama_model(router_model, settings.litellm_api_base or ""),
+    )
 
 
 def _llm_error_detail(exc: Exception, fallback: str) -> str:
@@ -965,7 +968,7 @@ def _test_profile_connection(
         )
     # Any reply proves the key, endpoint and model work, even an empty one from a model
     # that spent the whole budget thinking.
-    return True, completion_text(resp) or "Connection succeeded", "", False
+    return True, completion_text(resp, strip_orphan_think=local_ollama) or "Connection succeeded", "", False
 
 
 async def health():

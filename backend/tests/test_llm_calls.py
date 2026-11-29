@@ -342,6 +342,22 @@ class ReasoningLeakSideCallTests(ProfileStoreMixin, unittest.TestCase):
         llm_profile_store.set_default_profile(profile.id)
         return profile
 
+    def _side_call(self, content, profile):
+        with patch("litellm.completion", RecordingCompletion(content=content)):
+            return handlers._call_llm_for_selected_model([{"role": "user", "content": "hi"}], profile.id, 0.0, 512)
+
+    def test_a_lone_closing_think_tag_from_a_hosted_model_is_kept(self):
+        reply = "To end the block, write </think> and then the answer"
+        self.assertEqual(self._side_call(reply, self.add_profile()), reply)
+
+    def test_a_lone_closing_think_tag_from_local_ollama_is_stripped(self):
+        reply = "To end the block, write </think> and then the answer"
+        self.assertEqual(self._side_call(reply, self._ollama_profile()), "and then the answer")
+
+    def test_qwen3_title_reasoning_from_a_hosted_model_is_not_cut(self):
+        # Same text from a non-Ollama provider: no orphan strip, and the long first line is not a title.
+        self.assertEqual(self._title(QWEN3_TITLE_REPLY, self.add_profile()), "")
+
     def _title(self, content, profile):
         with patch("litellm.completion", RecordingCompletion(content=content)):
             return asyncio.run(handlers.title(TitleRequest(text="How many orders did each customer place last month?", model=profile.id)))["title"]

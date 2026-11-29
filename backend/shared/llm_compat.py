@@ -48,24 +48,24 @@ _OPEN_THINK = "<think>"
 _CLOSE_THINK = "</think>"
 
 
-def _strip_reasoning(text: str) -> str:
-    """Drop chain of thought that a model left in the reply text.
+def _strip_reasoning(text: str, *, strip_orphan_think: bool) -> str:
+    """Drop chain of thought that a model left in front of its answer (``text`` is stripped).
 
-    Two shapes reach us: a leading ``<think>...</think>`` block, and reasoning that ends in a bare
-    ``</think>`` because the chat template already opened the block in the prompt (Ollama qwen3
-    ignores ``think: false`` and returns it this way). A tag elsewhere in an answer is left alone.
+    A block that opens with ``<think>`` at the very start is always dropped. A bare ``</think>``
+    with no opening tag is reasoning only on local Ollama, whose qwen3 template opens the block in
+    the prompt and ignores ``think: false``; elsewhere it may be part of the answer, so callers opt in.
     """
     close = text.find(_CLOSE_THINK)
     if close == -1:
         return text
-    if text.find(_OPEN_THINK, 0, close) not in (-1, 0):
-        return text
-    return text[close + len(_CLOSE_THINK):]
+    if text.startswith(_OPEN_THINK) or (strip_orphan_think and _OPEN_THINK not in text[:close]):
+        return text[close + len(_CLOSE_THINK):]
+    return text
 
 
-def completion_text(response: Any) -> str:
+def completion_text(response: Any, *, strip_orphan_think: bool = False) -> str:
     content = (response.choices[0].message.content or "").strip()
-    return _strip_reasoning(content).strip()
+    return _strip_reasoning(content, strip_orphan_think=strip_orphan_think).strip()
 
 
 def _is_anthropic(model: str) -> bool:
