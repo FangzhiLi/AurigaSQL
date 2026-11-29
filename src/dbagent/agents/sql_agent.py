@@ -204,7 +204,17 @@ class SQLAgent:
         def inspect_schema(reader: Callable[[str], str], path: str) -> str:
             if on_progress:
                 on_progress("reading_schema", None)
-            schema = reader(path)
+            try:
+                schema = reader(path)
+                # The database readers return errors as text for tool callers.
+                # A prompt must never treat that text as a successfully read schema.
+                if schema.lstrip().startswith("Error fetching "):
+                    raise RuntimeError(schema)
+            except Exception as exc:
+                detail = f"Database schema inspection failed: {exc}"
+                if on_progress:
+                    on_progress("schema_failed", detail)
+                raise RuntimeError(detail) from exc
             if on_progress:
                 on_progress("schema_ready", schema)
             return schema

@@ -30,7 +30,7 @@ export type AgentEvent =
   | { type: "clarification_request"; question: string }
   | { type: "clarification_answer"; answer: string }
   | { type: "runtime_status"; status: "running" | "waiting_user"; phase?: "reading_schema" | "waiting_for_model" | "preparing_result" }
-  | { type: "schema_inspection"; id: string; status: "started" | "completed"; schema?: string }
+  | { type: "schema_inspection"; id: string; status: "started" | "completed" | "failed"; schema?: string; error?: string }
   | { type: "final_answer"; text?: string; sql?: string | null; result?: string | null }
   | { type: "error"; message: string }
   | { type: "done" };
@@ -51,7 +51,8 @@ export function buildTimeline(events: RawAgentEvent[] | undefined | null): Timel
     if (e.type === "schema_inspection") {
       timeline.push(e.status === "started"
         ? { kind: "tool_call", name: "get_schema", args: {}, id: e.id }
-        : { kind: "tool_response", name: "get_schema", response: e.schema ?? "", id: e.id });
+        : { kind: "tool_response", name: "get_schema", response: e.status === "failed"
+          ? `Error: ${e.error ?? "Database schema inspection failed"}` : e.schema ?? "", id: e.id });
       continue;
     }
     if (e.type === "clarification_request") {

@@ -228,11 +228,11 @@ class DbAgentRuntime:
 
         def publish_progress(phase: str, detail: str | None) -> None:
             if not state.cancelled:
-                if phase in {"reading_schema", "schema_ready"}:
+                if phase in {"reading_schema", "schema_ready", "schema_failed"}:
                     self._publish_event(state, {
                         "type": "schema_inspection", "id": schema_step_id,
-                        "status": "started" if phase == "reading_schema" else "completed",
-                        **({"schema": detail} if detail is not None else {}),
+                        "status": {"reading_schema": "started", "schema_ready": "completed", "schema_failed": "failed"}[phase],
+                        **({"error" if phase == "schema_failed" else "schema": detail} if detail is not None else {}),
                     })
                 else:
                     self._publish_event(state, {"type": "runtime_status", "status": "running", "phase": phase})

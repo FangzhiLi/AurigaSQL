@@ -30,6 +30,30 @@ function conv(timeline: TimelineEvent[]): Conversation {
 }
 
 describe("buildCheckpoints", () => {
+  it("closes a failed schema step and displays its cause instead of loaded schema", () => {
+    const events = [
+      { type: "schema_inspection", id: "schema", status: "started" },
+      { type: "schema_inspection", id: "schema", status: "failed", error: "Database schema inspection failed: database is locked" },
+      { type: "error", message: "Database schema inspection failed: database is locked" },
+      { type: "done" },
+    ] as const;
+    const conversation = { ...conv(buildTimeline([...events])), rawEvents: [...events], status: "error" as const,
+      error: "Database schema inspection failed: database is locked" };
+    const checkpoints = buildCheckpoints(conversation);
+    expect(checkpoints).toHaveLength(1);
+    expect(checkpoints[0].summary).toBe("Schema inspection failed");
+    const html = renderToStaticMarkup(<ProcessTimeline conversation={conversation} openTabIds={[checkpoints[0].nodeId]} onCloseTab={() => {}} />);
+    expect(html).toContain("Schema inspection failed");
+    expect(html).toContain("database is locked");
+    expect(html).not.toContain("Loaded schema");
+    const page = renderToStaticMarkup(<AgentResultPage conversation={conversation} conversations={[conversation]}
+      onShowProcess={() => {}} onNewFlow={() => {}} onOpen={() => {}} onDeleteConversation={() => {}}
+      onAnswer={() => {}} onFollowUp={async () => {}} onConfirmStartupSource={() => {}} onStop={() => {}} />);
+    expect(page).toContain("database is locked");
+    expect(page).not.toContain("Working on your answer");
+    expect(page).not.toContain("animate-pulse");
+  });
+
   it.each([
     ["bird", "demo", "BIRD", "California Schools"],
     ["bird_interact_a", "demo", "BIRD-Interact", "Formula 1"],

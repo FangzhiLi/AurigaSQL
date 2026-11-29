@@ -12,11 +12,47 @@ from unittest.mock import patch
 from data.models import DataSource
 from data.engines.models import AgentRunConfig, DataSourceSession
 from dbagent.agents.dbtools import DBType
+from dbagent.agents.sql_agent import list_sqlite_tables
 from dbagent.connectors.base import LLMResponse
 from runtime.runtime import DbAgentRuntime
 
 
 class RuntimeProgressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_schema_failure_closes_step_and_stops_before_model_call(self):
+        cases = [
+            (DBType.SQLITE, None, "database file not found"),
+            (DBType.DUCKDB, None, "Error fetching duckdb tables"),
+            (DBType.SQLITE, RuntimeError("database is locked"), "database is locked"),
+        ]
+        for db_type, reader_error, expected in cases:
+            with self.subTest(db_type=db_type, reader_error=reader_error), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                db_path = root / "missing.sqlite"
+                source = DataSource("fixture", "test", db_type.value, "fixture", True, db_path=db_path)
+                session = DataSourceSession("task", source, AgentRunConfig(db_type, str(db_path), ""), root)
+                runtime = DbAgentRuntime()
+                # Exercise the in-memory callback path without creating IPC/log files.
+                await runtime.init_session(task_id="task", data_session=session, user_query="count", model=None, temporary=True)
+                try:
+                    with patch("runtime.runtime.RegistryLiteLLMConnector") as connector, patch(
+                        "dbagent.agents.sql_agent.list_sqlite_tables",
+                        side_effect=reader_error,
+                        wraps=list_sqlite_tables,
+                    ):
+                        result = await runtime.run_turn(task_id="task", message="count")
+                        connector.return_value.complete.assert_not_called()
+                    events = result["state"]["agent_events"]
+                    inspection = [event for event in events if event["type"] == "schema_inspection"]
+                    self.assertEqual([event["status"] for event in inspection], ["started", "failed"])
+                    self.assertEqual(inspection[0]["id"], inspection[1]["id"])
+                    self.assertIn(expected, inspection[1]["error"])
+                    self.assertNotIn("schema", inspection[1])
+                    self.assertEqual([event["type"] for event in events[-3:]], ["schema_inspection", "error", "done"])
+                    self.assertTrue(result["state"]["task_done"])
+                    self.assertIn(expected, result["state"]["error"])
+                finally:
+                    runtime.cleanup("task")
+
     async def test_live_progress_with_logging_off_on_and_temporary(self):
         for temporary, logging in [(False, False), (False, True), (True, True)]:
             with self.subTest(temporary=temporary, logging=logging):
