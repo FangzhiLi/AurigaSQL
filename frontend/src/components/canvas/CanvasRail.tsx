@@ -142,7 +142,7 @@ export function CanvasRail(props: {
                       )}
                     />
                   ) : (
-                    <HistoryAvatar seed={work.id} className="mt-0.5 h-7 w-7 shrink-0 text-muted" />
+                    <HistoryAvatar seed={work.id} index={c.historyAvatar} shapes={c.historyAvatarShapes} variant={c.historyAvatarVariant} className="mt-0.5 h-7 w-7 shrink-0 text-muted" />
                   )}
                   <span className="min-w-0 flex-1">
                     <span className={cn("block truncate text-[13px] font-medium", active ? "text-ink" : "text-ink/90")}>

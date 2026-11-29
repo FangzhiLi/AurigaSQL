@@ -2,23 +2,14 @@ import { useId, type ReactNode } from "react";
 import { PET_COUNT, renderPet } from "./historyAvatarPets";
 import { useHistoryIconStyle, type HistoryIconStyle } from "../../lib/historyIcons";
 import { INK, INK_ON_DARK, isDark, RETRO_EXPRESSIONS, RetroFace, type FaceSpot } from "./retroFace";
+import { HISTORY_AVATAR_COUNTS, historyAvatarHue, historyAvatarIndex, type HistoryAvatarShapes } from "../../lib/historyAvatar";
+export { HISTORY_AVATAR_COUNTS, historyAvatarIndex } from "../../lib/historyAvatar";
 
-/* Decorative icons for History entries. Each entry gets a stable icon picked by hashing
-   its key, so the same conversation always shows the same icon in chat and canvas.
-   Purely visual: aria-hidden, no meaning attached. */
+/* History icons use a saved assignment, with a stable key hash for older entries.
+   Chat and Canvas share the same assignment. Purely visual: aria-hidden. */
 
 /** The icon sets offered in Settings (see lib/historyIcons.ts). */
 export type HistoryAvatarSet = Exclude<HistoryIconStyle, "off">;
-
-/* FNV-1a: cheap, stable string hash. */
-export function historyAvatarIndex(seed: string, count: number): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0) % count;
-}
 
 function mix(hex: string, target: number, amount: number): string {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -408,7 +399,7 @@ function StarSeal({ c, id }: { c: Constellation; id: string }) {
 
 /* ---------- the component ---------- */
 
-export const HISTORY_AVATAR_COUNTS: Record<HistoryAvatarSet, number> = {
+export const HISTORY_AVATAR_ASSET_COUNTS: Record<HistoryAvatarSet, number> = {
   retroPets: PET_COUNT,
   pets: PET_COUNT,
   starSketch: ZODIAC.length,
@@ -433,18 +424,24 @@ const VIEW_BOX: Record<HistoryAvatarSet, string> = {
 export function HistoryAvatar(props: {
   seed: string;
   set?: HistoryAvatarSet;
-  /** Force a specific icon (used by the Settings preview); defaults to the seed's hash. */
+  /** Saved assignment or Settings preview index; defaults to the seed's hash. */
   index?: number;
+  variant?: number;
+  shapes?: HistoryAvatarShapes;
   className?: string;
 }) {
   const preference = useHistoryIconStyle();
   const set = props.set ?? (preference === "off" ? null : preference);
-  return set ? <AvatarSvg {...props} set={set} /> : null;
+  return set ? <AvatarSvg {...props} set={set} index={props.shapes?.[HISTORY_AVATAR_COUNTS[set]] ?? props.index} /> : null;
 }
 
-function AvatarSvg({ seed, set, index, className }: { seed: string; set: HistoryAvatarSet; index?: number; className?: string }) {
+function AvatarSvg({ seed, set, index, variant = 0, className }: { seed: string; set: HistoryAvatarSet; index?: number; variant?: number; className?: string }) {
   const id = `ha-${useId().replace(/:/g, "")}`;
-  const i = index ?? historyAvatarIndex(seed, HISTORY_AVATAR_COUNTS[set]);
+  const i = index === undefined ? historyAvatarIndex(seed, HISTORY_AVATAR_COUNTS[set]) : index % HISTORY_AVATAR_COUNTS[set];
+  const hue = historyAvatarHue(variant);
+  const style = variant === 0 ? undefined : set === "starSketch"
+    ? { color: `hsl(${200 + hue} 38% 45%)` }
+    : { filter: `hue-rotate(${hue}deg)` };
 
   let content: ReactNode;
   switch (set) {
@@ -467,7 +464,7 @@ function AvatarSvg({ seed, set, index, className }: { seed: string; set: History
   }
 
   return (
-    <svg viewBox={VIEW_BOX[set]} aria-hidden="true" focusable="false" className={className}>
+    <svg viewBox={VIEW_BOX[set]} aria-hidden="true" focusable="false" className={className} style={style}>
       {content}
     </svg>
   );

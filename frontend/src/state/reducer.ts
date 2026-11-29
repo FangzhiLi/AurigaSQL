@@ -3,6 +3,7 @@ import { buildNodes } from "../lib/buildNodes";
 import { conversationWorkId } from "../lib/conversationHistory";
 import type { Action, AppState, Conversation } from "./types";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
+import { assignHistoryAvatar } from "../lib/historyAvatar";
 
 function patch(
   state: AppState,
@@ -76,6 +77,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: action.createdAt,
       };
+      Object.assign(conversation, assignHistoryAvatar(state.conversations, conversation));
       return {
         ...state,
         conversations: [conversation, ...state.conversations],
@@ -137,6 +139,10 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: pending?.createdAt ?? action.createdAt,
       };
+      Object.assign(conv, pending ? {
+        historyAvatar: pending.historyAvatar, historyAvatarVariant: pending.historyAvatarVariant,
+        historyAvatarShapes: pending.historyAvatarShapes,
+      } : assignHistoryAvatar(state.conversations, conv));
       if (pending) {
         return {
           ...patch(state, pending.id, () => conv),
@@ -189,6 +195,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: action.createdAt,
       };
+      Object.assign(conv, assignHistoryAvatar(state.conversations, conv));
       return {
         ...state,
         view: "canvas",
