@@ -273,7 +273,7 @@ export function RunningState({ currentStep, title = "Working on your answer" }: 
       <div className="min-w-0 flex-1">
         <p className="shimmer-text text-[14px] font-semibold">{title}</p>
         <p className="mt-0.5 truncate text-[13px] text-muted">
-          {currentStep ? currentStep : "Exploring the database"}
+          {currentStep ? currentStep : "Starting your query"}
         </p>
       </div>
       <span className="flex shrink-0 items-center gap-1">
@@ -306,6 +306,9 @@ export function AgentResultPage(props: {
 }) {
   const conv = props.conversation;
   const result = extractAgentResult(conv);
+  const liveStep = conv.provisional
+    ? conv.source ? "Starting your chat" : "Choosing a database"
+    : result.currentStep ?? "Starting your query";
   const workThreads = props.conversations
     .filter((item) => conversationWorkId(props.conversations, item) === conversationWorkId(props.conversations, conv))
     .sort((a, b) => a.createdAt - b.createdAt);
@@ -839,7 +842,7 @@ export function AgentResultPage(props: {
                                     {group.checkpoints.length === 0 ? (
                                       <div className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[12.5px] text-muted">
                                         <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-accent" />
-                                        <span>Working on this question</span>
+                                        <span>{latest ? liveStep : "Working on this question"}</span>
                                       </div>
                                     ) : (
                                       group.checkpoints.map((cp) => (
@@ -860,6 +863,12 @@ export function AgentResultPage(props: {
                                           <ChevronRight className="h-4 w-4 shrink-0 text-faint" />
                                         </button>
                                       ))
+                                    )}
+                                    {group.checkpoints.length > 0 && latest && processWorking && (
+                                      <div className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[12.5px] text-muted">
+                                        <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-accent" />
+                                        <span>{liveStep}</span>
+                                      </div>
                                     )}
                                   </div>
                                 )}

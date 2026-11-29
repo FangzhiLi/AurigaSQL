@@ -29,7 +29,8 @@ export type AgentEvent =
   | { type: "tool_result"; id?: string; name: string; result: unknown }
   | { type: "clarification_request"; question: string }
   | { type: "clarification_answer"; answer: string }
-  | { type: "runtime_status"; status: "running" | "waiting_user"; phase?: "preparing_result" }
+  | { type: "runtime_status"; status: "running" | "waiting_user"; phase?: "reading_schema" | "waiting_for_model" | "preparing_result" }
+  | { type: "schema_inspection"; id: string; status: "started" | "completed"; schema?: string }
   | { type: "final_answer"; text?: string; sql?: string | null; result?: string | null }
   | { type: "error"; message: string }
   | { type: "done" };
@@ -47,6 +48,12 @@ export function buildTimeline(events: RawAgentEvent[] | undefined | null): Timel
   const bridgedQuestions: string[] = [];
   const bridgedCallIds = new Set<string>();
   for (const e of events) {
+    if (e.type === "schema_inspection") {
+      timeline.push(e.status === "started"
+        ? { kind: "tool_call", name: "get_schema", args: {}, id: e.id }
+        : { kind: "tool_response", name: "get_schema", response: e.schema ?? "", id: e.id });
+      continue;
+    }
     if (e.type === "clarification_request") {
       const lastAsk = [...timeline].reverse().find((item) =>
         item.kind === "tool_call" && (item.name === "ask" || item.name === "ask_user"));

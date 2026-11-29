@@ -24,6 +24,7 @@ class RuntimeProgressTests(unittest.IsolatedAsyncioTestCase):
 
     async def check_progress(self, *, temporary, logging):
         gate = threading.Event()
+        first_response = threading.Event()
 
         class ControlledConnector:
             model_name = "fixture"
@@ -33,6 +34,8 @@ class RuntimeProgressTests(unittest.IsolatedAsyncioTestCase):
 
             def complete(self, messages, tools):
                 self.calls += 1
+                if self.calls == 1 and not first_response.wait(5):
+                    raise TimeoutError("test did not release the first model response")
                 sql = "SELECT COUNT(*) AS n FROM drivers"
                 if self.calls == 4:
                     text = f"```sql\n{sql}\n```"
@@ -72,9 +75,21 @@ class RuntimeProgressTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     for message in ["count", "count again"]:
                         gate.clear()
+                        first_response.clear()
                         turn = asyncio.create_task(runtime.run_turn(task_id="task", message=message))
                         received = []
                         try:
+                            while True:
+                                event = await asyncio.wait_for(queue.get(), 3)
+                                received.append(event)
+                                if event.payload.get("phase") == "waiting_for_model":
+                                    break
+                            self.assertFalse(turn.done())
+                            self.assertFalse(any(event.payload["type"] == "tool_call" for event in received))
+                            inspection = [event.payload for event in received if event.payload["type"] == "schema_inspection"]
+                            self.assertEqual([event["status"] for event in inspection], ["started", "completed"])
+                            self.assertIn("CREATE TABLE drivers", inspection[-1]["schema"])
+                            first_response.set()
                             while True:
                                 event = await asyncio.wait_for(queue.get(), 3)
                                 received.append(event)
@@ -86,6 +101,7 @@ class RuntimeProgressTests(unittest.IsolatedAsyncioTestCase):
                             if temporary or not logging:
                                 self.assertFalse((root / "logs").exists(), "progress must not require writing a trajectory")
                         finally:
+                            first_response.set()
                             gate.set()
                             result = await asyncio.wait_for(turn, 3)
                         while not queue.empty():
@@ -103,6 +119,7 @@ class RuntimeProgressTests(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(result["state"]["task_done"])
                         self.assertIn("2", result["state"]["_freechat_result"])
             finally:
+                first_response.set()
                 gate.set()
                 runtime.event_bus.unsubscribe("task", queue)
                 runtime.cleanup("task")

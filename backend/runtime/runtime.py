@@ -224,6 +224,22 @@ class DbAgentRuntime:
             # so subscribers receive ordered events regardless of file logging.
             loop.call_soon_threadsafe(publish_item, item)
 
+        schema_step_id = f"schema-{len(state.agent_events)}"
+
+        def publish_progress(phase: str, detail: str | None) -> None:
+            if not state.cancelled:
+                if phase in {"reading_schema", "schema_ready"}:
+                    self._publish_event(state, {
+                        "type": "schema_inspection", "id": schema_step_id,
+                        "status": "started" if phase == "reading_schema" else "completed",
+                        **({"schema": detail} if detail is not None else {}),
+                    })
+                else:
+                    self._publish_event(state, {"type": "runtime_status", "status": "running", "phase": phase})
+
+        def on_progress(phase: str, detail: str | None) -> None:
+            loop.call_soon_threadsafe(publish_progress, phase, detail)
+
         try:
             ask_callback = None
             if state.temporary:
@@ -238,7 +254,7 @@ class DbAgentRuntime:
             else:
                 state.ipc_dir = self._ipc_dir_for_task(task_id)
                 ipc_task = asyncio.create_task(self._bridge_ipc_requests(state, stop_aux))
-            output = await asyncio.to_thread(self._run_agent_sync, state, message, ask_callback, on_trajectory_item)
+            output = await asyncio.to_thread(self._run_agent_sync, state, message, ask_callback, on_trajectory_item, on_progress)
             stop_aux.set()
             if ipc_task:
                 await ipc_task
@@ -372,6 +388,7 @@ class DbAgentRuntime:
         self, state: SessionState, message: str,
         ask_callback: Callable[[str], str] | None = None,
         on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
+        on_progress: Callable[[str, str | None], None] | None = None,
     ):
         connector = RegistryLiteLLMConnector(state.model, temporary=True) if state.temporary else RegistryLiteLLMConnector(state.model)
         agent = SQLAgent(
@@ -401,6 +418,7 @@ class DbAgentRuntime:
                 resume_messages=state.trajectory or None,
                 ask_callback=ask_callback,
                 on_trajectory_item=on_trajectory_item,
+                on_progress=on_progress,
                 **kwargs,
             )
 

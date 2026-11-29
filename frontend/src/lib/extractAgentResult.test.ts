@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractAgentResult } from "./extractAgentResult";
-import type { TimelineEvent } from "./buildTimeline";
+import { buildTimeline, type RawAgentEvent, type TimelineEvent } from "./buildTimeline";
 import type { Conversation } from "../state/types";
 
 function conv(timeline: TimelineEvent[], title = "q"): Conversation {
@@ -84,6 +84,20 @@ describe("extractAgentResult", () => {
       { kind: "tool_response", name: "validate_sqlite_query", response: "ok" },
       { kind: "user_msg", text: "next question" },
     ])).currentStep).toBeNull();
+  });
+
+  it("reports the initial model wait and replaces it as soon as a real tool starts", () => {
+    const rawEvents: RawAgentEvent[] = [
+      { type: "schema_inspection", id: "schema", status: "started" },
+      { type: "schema_inspection", id: "schema", status: "completed", schema: "CREATE TABLE schools (Zip TEXT)" },
+      { type: "runtime_status", status: "running", phase: "waiting_for_model" },
+    ];
+    const state = () => ({ ...conv(buildTimeline(rawEvents)), rawEvents });
+    expect(extractAgentResult(state()).currentStep).toBe("Waiting for model response");
+    rawEvents.push({ type: "tool_call", name: "run_sqlite_readonly", args: { sql: "SELECT Zip FROM schools" } });
+    expect(extractAgentResult(state()).currentStep).toBe("Running SQL");
+    rawEvents.push({ type: "tool_result", name: "run_sqlite_readonly", result: TABLE });
+    expect(extractAgentResult(state()).currentStep).toBe("Reviewing query results");
   });
 
   it("strips the [SYSTEM NOTE: Remaining budget …] hint from the result", () => {

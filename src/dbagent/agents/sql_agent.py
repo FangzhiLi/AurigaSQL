@@ -52,6 +52,7 @@ class SQLAgent:
         ipc_dir: str | None = None,
         ask_callback: Callable[[str], str] | None = None,
         on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
+        on_progress: Callable[[str, str | None], None] | None = None,
     ) -> AgentRunOutput:
         tool_handler_map = build_tool_handler_map()
         # Product interaction tools are optional: knowledge appears only when a
@@ -74,6 +75,7 @@ class SQLAgent:
         system_prompt = self._build_system_prompt(
             db_type=db_type,
             db_path=db_path,
+            on_progress=on_progress,
         )
         trajectory_path = str(log_dir / "trajectory.json") if log_dir else None
         llm_responses_path = str(log_dir / "llm_responses.jsonl") if log_dir else None
@@ -99,6 +101,8 @@ class SQLAgent:
             turn += 1
             logger.info("llm_call_started task_id=%s turn=%d model=%s message_count=%d tool_count=%d", task_id, turn, self.connector.model_name, len(trajectory), len(tools))
             llm_t0 = time.monotonic()
+            if on_progress:
+                on_progress("waiting_for_model", None)
             response = self.connector.complete(
                 messages=trajectory,
                 tools=tools,
@@ -195,7 +199,16 @@ class SQLAgent:
         self,
         db_type: DBType,
         db_path: str | None,
+        on_progress: Callable[[str, str | None], None] | None = None,
     ) -> str:
+        def inspect_schema(reader: Callable[[str], str], path: str) -> str:
+            if on_progress:
+                on_progress("reading_schema", None)
+            schema = reader(path)
+            if on_progress:
+                on_progress("schema_ready", schema)
+            return schema
+
         base = (
             "You are a SQL agent. "
             "You have access to SQL tools for schema inspection, sampling, read-only queries, EXPLAIN plans, and SQL validation. "
@@ -222,7 +235,7 @@ class SQLAgent:
                 "The final answer must contain only one SQL query in a single fenced code block like ```sql ... ```, with no explanation before or after it. "
             )
             if db_path:
-                base += f"\n\nDatabase schema:\n{list_sqlite_tables(db_path)}"
+                base += f"\n\nDatabase schema:\n{inspect_schema(list_sqlite_tables, db_path)}"
         elif db_type == DBType.DUCKDB:
             base += (
                 "Before giving the final answer for a DuckDB task, always validate the final SQL with the validate_duckdb_query tool. "
@@ -230,7 +243,7 @@ class SQLAgent:
                 "The final answer must contain only one SQL query in a single fenced code block like ```sql ... ```, with no explanation before or after it. "
             )
             if db_path:
-                base += f"\n\nDatabase schema:\n{list_duckdb_tables(db_path)}"
+                base += f"\n\nDatabase schema:\n{inspect_schema(list_duckdb_tables, db_path)}"
         elif db_type == DBType.POSTGRES:
             base += (
                 "For a PostgreSQL task, test your query before finalizing it: run it with run_postgres_readonly to confirm the results look "

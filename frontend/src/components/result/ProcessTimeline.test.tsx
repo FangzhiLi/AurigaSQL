@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildCheckpoints } from "./ProcessTimeline";
-import type { TimelineEvent } from "../../lib/buildTimeline";
+import { buildTimeline, type TimelineEvent } from "../../lib/buildTimeline";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AgentResultPage } from "./AgentResultPage";
 import type { Conversation } from "../../state/types";
+
+vi.mock("../../api/bff", () => ({ bff: {} }));
 
 function conv(timeline: TimelineEvent[]): Conversation {
   return {
@@ -26,6 +30,35 @@ function conv(timeline: TimelineEvent[]): Conversation {
 }
 
 describe("buildCheckpoints", () => {
+  it("keeps the actual prompt schema inspection ahead of SQL calls in completed Steps", () => {
+    const timeline = buildTimeline([
+      { type: "schema_inspection", id: "schema", status: "started" },
+      { type: "schema_inspection", id: "schema", status: "completed", schema: "CREATE TABLE schools (Zip TEXT)" },
+      { type: "runtime_status", status: "running", phase: "waiting_for_model" },
+      { type: "tool_call", name: "run_sqlite_readonly", args: { sql: "SELECT Zip FROM schools" } },
+      { type: "tool_result", name: "run_sqlite_readonly", result: "Zip\n93726" },
+      { type: "done" },
+    ]);
+    expect(buildCheckpoints(conv(timeline)).map((checkpoint) => checkpoint.label))
+      .toEqual(["Inspect database schema", "Run SQL"]);
+  });
+
+  it("renders explicit database matching and initial model-wait states", () => {
+    const callbacks = {
+      onShowProcess() {}, onNewFlow() {}, onOpen() {}, onDeleteConversation() {}, onAnswer() {},
+      onFollowUp: async () => {}, onConfirmStartupSource() {}, onStop() {},
+    };
+    const pending = { ...conv([]), provisional: true, status: "starting" as const };
+    const choosing = renderToStaticMarkup(<AgentResultPage {...callbacks} conversation={pending} conversations={[pending]} />);
+    expect(choosing).toContain("Choosing a database");
+    expect(choosing).not.toContain("Working on this question");
+    const waiting = { ...conv([]), status: "active" as const, rawEvents: [
+      { type: "runtime_status" as const, status: "running" as const, phase: "waiting_for_model" as const },
+    ] };
+    const model = renderToStaticMarkup(<AgentResultPage {...callbacks} conversation={waiting} conversations={[waiting]} />);
+    expect(model).toContain("Waiting for model response");
+    expect(model).not.toContain("Exploring the database");
+  });
   it("keeps a result-page details checkpoint when only SQL output remains visible", () => {
     const checkpoints = buildCheckpoints(
       conv([

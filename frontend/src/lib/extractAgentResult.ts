@@ -103,14 +103,21 @@ export function extractAgentResult(conv: Conversation): AgentResult {
   const processNodes = nodes.filter((n) => n.kind === "thinking" || n.kind === "tool");
   const currentNodes = nodes.slice(nodes.findLastIndex((node) => node.kind === "question") + 1);
   const lastProcess = currentNodes.filter((node) => node.kind === "thinking" || node.kind === "tool").at(-1) ?? null;
-  const latestStatus = [...conv.rawEvents].reverse().find((event) => event.type === "runtime_status" || event.type === "user_message");
-  const preparingResult = latestStatus?.type === "runtime_status" && latestStatus.phase === "preparing_result";
+  const latestActivity = [...conv.rawEvents].reverse().find((event) =>
+    event.type === "runtime_status" || event.type === "user_message" || event.type === "tool_call" ||
+    event.type === "tool_result" || event.type === "assistant_text" || event.type === "adk_event" || event.type === "schema_inspection");
+  const phase = latestActivity?.type === "runtime_status" ? latestActivity.phase : undefined;
+  const phaseLabels = {
+    reading_schema: "Reading the schema",
+    waiting_for_model: "Waiting for model response",
+    preparing_result: "Preparing results",
+  };
 
   return {
     answerText: lastText?.body ?? null,
     sql: sql && sql.trim() ? sql : null,
     result: result && result.trim() ? result : null,
     steps: processNodes.length,
-    currentStep: preparingResult ? "Preparing results" : lastProcess ? describeStep(lastProcess) : null,
+    currentStep: phase ? phaseLabels[phase] : lastProcess ? describeStep(lastProcess) : null,
   };
 }
