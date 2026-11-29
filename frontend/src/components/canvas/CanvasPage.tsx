@@ -16,7 +16,7 @@ import {
   type NodeMouseHandler,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
+import { ChevronsDown, ChevronsUp, Clock3, Database, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, Unplug } from "lucide-react";
 import { CanvasRail } from "./CanvasRail";
 import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
@@ -1633,19 +1633,6 @@ function CanvasInner(props: {
               <div className="flex items-center">
                 <button
                   type="button"
-                  aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-                  title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
-                  onClick={toggleAllCardsExpanded}
-                  className={toolbarIconButton(props.embedded)}
-                >
-                  {allCardsExpanded ? (
-                    <FoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
-                  ) : (
-                    <UnfoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
-                  )}
-                </button>
-                <button
-                  type="button"
                   aria-label="Fit view"
                   title="Fit view"
                   onClick={resetThreadLayout}
@@ -1658,6 +1645,19 @@ function CanvasInner(props: {
                   embedded={props.embedded}
                   onChange={(percent) => void rf.zoomTo(percent / 100, { duration: 180 })}
                 />
+                <button
+                  type="button"
+                  aria-label={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  title={allCardsExpanded ? "Collapse all cards" : "Expand all cards"}
+                  onClick={toggleAllCardsExpanded}
+                  className={toolbarIconButton(props.embedded)}
+                >
+                  {allCardsExpanded ? (
+                    <ChevronsUp className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  ) : (
+                    <ChevronsDown className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                  )}
+                </button>
               </div>
               <ToolbarDivider embedded={props.embedded} />
               <button
