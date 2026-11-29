@@ -238,14 +238,36 @@ class ProbeTests(unittest.TestCase):
         self.assertIsNone(out["models"][0]["tools"])
 
     def test_cloud_key_is_stripped_and_not_logged(self):
+        class _Capture(logging.Handler):
+            def __init__(self):
+                super().__init__(logging.DEBUG)
+                self.messages = []
+
+            def emit(self, record):
+                self.messages.append(record.getMessage())
+
+        root = logging.getLogger()
+        handler = _Capture()
+        old_level = root.level
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
         calls = []
-        with self.assertLogs("shared.ollama", level="DEBUG") as logs:
-            logging.getLogger("shared.ollama").debug("start")
-            self._probe({("GET", "/api/tags"): OSError("boom")}, calls, api_base="https://ollama.com", api_key="  k-123\n")
-            self._probe({("GET", "/api/tags"): _tags("m")}, calls, api_base="https://ollama.com", api_key="  k-123\n")
+        try:
+            outs = [
+                self._probe({("GET", "/api/tags"): OSError("boom")}, calls, api_base="https://ollama.com", api_key="  k-123\n"),
+                self._probe({("GET", "/api/tags"): OSError("denied for key k-123")}, calls, api_base="https://ollama.com", api_key="  k-123\n"),
+                self._probe({("GET", "/api/version"): TimeoutError("Bearer k-123 timed out")}, calls, api_base="http://gpu:11434", api_key="  k-123\n"),
+                self._probe({("GET", "/api/tags"): _tags("m")}, calls, api_base="https://ollama.com", api_key="  k-123\n"),
+            ]
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(old_level)
         self.assertEqual(calls[0]["headers"]["Authorization"], "Bearer k-123")
-        for record in logs.records:
-            self.assertNotIn("k-123", record.getMessage())
+        for out in outs:
+            self.assertNotIn("k-123", out["detail"])
+            self.assertNotIn("k-123", out["message"])
+        for message in handler.messages:
+            self.assertNotIn("k-123", message)
 
     def test_local_key_sent_as_bearer(self):
         calls = []

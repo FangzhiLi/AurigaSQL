@@ -201,6 +201,10 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     result = {"reachable": False, "version": "", "models": [], "message": "", "detail": ""}
 
+    def scrub(exc: BaseException) -> str:
+        text = str(exc)
+        return text.replace(key, "[redacted]") if key else text
+
     def remaining() -> float:
         return max(0.05, deadline_s - (time.monotonic() - started))
 
@@ -212,7 +216,7 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
             status, payload = _http_json("GET", f"{OLLAMA_CLOUD_BASE}/api/tags", None, headers, min(3, remaining()))
         except (TimeoutError, OSError) as exc:
             result["message"] = "Could not reach ollama.com. Check your network connection."
-            result["detail"] = str(exc)
+            result["detail"] = scrub(exc)
             return result
         if status in (401, 403):
             result["message"] = "Ollama rejected the API key. Check that it is copied in full and still active."
@@ -230,7 +234,7 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
         status, payload = _http_json("GET", f"{base}/api/version", None, headers, min(2, remaining()))
     except (TimeoutError, OSError) as exc:
         result["message"] = unreachable
-        result["detail"] = str(exc)
+        result["detail"] = scrub(exc)
         return result
     if status != 200:
         result["message"] = unreachable
@@ -246,7 +250,7 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
             raise OSError(f"HTTP {status}")
     except (TimeoutError, OSError) as exc:
         result["message"] = "Ollama is running, but its model list could not be read. Check again in a moment."
-        result["detail"] = str(exc)
+        result["detail"] = scrub(exc)
         return result
     items = _tag_items(payload)
     if not items:
