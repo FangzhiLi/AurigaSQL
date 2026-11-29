@@ -35,6 +35,14 @@ describe("connection errors", () => {
     expect(text).toBe('Ollama is running, but qwen3:1.7b is not downloaded yet. Run "ollama pull qwen3:1.7b" in Terminal, then try again.');
   });
 
+  it("shows Ollama Cloud's key rejection unchanged", () => {
+    // The Cloud model probe lists models for any key; this draft-test message is where a bad key surfaces.
+    const msg = "Ollama rejected the API key. Check that it is copied in full and still active.";
+    expect(
+      formatConnectionError("ollama", "ollama_chat/glm-5.2", msg, "litellm.AuthenticationError: unauthorized", "https://ollama.com"),
+    ).toBe(msg);
+  });
+
   it("Ollama hints only for the local default base", () => {
     const msg = "Could not reach the model.";
     expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "https://ollama.com")).toBe(msg);

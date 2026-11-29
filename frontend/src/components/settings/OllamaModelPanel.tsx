@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CircleCheck,
   Copy,
   Download,
   Info,
@@ -417,9 +416,9 @@ export function OllamaModelPanel(props: {
               Checking key…
             </span>
           ) : resultIsForKey && result.reachable ? (
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-success">
-              <CircleCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              Key accepted · {plural(result.models.length, "model")} available
+            // ollama.com lists models for any key, so this must not claim the key works; Connect checks it.
+            <span className="text-[12px] text-muted">
+              {plural(result.models.length, "model")} available on Ollama Cloud. Your key is checked when you connect.
             </span>
           ) : resultIsForKey && result.message ? (
             <>
