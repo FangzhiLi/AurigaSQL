@@ -16,6 +16,11 @@ class OllamaAddressTests(unittest.TestCase):
             self.assertEqual(normalize_ollama_base(url), "http://localhost:11434", url)
         self.assertEqual(normalize_ollama_base("http://gpu-box:11434/api"), "http://gpu-box:11434")
 
+    def test_normalize_adds_missing_scheme(self):
+        self.assertEqual(normalize_ollama_base("gpu-box:11434"), "http://gpu-box:11434")
+        self.assertEqual(normalize_ollama_base("localhost:11434"), "http://localhost:11434")
+        self.assertEqual(normalize_ollama_base("https://gpu-box:11434"), "https://gpu-box:11434")
+
     def test_cloud_detection(self):
         for url in ("https://ollama.com", "https://ollama.com/", "https://www.ollama.com/api"):
             self.assertTrue(is_ollama_cloud(url), url)
@@ -294,6 +299,158 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(out, {"reachable": True, "models": []})
         self.assertIsNot(seen["thread"], threading.main_thread())
         self.assertEqual(seen["args"], ("", ""))
+
+
+class KeyStaysWithAddressTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from shared import llm_profile_store
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name, value in (("CONFIG_DIR", root), ("PROFILE_PATH", root / "p.json"), ("LOCK_PATH", root / "p.lock")):
+            patcher = patch.object(llm_profile_store, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.store = llm_profile_store
+
+    def _ollama(self, base="http://127.0.0.1:11434", key="k", model="ollama_chat/qwen3:8b"):
+        return self.store.create_profile(
+            label="o", provider="ollama", model=model, api_key=key, api_base=base, enabled=True
+        )
+
+    def test_reuses_key_only_for_same_base(self):
+        from shared.ollama import reusable_saved_key
+        p = self._ollama()
+        self.assertEqual(reusable_saved_key(p, "ollama", "http://localhost:11434/"), "k")
+        self.assertEqual(reusable_saved_key(p, "ollama", "http://gpu-box:11434"), "")
+        self.assertEqual(reusable_saved_key(p, "openai", "http://localhost:11434"), "")
+        self.assertEqual(reusable_saved_key(None, "ollama", "http://localhost:11434"), "")
+
+    def test_draft_test_does_not_send_saved_key_to_new_base(self):
+        import asyncio
+        from unittest.mock import patch
+        from api import handlers
+        from api.schemas import LlmConfigDraftTestRequest
+        p = self._ollama()
+        seen = {}
+
+        def fake(provider, model, key, base):
+            seen["key"] = key
+            return True, "ok", "", False
+
+        with patch("api.handlers._test_profile_connection", fake):
+            asyncio.run(handlers.test_llm_config_draft(LlmConfigDraftTestRequest(
+                provider="ollama", profile_id=p.id, model="ollama_chat/qwen3:8b", api_base="http://gpu-box:11434")))
+            self.assertEqual(seen["key"], "")
+            asyncio.run(handlers.test_llm_config_draft(LlmConfigDraftTestRequest(
+                provider="ollama", profile_id=p.id, model="ollama_chat/qwen3:8b", api_base="http://localhost:11434")))
+            self.assertEqual(seen["key"], "k")
+
+    def test_update_clears_key_when_base_changes_for_ollama(self):
+        import asyncio
+        from fastapi import HTTPException
+        from api import handlers
+        from api.schemas import LlmConfigUpdateRequest
+        p = self._ollama()
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(api_base="https://ollama.com")))
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.detail, "api_key is required for Ollama Cloud")
+        asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(api_base="http://gpu-box:11434")))
+        self.assertEqual(self.store.get_user_profile(p.id).api_key, "")
+        asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(api_base="https://ollama.com", api_key="new")))
+        self.assertEqual(self.store.get_user_profile(p.id).api_key, "new")
+
+    def test_update_same_base_keeps_key_and_empty_clears(self):
+        import asyncio
+        from api import handlers
+        from api.schemas import LlmConfigUpdateRequest
+        p = self._ollama()
+        asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(label="renamed", api_base="http://localhost:11434/")))
+        self.assertEqual(self.store.get_user_profile(p.id).api_key, "k")
+        asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(api_key="")))
+        self.assertEqual(self.store.get_user_profile(p.id).api_key, "")
+
+    def test_other_providers_still_reuse_key(self):
+        import asyncio
+        from unittest.mock import patch
+        from api import handlers
+        from api.schemas import LlmConfigDraftTestRequest
+        p = self.store.create_profile(
+            label="x", provider="zai", model="openai/glm", api_key="zk", api_base="https://a.example", enabled=True)
+        seen = {}
+
+        def fake(provider, model, key, base):
+            seen["key"] = key
+            return True, "ok", "", False
+
+        with patch("api.handlers._test_profile_connection", fake):
+            asyncio.run(handlers.test_llm_config_draft(LlmConfigDraftTestRequest(
+                provider="zai", profile_id=p.id, model="openai/glm", api_base="https://b.example")))
+        self.assertEqual(seen["key"], "zk")
+
+    def test_probe_endpoint_reuses_key_only_for_same_base(self):
+        import asyncio
+        from unittest.mock import patch
+        from api import handlers
+        from api.schemas import OllamaModelsRequest
+        p = self._ollama()
+        seen = []
+
+        def fake(api_base, api_key="", **kw):
+            seen.append(api_key)
+            return {"reachable": True, "models": []}
+
+        with patch("api.handlers.probe_ollama", fake):
+            for base, key, expected in (
+                ("http://localhost:11434/", None, "k"),
+                ("http://gpu-box:11434", None, ""),
+                ("http://gpu-box:11434", "****", ""),
+                ("http://gpu-box:11434", "typed", "typed"),
+            ):
+                asyncio.run(handlers.ollama_models(OllamaModelsRequest(api_base=base, api_key=key, profile_id=p.id)))
+                self.assertEqual(seen[-1], expected, (base, key))
+
+    def test_cloud_profile_requires_key(self):
+        from fastapi import HTTPException
+        from api import handlers
+        with self.assertRaises(HTTPException) as ctx:
+            handlers._validate_profile_payload("ollama", "ollama_chat/gpt-oss:120b", "", "https://ollama.com")
+        self.assertEqual(ctx.exception.detail, "api_key is required for Ollama Cloud")
+        handlers._validate_profile_payload("ollama", "ollama_chat/gpt-oss:120b", "key", "https://ollama.com")
+        handlers._validate_profile_payload("ollama", "ollama_chat/qwen3:8b", "", "http://localhost:11434")
+
+    def test_cloud_profile_without_key_unavailable(self):
+        from shared.model_registry import catalog_payload
+        cloud = self._ollama(base="https://ollama.com", key="")
+        local = self._ollama(base="http://localhost:11434", key="")
+        views = {v.id: v.available for v in self.store.list_user_profile_views()}
+        self.assertFalse(views[cloud.id])
+        self.assertTrue(views[local.id])
+        catalog = {m["id"]: m for m in catalog_payload()["models"]}
+        self.assertFalse(catalog[cloud.id]["available"])
+        self.assertTrue(catalog[local.id]["available"])
+
+    def test_create_returns_created_id(self):
+        import asyncio
+        from api import handlers
+        from api.schemas import LlmConfigCreateRequest
+        out = asyncio.run(handlers.create_llm_config(LlmConfigCreateRequest(
+            label="L", provider="ollama", model="ollama_chat/qwen3:8b", api_base="http://localhost:11434")))
+        ids = [p["id"] for p in out["profiles"]]
+        self.assertIn(out["created_id"], ids)
+        self.assertNotIn("created_id", asyncio.run(handlers.llm_configs()))
+
+    def test_user_qwen3_profile_keeps_its_label(self):
+        from shared.model_registry import catalog_payload
+        p = self.store.create_profile(
+            label="Qwen3 1.7B", provider="ollama", model="ollama_chat/qwen3:1.7b",
+            api_key="", api_base="http://localhost:11434", enabled=True)
+        models = {m["id"]: m for m in catalog_payload()["models"]}
+        self.assertEqual(models[p.id]["label"], "Qwen3 1.7B")
 
 
 if __name__ == "__main__":

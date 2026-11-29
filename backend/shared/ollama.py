@@ -32,6 +32,8 @@ OLLAMA_TOOL_PROBE = {
 
 def _clean(url: str) -> str:
     url = (url or "").strip().lower().rstrip("/")
+    if url and "://" not in url:
+        url = "http://" + url
     if url.endswith("/api"):
         url = url[: -len("/api")]
     return url.rstrip("/")
@@ -55,6 +57,17 @@ def normalize_ollama_base(url: str) -> str:
     except ValueError:
         pass
     return url
+
+
+def reusable_saved_key(profile: Any, provider: str, api_base: str) -> str:
+    """The profile's saved key, but only for the address it was saved with. Ollama profiles only."""
+    if (
+        profile is not None
+        and profile.provider == provider
+        and normalize_ollama_base(profile.api_base) == normalize_ollama_base(api_base)
+    ):
+        return profile.api_key
+    return ""
 
 
 def is_ollama_cloud(url: str) -> bool:

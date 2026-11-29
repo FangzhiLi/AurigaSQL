@@ -43,7 +43,7 @@ from shared.llm_profile_store import (
     set_default_profile,
     update_profile,
 )
-from shared.ollama import probe_ollama
+from shared.ollama import is_ollama_cloud, probe_ollama, reusable_saved_key
 from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
 from data.connections.user import (
     IMPORTED_DATABASES_DIR,
@@ -819,14 +819,6 @@ def _read_demo_questions() -> list[dict[str, Any]]:
     return [item for item in payload if isinstance(item, dict)]
 
 
-def _profile_available(provider: str, api_key: str, api_base: str, enabled: bool) -> bool:
-    if not enabled:
-        return False
-    if provider in {"ollama", "other"} and api_base.strip():
-        return bool(api_base.strip())
-    return bool(api_key.strip())
-
-
 def _serialize_llm_configs() -> dict:
     profiles = []
     for spec in all_specs():
@@ -874,6 +866,8 @@ def _validate_profile_payload(
         raise HTTPException(400, "xAI models must start with xai/")
     if provider == "ollama" and not model.startswith("ollama_chat/"):
         raise HTTPException(400, "Ollama models must start with ollama_chat/")
+    if provider == "ollama" and is_ollama_cloud(api_base) and not api_key:
+        raise HTTPException(400, "api_key is required for Ollama Cloud")
     if provider != "ollama" and provider != "other" and not api_key:
         raise HTTPException(400, "api_key is required")
     if provider in {"zai", "minimax", "xai", "kimi", "ollama"} and not api_base:
@@ -996,7 +990,7 @@ async def create_llm_config(req: LlmConfigCreateRequest):
     )
     if req.set_default:
         set_default_profile(profile.id)
-    return _serialize_llm_configs()
+    return {**_serialize_llm_configs(), "created_id": profile.id}
 
 
 async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
@@ -1005,15 +999,25 @@ async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
         raise HTTPException(404, "Profile not found or is read-only")
 
     model = req.model if req.model is not None else existing.model
-    api_key = existing.api_key if req.api_key is None or req.api_key in MASK_SENTINELS else req.api_key
     api_base = req.api_base if req.api_base is not None else existing.api_base
+    store_key = req.api_key
+    if existing.provider == "ollama":
+        # A saved key stays only with the address it was saved with.
+        if req.api_key is None or req.api_key in MASK_SENTINELS:
+            api_key = reusable_saved_key(existing, "ollama", api_base)
+            if not api_key:
+                store_key = ""
+        else:
+            api_key = req.api_key
+    else:
+        api_key = existing.api_key if req.api_key is None or req.api_key in MASK_SENTINELS else req.api_key
     _validate_profile_payload(existing.provider, model, api_key, api_base)
     try:
         update_profile(
             profile_id,
             label=req.label,
             model=req.model,
-            api_key=req.api_key,
+            api_key=store_key,
             api_base=req.api_base,
             enabled=req.enabled,
         )
@@ -1047,7 +1051,12 @@ async def set_llm_default(req: SetDefaultRequest):
 
 
 async def ollama_models(req: OllamaModelsRequest) -> dict:
-    return await asyncio.to_thread(probe_ollama, req.api_base, req.api_key or "")
+    if req.api_key and req.api_key not in MASK_SENTINELS:
+        api_key = req.api_key
+    else:
+        profile = get_user_profile(req.profile_id) if req.profile_id else None
+        api_key = reusable_saved_key(profile, "ollama", req.api_base)
+    return await asyncio.to_thread(probe_ollama, req.api_base, api_key)
 
 
 async def test_llm_config(profile_id: str):
@@ -1078,8 +1087,13 @@ async def test_llm_config(profile_id: str):
 async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     profile = get_user_profile(req.profile_id) if req.profile_id else None
     model = req.model if req.model is not None else (profile.model if profile else "")
-    api_key = req.api_key if req.api_key not in (None, "", *MASK_SENTINELS) else (profile.api_key if profile else "")
     api_base = req.api_base if req.api_base is not None else (profile.api_base if profile else "")
+    if req.api_key not in (None, "", *MASK_SENTINELS):
+        api_key = req.api_key
+    elif req.provider == "ollama":
+        api_key = reusable_saved_key(profile, "ollama", api_base)
+    else:
+        api_key = profile.api_key if profile else ""
     _validate_profile_payload(req.provider, model, api_key, api_base)
     ok, message, detail, timed_out = await asyncio.to_thread(
         _test_profile_connection,

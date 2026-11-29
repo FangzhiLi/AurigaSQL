@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Literal, Optional
 
+from shared.ollama import is_ollama_cloud
 from shared.llm_profile_store import default_model_id_from_store, list_user_profiles
 
 ProviderName = Literal["openai", "gemini", "zai", "anthropic", "minimax", "xai", "kimi", "ollama", "other"]
@@ -62,7 +63,6 @@ MODEL_DISPLAY_NAMES = {
     "openai/kimi-k3.1-pro": "Kimi K3.1 Pro",
     "openai/kimi-k3.1-pro-highspeed": "Kimi K3.1 Pro Highspeed",
     "openai/kimi-k3": "Kimi K3",
-    "ollama_chat/qwen3:1.7b": "Local Model · Qwen3 1.7B",
     "openai/Qwen3-1.7B-Q4_K_M": "Local Model · Qwen3 1.7B",
 }
 
@@ -90,7 +90,12 @@ def _build_user_specs() -> List[ModelSpec]:
     for profile in list_user_profiles():
         api_key = profile.api_key.strip()
         api_base = profile.api_base.strip()
-        available = bool(api_base) if profile.provider in {"ollama", "other"} else bool(api_key)
+        if profile.provider == "ollama":
+            available = bool(api_base) and (bool(api_key) or not is_ollama_cloud(api_base))
+        elif profile.provider == "other":
+            available = bool(api_base)
+        else:
+            available = bool(api_key)
         specs.append(
             ModelSpec(
                 id=profile.id,

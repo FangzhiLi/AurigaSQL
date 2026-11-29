@@ -13,6 +13,7 @@ from typing import Iterator, List, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError
 
 from shared.config import CONFIG_DIR
+from shared.ollama import is_ollama_cloud
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,12 @@ def list_user_profiles() -> List[StoredProfile]:
     return load_profile_file().profiles
 
 
+def _default_available(profile: StoredProfile) -> bool:
+    if profile.provider == "ollama":
+        return bool(profile.api_base) and (bool(profile.api_key) or not is_ollama_cloud(profile.api_base))
+    return bool(profile.api_key) or (profile.provider == "other" and bool(profile.api_base))
+
+
 def list_user_profile_views(availability_by_id: Optional[dict[str, bool]] = None) -> List[ProfileView]:
     availability_by_id = availability_by_id or {}
     return [
@@ -151,10 +158,7 @@ def list_user_profile_views(availability_by_id: Optional[dict[str, bool]] = None
             model=profile.model,
             api_base=profile.api_base,
             enabled=profile.enabled,
-            available=availability_by_id.get(
-                profile.id,
-                bool(profile.api_key) or (profile.provider in {"ollama", "other"} and bool(profile.api_base)),
-            ),
+            available=availability_by_id.get(profile.id, _default_available(profile)),
             source=profile.source,
             read_only=False,
             api_key_masked=mask_api_key(profile.api_key),
