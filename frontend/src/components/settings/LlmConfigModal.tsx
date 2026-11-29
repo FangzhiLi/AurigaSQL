@@ -8,12 +8,14 @@ import {
   CUSTOM_MODEL_VALUE,
   LOCAL_DEMO_MODEL,
   MODEL_OPTIONS,
+  displayLabelForProfile,
   formatConnectionError,
+  optionLabelByValue,
   type ModelOption,
   type ProviderId,
 } from "./llmModelOptions";
 import { OllamaModelPanel, initialOllamaValue, saveOllamaProfile, type OllamaPanelValue } from "./OllamaModelPanel";
-import { ollamaModelName, ollamaProfileLabel } from "./ollama";
+import { initialOllamaLabelInput, modeForBase, ollamaModelName, ollamaProfileLabel } from "./ollama";
 
 const NEW_ID = "__new__";
 const SCROLLBAR =
@@ -98,21 +100,6 @@ function optionFor(provider: ProviderId, model: string): ModelOption {
     MODEL_OPTIONS[provider].find((option) => option.custom) ??
     MODEL_OPTIONS[provider][0]
   );
-}
-
-function optionLabelByValue(model: string): string {
-  for (const provider of Object.values(MODEL_OPTIONS)) {
-    const match = provider.find((option) => option.value === model);
-    if (match) return match.label;
-  }
-  return model;
-}
-
-function displayLabelForProfile(profile: LlmProfile): string {
-  // Ollama models are not in a preset list, so the saved label is the readable name.
-  if (profile.provider === "ollama") return profile.label;
-  const mapped = optionLabelByValue(profile.model);
-  return mapped || profile.label;
 }
 
 function resolvedModelForForm(form: FormState): string {
@@ -274,7 +261,10 @@ export function LlmConfigModal(props: {
     const fallback = optionFor(provider, selectedProfile.model);
     setForm({
       provider,
-      profileLabel: selectedProfile.label,
+      profileLabel:
+        provider === "ollama"
+          ? initialOllamaLabelInput(selectedProfile.label, ollamaModelName(selectedProfile.model), modeForBase(selectedProfile.api_base))
+          : selectedProfile.label,
       model: fallback.custom ? fallback.value : selectedProfile.model,
       customModel: fallback.custom ? selectedProfile.model : "",
       apiKey: "",

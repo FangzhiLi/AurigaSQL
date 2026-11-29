@@ -11,6 +11,7 @@ import {
   modeForBase,
   OLLAMA_LOCAL_TEST_TIMEOUT_MS,
   normalizeOllamaBase,
+  initialOllamaLabelInput,
   ollamaModelName,
   ollamaProfileLabel,
   ollamaSaveNeedsTest,
@@ -265,11 +266,12 @@ describe("planOllamaSave", () => {
     expect(planOllamaSave({ ...local, apiKey: "secret" }, saved).runTest).toBe(true);
   });
 
-  it("edit: an untouched auto label follows a model change, a custom one stays", () => {
+  it("edit: a typed label is always saved verbatim, an empty one gives the live auto label", () => {
     const saved = { model: "ollama_chat/qwen3:8b", api_base: "http://localhost:11434" };
-    expect(planOllamaSave({ ...local, model: "ollama_chat/qwen3:4b", typedLabel: "Qwen3 8B" }, saved).label).toBe("Qwen3 4B");
-    expect(planOllamaSave({ ...cloud, typedLabel: "Qwen3 8B" }, saved).label).toBe("Glm 5.2 (Cloud)");
+    expect(planOllamaSave({ ...local, model: "ollama_chat/qwen3:4b", typedLabel: "Qwen3 8B" }, saved).label).toBe("Qwen3 8B");
     expect(planOllamaSave({ ...local, model: "ollama_chat/qwen3:4b", typedLabel: "Work" }, saved).label).toBe("Work");
+    expect(planOllamaSave({ ...local, model: "ollama_chat/qwen3:4b", typedLabel: "  " }, saved).label).toBe("Qwen3 4B");
+    expect(planOllamaSave({ ...cloud, typedLabel: "" }, saved).label).toBe("Glm 5.2 (Cloud)");
   });
 
   it("edit: Cloud to local clears the saved key, otherwise only a typed key is sent", () => {
@@ -284,5 +286,18 @@ describe("planOllamaSave", () => {
 
   it("trims a pasted key for the create and the test", () => {
     expect(planOllamaSave({ ...cloud, apiKey: "  abc \n" }, null).apiKey).toBe("abc");
+  });
+});
+
+describe("initialOllamaLabelInput", () => {
+  it("empties a saved label that is just the automatic one, so the placeholder shows the live label", () => {
+    expect(initialOllamaLabelInput("Qwen3 8B", "qwen3:8b", "local")).toBe("");
+    expect(initialOllamaLabelInput("Glm 5.2 (Cloud)", "glm-5.2", "cloud")).toBe("");
+  });
+  it("keeps a customised label", () => {
+    expect(initialOllamaLabelInput("Work Qwen", "qwen3:8b", "local")).toBe("Work Qwen");
+    // The local auto label is a custom name for a Cloud profile, and the other way round.
+    expect(initialOllamaLabelInput("Glm 5.2", "glm-5.2", "cloud")).toBe("Glm 5.2");
+    expect(initialOllamaLabelInput("Qwen3 8B (Cloud)", "qwen3:8b", "local")).toBe("Qwen3 8B (Cloud)");
   });
 });

@@ -413,7 +413,7 @@ export function OllamaModelPanel(props: {
           {checking ? (
             <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Checking key…
+              Loading models…
             </span>
           ) : resultIsForKey && result.reachable ? (
             // ollama.com lists models for any key, so this must not claim the key works; Connect checks it.

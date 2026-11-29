@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MODEL_OPTIONS, formatConnectionError } from "./llmModelOptions";
+import type { LlmProfile } from "../../api/bff";
+import { MODEL_OPTIONS, displayLabelForProfile, formatConnectionError } from "./llmModelOptions";
 
 describe("xAI presets", () => {
   it("point at the versioned API path", () => {
@@ -48,5 +49,33 @@ describe("connection errors", () => {
     expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "https://ollama.com")).toBe(msg);
     expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "http://192.168.1.5:11434")).toBe(msg);
     expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "http://127.0.0.1:11434/")).toContain("Start Ollama");
+  });
+});
+
+describe("displayLabelForProfile", () => {
+  const profile = (provider: string, model: string, label: string): LlmProfile => ({
+    id: "p",
+    label,
+    provider,
+    model,
+    api_base: "",
+    enabled: true,
+    available: true,
+    source: "user",
+    read_only: false,
+    api_key_masked: "",
+  });
+
+  it("maps non-Ollama preset models to their preset label, as before", () => {
+    expect(displayLabelForProfile(profile("openai", "openai/gpt-6.2-sol", "My label"))).toBe("GPT-6.2 Sol");
+    expect(displayLabelForProfile(profile("gemini", "gemini/gemini-4-neon", "x"))).toBe("Gemini 4 Neon");
+  });
+
+  it("falls back to the raw model for a non-preset, non-Ollama model, as before", () => {
+    expect(displayLabelForProfile(profile("other", "openai/my-model", "Mine"))).toBe("openai/my-model");
+  });
+
+  it("uses the saved label for Ollama profiles", () => {
+    expect(displayLabelForProfile(profile("ollama", "ollama_chat/qwen3:8b", "Qwen3 8B (Cloud)"))).toBe("Qwen3 8B (Cloud)");
   });
 });

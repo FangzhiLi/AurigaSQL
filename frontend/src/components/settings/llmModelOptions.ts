@@ -1,6 +1,7 @@
 // Model presets and connection-error wording for the LLM config form.
 // Kept free of React and icon imports so it can be unit tested.
 
+import type { LlmProfile } from "../../api/bff";
 import { DEFAULT_OLLAMA_BASE, normalizeOllamaBase } from "./ollama";
 
 export const CUSTOM_MODEL_VALUE = "__custom_model__";
@@ -463,6 +464,21 @@ export const MODEL_OPTIONS: Record<ProviderId, ModelOption[]> = {
  * `message` is the backend's readable sentence; `detail` is the raw provider error, used
  * only to recognise local setups (demo model, Ollama) that need specific instructions.
  */
+export function optionLabelByValue(model: string): string {
+  for (const provider of Object.values(MODEL_OPTIONS)) {
+    const match = provider.find((option) => option.value === model);
+    if (match) return match.label;
+  }
+  return model;
+}
+
+export function displayLabelForProfile(profile: LlmProfile): string {
+  // Ollama models are not in a preset list, so the saved label is the readable name.
+  if (profile.provider === "ollama") return profile.label;
+  const mapped = optionLabelByValue(profile.model);
+  return mapped || profile.label;
+}
+
 export function formatConnectionError(provider: ProviderId, model: string, message: string, detail = "", apiBase = ""): string {
   if (model === LOCAL_DEMO_MODEL.model) {
     return `Local demo model is not ready yet. Use Demo to download ${LOCAL_DEMO_MODEL.label} and start the bundled llama-server.`;

@@ -254,6 +254,14 @@ export function reconcileOllamaModel(current: string, saved: string | undefined,
   return pick ? `ollama_chat/${pick}` : "";
 }
 
+/**
+ * The Display name field's starting text when editing: empty when the saved label is just the
+ * automatic one, so the placeholder shows the live label and the field always equals what is saved.
+ */
+export function initialOllamaLabelInput(savedLabel: string, savedModelName: string, mode: OllamaMode): string {
+  return savedLabel.trim() === ollamaProfileLabel(savedModelName, mode) ? "" : savedLabel;
+}
+
 export type OllamaSavePlan = {
   label: string;
   model: string;
@@ -275,10 +283,8 @@ export function planOllamaSave(
   const apiBase = next.mode === "cloud" ? OLLAMA_CLOUD_BASE : next.apiBase.trim() || DEFAULT_OLLAMA_BASE;
   const apiKey = next.apiKey.trim();
   const autoLabel = ollamaProfileLabel(ollamaModelName(model), next.mode);
-  const typed = next.typedLabel.trim();
-  // A label still equal to the saved model's automatic one was never customised, so it follows the model.
-  const savedAutoLabel = saved ? ollamaProfileLabel(ollamaModelName(saved.model), modeForBase(saved.api_base)) : null;
-  const label = typed && typed !== savedAutoLabel ? typed : autoLabel;
+  // What the Display name field shows is what gets saved; an empty field means the automatic label.
+  const label = next.typedLabel.trim() || autoLabel;
   const leftCloud = saved !== null && modeForBase(saved.api_base) === "cloud" && next.mode === "local";
   return {
     label,
