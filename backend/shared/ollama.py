@@ -1,4 +1,4 @@
-"""Ollama address rules and per-call options. Pure functions, no I/O."""
+"""Ollama address rules, per-call options, and the HTTP calls behind setup: the model probe and the preload."""
 import json
 import logging
 import socket
@@ -46,17 +46,49 @@ def _hostname(url: str) -> str:
         return ""
 
 
+def ollama_transport_base(url: str) -> str:
+    """The base to send requests to: the address as typed (case, path, userinfo, port, host all kept),
+    minus surrounding whitespace, trailing "/" and a trailing "/api", with "http://" added when no scheme
+    is given. Chat (LiteLLM) uses the saved base as is, so the probe and preload must not rewrite it."""
+    url = (url or "").strip().rstrip("/")
+    if url.lower().endswith("/api"):
+        url = url[: -len("/api")]
+    url = url.rstrip("/")
+    if not url:
+        return DEFAULT_OLLAMA_BASE
+    if "://" not in url:
+        url = "http://" + url
+    return url
+
+
 def normalize_ollama_base(url: str) -> str:
+    """A comparison key for two addresses (mode detection, key reuse). Never send requests to it.
+
+    Lower-cased; local hosts become "localhost" and www.ollama.com becomes ollama.com, keeping port and path.
+    """
     url = _clean(url)
     if not url:
         return DEFAULT_OLLAMA_BASE
     try:
         parts = urlsplit(url)
         if parts.hostname in _LOCAL_HOSTS:
-            return f"{parts.scheme or 'http'}://localhost" + (f":{parts.port}" if parts.port else "")
+            host = "localhost"
+        elif parts.hostname == "www.ollama.com":
+            host = "ollama.com"
+        else:
+            return url
+        port = f":{parts.port}" if parts.port else ""
+        return f"{parts.scheme or 'http'}://{host}{port}{parts.path.rstrip('/')}"
     except ValueError:
         pass
     return url
+
+
+def _display_address(base: str) -> str:
+    """host[:port]/path for messages; userinfo (which may hold a password) is left out."""
+    rest = base.split("://", 1)[-1]
+    netloc, slash, path = rest.partition("/")
+    return netloc.rsplit("@", 1)[-1] + slash + path
 
 
 def reusable_saved_key(profile: Any, provider: str, api_base: str) -> str:
@@ -128,7 +160,7 @@ def preload_ollama_model(model: str, api_base: str, api_key: str = "", timeout: 
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     request = urllib.request.Request(
-        f"{normalize_ollama_base(api_base)}/api/generate", data=body, headers=headers, method="POST"
+        f"{ollama_transport_base(api_base)}/api/generate", data=body, headers=headers, method="POST"
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as resp:
@@ -210,7 +242,7 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
     """Report whether Ollama is reachable, and which models it has and whether they support tools."""
     started = time.monotonic()
     key = (api_key or "").strip()
-    base = normalize_ollama_base(api_base)
+    base = ollama_transport_base(api_base)
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     result = {"reachable": False, "version": "", "models": [], "message": "", "detail": ""}
 
@@ -225,8 +257,10 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
         if not key:
             result["message"] = "Enter your Ollama API key to see models."
             return result
+        # The typed Cloud address, but a key never goes over plain http (a missing scheme defaults to http).
+        cloud_base = base if base.lower().startswith("https://") else OLLAMA_CLOUD_BASE
         try:
-            status, payload = _http_json("GET", f"{OLLAMA_CLOUD_BASE}/api/tags", None, headers, min(3, remaining()))
+            status, payload = _http_json("GET", f"{cloud_base}/api/tags", None, headers, min(3, remaining()))
         except (TimeoutError, OSError) as exc:
             result["message"] = "Could not reach ollama.com. Check your network connection."
             result["detail"] = scrub(exc)
@@ -242,7 +276,7 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
         result["models"] = [_model_entry(i, None) for i in _tag_items(payload)]
         return result
 
-    unreachable = f"Ollama isn't running at {base.split('://', 1)[-1]}. Start Ollama, then check again."
+    unreachable = f"Ollama isn't running at {_display_address(base)}. Start Ollama, then check again."
     try:
         status, payload = _http_json("GET", f"{base}/api/version", None, headers, min(2, remaining()))
     except (TimeoutError, OSError) as exc:

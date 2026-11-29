@@ -108,6 +108,118 @@ class PreloadTests(unittest.TestCase):
         self.assertNotIsInstance(ctx.exception, TimeoutError)
 
 
+class TransportBaseTests(unittest.TestCase):
+    """Requests go to the address as typed (chat uses the raw base); normalize is for comparison only."""
+
+    def test_transport_base_keeps_case_path_userinfo_port_and_host(self):
+        from shared.ollama import ollama_transport_base, DEFAULT_OLLAMA_BASE
+        for raw, expected in (
+            ("http://localhost:3000/ollama", "http://localhost:3000/ollama"),
+            ("https://gpu.example/Ollama", "https://gpu.example/Ollama"),
+            ("  https://gpu.example/Ollama/API/  ", "https://gpu.example/Ollama"),
+            ("http://127.0.0.1:11434//", "http://127.0.0.1:11434"),
+            ("http://u:p@GPU-Box:8080/Proxy/api", "http://u:p@GPU-Box:8080/Proxy"),
+            ("gpu-box:11434", "http://gpu-box:11434"),
+            ("HTTP://LocalHost:11434/api/", "HTTP://LocalHost:11434"),
+            ("", DEFAULT_OLLAMA_BASE),
+            ("  /api/ ", DEFAULT_OLLAMA_BASE),
+        ):
+            self.assertEqual(ollama_transport_base(raw), expected, raw)
+
+    def test_normalize_keeps_local_path(self):
+        self.assertEqual(normalize_ollama_base("http://127.0.0.1:3000/ollama"), "http://localhost:3000/ollama")
+        self.assertEqual(normalize_ollama_base("http://[::1]:3000/Ollama/api/"), "http://localhost:3000/ollama")
+        self.assertEqual(normalize_ollama_base("http://localhost:3000/ollama?x=1"), "http://localhost:3000/ollama")
+        self.assertNotEqual(normalize_ollama_base("http://localhost:3000/ollama"), normalize_ollama_base("http://localhost:3000"))
+
+    def test_normalize_folds_www_ollama_com(self):
+        for url in ("https://www.ollama.com", "https://WWW.Ollama.com/api/", "www.ollama.com"):
+            self.assertEqual(
+                normalize_ollama_base(url),
+                normalize_ollama_base("https://ollama.com" if url.startswith("https") else "ollama.com"),
+                url,
+            )
+        self.assertEqual(normalize_ollama_base("https://www.ollama.com"), "https://ollama.com")
+        self.assertEqual(normalize_ollama_base("https://www.ollama.com.evil.test"), "https://www.ollama.com.evil.test")
+
+    def test_probe_uses_the_typed_address(self):
+        from unittest.mock import patch
+        from shared.ollama import probe_ollama
+        for base in ("http://localhost:3000/ollama", "https://gpu.example/Ollama"):
+            calls = []
+            routes = {
+                ("GET", "/api/version"): (200, {"version": "1"}),
+                ("GET", "/api/tags"): _tags("qwen3:8b"),
+                ("POST", "/api/show"): (200, {"capabilities": ["completion", "tools"]}),
+            }
+
+            def fake(method, url, body, headers, timeout):
+                calls.append(url)
+                for (m, suffix), value in routes.items():
+                    if m == method and url == base + suffix:
+                        return value
+                raise OSError(f"unexpected {method} {url}")
+
+            with patch("shared.ollama._http_json", fake):
+                out = probe_ollama(base + "/api/")
+            self.assertTrue(out["reachable"], (base, out))
+            self.assertEqual(
+                calls, [f"{base}/api/version", f"{base}/api/tags", f"{base}/api/show"], base
+            )
+
+    def test_probe_cloud_branch_uses_the_typed_https_address(self):
+        calls = []
+        ProbeTests._probe(self, {("GET", "/api/tags"): _tags("m")}, calls, api_base="https://www.ollama.com/", api_key="k")
+        self.assertEqual(calls[0]["url"], "https://www.ollama.com/api/tags")
+
+    def test_probe_cloud_never_sends_a_key_over_plain_http(self):
+        for base in ("ollama.com", "http://ollama.com"):
+            calls = []
+            ProbeTests._probe(self, {("GET", "/api/tags"): _tags("m")}, calls, api_base=base, api_key="k")
+            self.assertEqual(calls[0]["url"], "https://ollama.com/api/tags", base)
+
+    def test_unreachable_message_hides_userinfo(self):
+        out = ProbeTests._probe(
+            self, {("GET", "/Ollama/api/version"): OSError("refused")}, api_base="http://user:secret@gpu-box:3000/Ollama"
+        )
+        self.assertIn("gpu-box:3000/Ollama", out["message"])
+        self.assertNotIn("secret", out["message"])
+
+    def test_preload_uses_the_typed_path_on_a_real_server(self):
+        from shared.ollama import preload_ollama_model
+        base, seen = PreloadTests._server(self)
+        port = base.rsplit(":", 1)[1]
+        for typed, path in (
+            (f"http://localhost:{port}/ollama", "/ollama/api/generate"),
+            (f"http://127.0.0.1:{port}/Ollama/api/", "/Ollama/api/generate"),
+        ):
+            preload_ollama_model("ollama_chat/qwen3:8b", typed)
+            self.assertEqual(seen["path"], path, typed)
+
+    def test_preload_url_for_a_remote_proxy_path(self):
+        from unittest.mock import patch
+        from shared.ollama import preload_ollama_model
+        seen = []
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"{}"
+
+        def fake_urlopen(request, timeout=None):
+            seen.append(request.full_url)
+            return _Resp()
+
+        with patch("shared.ollama.urllib.request.urlopen", fake_urlopen):
+            preload_ollama_model("ollama_chat/qwen3:8b", "https://gpu.example/Ollama")
+        self.assertEqual(seen, ["https://gpu.example/Ollama/api/generate"])
+
+
 class NormalizeNeverRaisesTests(unittest.TestCase):
     def test_normalize_never_raises(self):
         for url in ("http://[bad", "http://localhost:abc"):
@@ -324,6 +436,11 @@ class KeyStaysWithAddressTests(unittest.TestCase):
     def test_reuses_key_only_for_same_base(self):
         from shared.ollama import reusable_saved_key
         p = self._ollama()
+        q = self._ollama(base="http://127.0.0.1:3000/ollama", key="pk")
+        self.assertEqual(reusable_saved_key(q, "ollama", "http://localhost:3000/ollama/"), "pk")
+        self.assertEqual(reusable_saved_key(q, "ollama", "http://localhost:3000"), "")
+        w = self._ollama(base="https://www.ollama.com", key="ck", model="ollama_chat/glm-5.2")
+        self.assertEqual(reusable_saved_key(w, "ollama", "https://ollama.com"), "ck")
         self.assertEqual(reusable_saved_key(p, "ollama", "http://localhost:11434/"), "k")
         self.assertEqual(reusable_saved_key(p, "ollama", "http://gpu-box:11434"), "")
         self.assertEqual(reusable_saved_key(p, "openai", "http://localhost:11434"), "")
