@@ -18,17 +18,22 @@ import {
   DEFAULT_OLLAMA_BASE,
   OLLAMA_CLOUD_BASE,
   RECOMMENDED_OLLAMA_MODELS,
+  baseForMode,
   connectBlockReason,
   firstToolModel,
   formatSize,
   isLatestProbe,
+  localProbeKey,
+  localProbeView,
   modeForBase,
   normalizeOllamaBase,
+  ollamaKeyPlaceholder,
   ollamaModelName,
   ollamaProfileLabel,
+  ollamaTransportBase,
   planOllamaSave,
+  probeErrorMessage,
   reconcileOllamaModel,
-  savedKeyReusable,
   type OllamaMode,
   type OllamaModel,
 } from "./ollama";
@@ -158,9 +163,11 @@ export function OllamaModelPanel(props: {
   profileId?: string;
   savedApiBase?: string;
   savedModel?: string;
+  /** The edited profile has a saved key (api_key_masked is non-empty). */
+  hasSavedKey?: boolean;
   disabled?: boolean;
 }) {
-  const { value, onChange, profileId, savedApiBase, savedModel, disabled } = props;
+  const { value, onChange, profileId, savedApiBase, savedModel, hasSavedKey, disabled } = props;
   const savedMode = savedApiBase !== undefined ? modeForBase(savedApiBase) : null;
   const savedCloudKey = Boolean(profileId) && savedMode === "cloud";
 
@@ -172,6 +179,8 @@ export function OllamaModelPanel(props: {
   const cloudProbeKey = blurredKey ?? (savedCloudKey ? "" : null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
+  // True between an endpoint edit and the field's blur; see localProbeKey.
+  const [endpointEditing, setEndpointEditing] = useState(false);
   const seqRef = useRef(0);
   const endpointRef = useRef<HTMLInputElement | null>(null);
   const ids = useId();
@@ -180,10 +189,15 @@ export function OllamaModelPanel(props: {
   const latest = useRef({ value, onChange, savedModel });
   latest.current = { value, onChange, savedModel };
 
+  // localBase is for comparing addresses only; requests go to the address as typed (transportBase).
   const localBase = normalizeOllamaBase(value.apiBase);
-  const localKey = value.mode === "local" ? value.apiKey.trim() : "";
+  const transportBase = ollamaTransportBase(value.apiBase);
+  // A typed key is not sent with the debounced probes of a half-typed endpoint: while the endpoint field is
+  // being edited the probe goes out without it, and its blur re-runs the probe with the key. Simpler than
+  // holding endpoint probes until blur, and the endpoint still probes as you type.
+  const localKey = value.mode === "local" ? localProbeKey(value.apiKey, endpointEditing) : "";
   // JSON keeps "no probe yet" (null) apart from "probe with the saved key" ("").
-  const target = value.mode === "cloud" ? `cloud|${JSON.stringify(cloudProbeKey)}` : `local|${localBase}`;
+  const target = value.mode === "cloud" ? `cloud|${JSON.stringify(cloudProbeKey)}` : `local|${transportBase}`;
   const result = probe.target === target ? probe.result : null;
   const checking = probe.checking;
   const models = result?.models ?? null;
@@ -199,7 +213,7 @@ export function OllamaModelPanel(props: {
     const payload =
       value.mode === "cloud"
         ? { api_base: OLLAMA_CLOUD_BASE, ...(cloudProbeKey ? { api_key: cloudProbeKey } : { profile_id: profileId }) }
-        : { api_base: localBase, api_key: localKey || undefined, profile_id: profileId };
+        : { api_base: value.apiBase, api_key: localKey || undefined, profile_id: profileId };
 
     const apply = (response: OllamaModelsResponse) => {
       if (!isLatestProbe(seq, seqRef.current)) return;
@@ -219,9 +233,11 @@ export function OllamaModelPanel(props: {
       bff
         .ollamaModels(payload, controller.signal)
         .then(apply)
-        .catch((err) => {
-          if (controller.signal.aborted) return;
-          apply({ reachable: false, version: "", models: [], message: String(err), detail: "" });
+        .catch(() => {
+          // The raw error (timeout, network) means nothing to the user; an abort is a superseded probe.
+          const message = probeErrorMessage(controller.signal.aborted);
+          if (message === null) return;
+          apply({ reachable: false, version: "", models: [], message, detail: "" });
         });
     }, 250);
     return () => {
@@ -239,11 +255,10 @@ export function OllamaModelPanel(props: {
     if (disabled || mode === value.mode) return;
     // The saved model only makes sense in the mode it was saved in.
     const model = savedModel && savedMode === mode ? savedModel : "";
-    change(
-      { mode, apiBase: mode === "local" ? DEFAULT_OLLAMA_BASE : OLLAMA_CLOUD_BASE, apiKey: "", model, manualModel: false },
-      null,
-    );
+    // Back to local restores the saved local endpoint, so a toggle round trip does not lose it.
+    change({ mode, apiBase: baseForMode(mode, savedApiBase), apiKey: "", model, manualModel: false }, null);
     setBlurredKey(null);
+    setEndpointEditing(false);
     setShowDownloads(false);
   }
 
@@ -261,9 +276,10 @@ export function OllamaModelPanel(props: {
     window.requestAnimationFrame(() => endpointRef.current?.focus());
   }
 
-  // Only a reachable Ollama can say a model is missing.
+  // Only an Ollama whose model list was read can say a model is missing.
+  const listRead = result?.reachable === true && !(result.models.length === 0 && result.message);
   const savedNotListed =
-    Boolean(value.model) && result?.reachable === true && !result.models.some((m) => m.name === ollamaModelName(value.model));
+    Boolean(value.model) && listRead && !result!.models.some((m) => m.name === ollamaModelName(value.model));
   const alternative = models ? firstToolModel(models) : undefined;
 
   const modeToggle = (
@@ -375,11 +391,13 @@ export function OllamaModelPanel(props: {
   if (value.mode === "cloud") {
     const typedKey = value.apiKey.trim();
     const resultIsForKey = result !== null && cloudProbeKey === typedKey;
-    const keyPlaceholder = !profileId
-      ? "Paste your Ollama API key"
-      : savedApiBase !== undefined && savedKeyReusable(savedApiBase, OLLAMA_CLOUD_BASE)
-        ? "Saved — leave blank to keep it"
-        : "Enter the key again for this address";
+    const keyPlaceholder = ollamaKeyPlaceholder({
+      mode: "cloud",
+      editing: Boolean(profileId),
+      hasSavedKey: Boolean(hasSavedKey),
+      savedApiBase,
+      apiBase: OLLAMA_CLOUD_BASE,
+    });
     const keyLink = (
       <span className="text-[12px] text-muted">
         No key yet?{" "}
@@ -444,15 +462,16 @@ export function OllamaModelPanel(props: {
 
   const isDefaultBase = localBase === DEFAULT_OLLAMA_BASE;
   const hasModels = (models?.length ?? 0) > 0;
+  const view = localProbeView(result, isDefaultBase);
   let body: ReactNode;
-  if (!result) {
+  if (!result || view === "looking") {
     body = (
       <span className="inline-flex items-center gap-2 text-[12.5px] text-muted">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
         Looking for Ollama…
       </span>
     );
-  } else if (!result.reachable && isDefaultBase) {
+  } else if (view === "not-running") {
     body = (
       <div className="flex flex-col gap-3.5 rounded-2xl border border-line bg-surface p-5">
         <div className="flex items-center gap-2.5">
@@ -491,13 +510,13 @@ export function OllamaModelPanel(props: {
         </>
       );
     }
-  } else if (!result.reachable) {
+  } else if (view === "unreachable") {
     body = (
       <>
         <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
           <div className="flex items-start gap-2.5">
             <span className="mt-[5px] h-2.5 w-2.5 shrink-0 rounded-full bg-danger" aria-hidden="true" />
-            <span className="text-[13.5px] leading-5 text-ink">{result.message || `Could not reach Ollama at ${localBase}.`}</span>
+            <span className="text-[13.5px] leading-5 text-ink">{result.message || `Could not reach Ollama at ${transportBase}.`}</span>
           </div>
           <div>
             <button type="button" onClick={checkAgain} disabled={disabled || checking} className={PILL_SECONDARY}>
@@ -520,6 +539,27 @@ export function OllamaModelPanel(props: {
           />
           <p className="text-[12px] text-faint">The model as named on that server. Connect checks that it answers.</p>
         </label>
+      </>
+    );
+  } else if (view === "list-failed") {
+    // Ollama answered but its model list could not be read: "Download a model" would be wrong advice.
+    body = (
+      <>
+        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+          <span className="text-[13.5px] leading-5 text-ink">{result.message}</span>
+          <div>
+            <button type="button" onClick={checkAgain} disabled={disabled || checking} className={PILL_SECONDARY}>
+              <RefreshCw className={cn("h-3.5 w-3.5", checking && "animate-spin")} aria-hidden="true" />
+              Check again
+            </button>
+          </div>
+        </div>
+        {value.model ? (
+          <div className="flex flex-col gap-1.5">
+            <span className={LABEL}>Model</span>
+            {modelSelect}
+          </div>
+        ) : null}
       </>
     );
   } else {
@@ -546,7 +586,9 @@ export function OllamaModelPanel(props: {
     statusLine = runningLine(
       hasModels
         ? `Ollama is running · ${plural(models!.length, "model")} on this computer`
-        : result.message || "Ollama is running · no models on this computer yet",
+        : view === "list-failed"
+          ? "Ollama is running"
+          : "Ollama is running · no models on this computer yet",
     );
   }
 
@@ -575,7 +617,11 @@ export function OllamaModelPanel(props: {
               <input
                 ref={endpointRef}
                 value={value.apiBase}
-                onChange={(event) => change({ apiBase: event.target.value }, null)}
+                onChange={(event) => {
+                  setEndpointEditing(true);
+                  change({ apiBase: event.target.value }, null);
+                }}
+                onBlur={() => setEndpointEditing(false)}
                 disabled={disabled}
                 className={INPUT}
                 placeholder={DEFAULT_OLLAMA_BASE}
@@ -593,11 +639,13 @@ export function OllamaModelPanel(props: {
                 onChange={(event) => change({ apiKey: event.target.value })}
                 disabled={disabled}
                 className={INPUT}
-                placeholder={
-                  profileId && savedApiBase !== undefined && !savedKeyReusable(savedApiBase, value.apiBase)
-                    ? "Enter the key again for this address"
-                    : "Only if your Ollama server needs one"
-                }
+                placeholder={ollamaKeyPlaceholder({
+                  mode: "local",
+                  editing: Boolean(profileId),
+                  hasSavedKey: Boolean(hasSavedKey),
+                  savedApiBase,
+                  apiBase: value.apiBase,
+                })}
               />
             </label>
           </div>

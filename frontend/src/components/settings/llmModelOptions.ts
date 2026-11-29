@@ -2,7 +2,7 @@
 // Kept free of React and icon imports so it can be unit tested.
 
 import type { LlmProfile } from "../../api/bff";
-import { DEFAULT_OLLAMA_BASE, normalizeOllamaBase } from "./ollama";
+import { DEFAULT_OLLAMA_BASE, isOllamaCloud, normalizeOllamaBase, ollamaModelName } from "./ollama";
 
 export const CUSTOM_MODEL_VALUE = "__custom_model__";
 export const LOCAL_DEMO_MODEL = {
@@ -477,6 +477,14 @@ export function displayLabelForProfile(profile: LlmProfile): string {
   if (profile.provider === "ollama") return profile.label;
   const mapped = optionLabelByValue(profile.model);
   return mapped || profile.label;
+}
+
+/** The second line of a profile in the model list. Ollama shows the model name; other providers the preset label. */
+export function profileListSubtitle(profile: LlmProfile, providerName: string): string {
+  if (profile.provider === "ollama") {
+    return `${isOllamaCloud(profile.api_base) ? "Ollama Cloud" : "Ollama"} · ${ollamaModelName(profile.model)}`;
+  }
+  return `${providerName} · ${optionLabelByValue(profile.model)}`;
 }
 
 export function formatConnectionError(provider: ProviderId, model: string, message: string, detail = "", apiBase = ""): string {

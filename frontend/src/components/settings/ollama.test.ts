@@ -9,8 +9,16 @@ import {
   isLatestProbe,
   isOllamaCloud,
   modeForBase,
+  OLLAMA_CLOUD_TEST_TIMEOUT_MS,
   OLLAMA_LOCAL_TEST_TIMEOUT_MS,
+  OLLAMA_PROBE_FAILED_MESSAGE,
+  baseForMode,
+  localProbeKey,
+  localProbeView,
   normalizeOllamaBase,
+  ollamaKeyPlaceholder,
+  ollamaTransportBase,
+  probeErrorMessage,
   initialOllamaLabelInput,
   ollamaModelName,
   ollamaProfileLabel,
@@ -72,6 +80,17 @@ describe("backend parity (urlsplit semantics)", () => {
     ["http://[::1]x:5", "http://[::1]x:5"],
     [":[::1[::1]@127.0.0.1", "http://:[::1[::1]@127.0.0.1"],
     ["www.ollama.com:https://", "http://www.ollama.com:https:"],
+    // Local hosts keep their (lower-cased) path; www.ollama.com folds to ollama.com.
+    ["http://localhost/?x", "http://localhost"],
+    ["http://u:p@www.ollama.com:8/X/api", "http://ollama.com:8/x"],
+    ["https://www.ollama.com#f", "https://ollama.com"],
+    ["http://localhost:3000/a/b?q#f", "http://localhost:3000/a/b"],
+    ["http://localhost:3000/a\\b", "http://localhost:3000/a\\b"],
+    ["localhost/api/x/", "http://localhost/api/x"],
+    ["http://localhost:3000//ollama", "http://localhost:3000//ollama"],
+    ["http://localhost:3000/ollama//?q", "http://localhost:3000/ollama"],
+    ["http://127.0.0.1:3000/ollama", "http://localhost:3000/ollama"],
+    ["https://www.ollama.com.evil.test", "https://www.ollama.com.evil.test"],
   ];
   it.each(normalizeCases)("normalize %s", (input, expected) => {
     expect(normalizeOllamaBase(input)).toBe(expected);
@@ -86,6 +105,105 @@ describe("backend parity (urlsplit semantics)", () => {
   ];
   it.each(cloudCases)("isOllamaCloud %s", (input, expected) => {
     expect(isOllamaCloud(input)).toBe(expected);
+  });
+});
+
+describe("ollamaTransportBase", () => {
+  // Expected values are the backend's ollama_transport_base outputs for the same inputs.
+  const cases: Array<[string, string]> = [
+    ["http://localhost:3000/ollama", "http://localhost:3000/ollama"],
+    ["https://gpu.example/Ollama", "https://gpu.example/Ollama"],
+    ["  https://gpu.example/Ollama/API/  ", "https://gpu.example/Ollama"],
+    ["http://127.0.0.1:11434//", "http://127.0.0.1:11434"],
+    ["http://u:p@GPU-Box:8080/Proxy/api", "http://u:p@GPU-Box:8080/Proxy"],
+    ["gpu-box:11434", "http://gpu-box:11434"],
+    ["HTTP://LocalHost:11434/api/", "HTTP://LocalHost:11434"],
+    ["", DEFAULT_OLLAMA_BASE],
+    ["  /api/ ", DEFAULT_OLLAMA_BASE],
+  ];
+  it.each(cases)("transport %s", (input, expected) => {
+    expect(ollamaTransportBase(input)).toBe(expected);
+  });
+});
+
+describe("normalizeOllamaBase keeps local paths and folds www", () => {
+  it("keeps the path of a local host", () => {
+    expect(normalizeOllamaBase("http://127.0.0.1:3000/ollama")).toBe("http://localhost:3000/ollama");
+    expect(normalizeOllamaBase("http://[::1]:3000/Ollama/api/")).toBe("http://localhost:3000/ollama");
+    expect(normalizeOllamaBase("http://localhost:3000/ollama?x=1")).toBe("http://localhost:3000/ollama");
+    expect(normalizeOllamaBase("http://localhost:3000/ollama")).not.toBe(normalizeOllamaBase("http://localhost:3000"));
+  });
+  it("treats www.ollama.com as ollama.com", () => {
+    expect(normalizeOllamaBase("https://www.ollama.com")).toBe("https://ollama.com");
+    expect(normalizeOllamaBase("https://WWW.Ollama.com/api/")).toBe("https://ollama.com");
+    expect(normalizeOllamaBase("www.ollama.com")).toBe(normalizeOllamaBase("ollama.com"));
+    expect(savedKeyReusable("https://www.ollama.com", OLLAMA_CLOUD_BASE)).toBe(true);
+  });
+  it("reuses a key for 127.0.0.1 vs localhost with the same path only", () => {
+    expect(savedKeyReusable("http://127.0.0.1:3000/ollama", "http://localhost:3000/ollama/")).toBe(true);
+    expect(savedKeyReusable("http://127.0.0.1:3000/ollama", "http://localhost:3000")).toBe(false);
+  });
+});
+
+describe("baseForMode", () => {
+  it("restores the saved local endpoint when switching back to local", () => {
+    expect(baseForMode("local", "http://gpu-box:11434")).toBe("http://gpu-box:11434");
+    expect(baseForMode("local", "https://ollama.com")).toBe(DEFAULT_OLLAMA_BASE);
+    expect(baseForMode("local", undefined)).toBe(DEFAULT_OLLAMA_BASE);
+    expect(baseForMode("local", "")).toBe(DEFAULT_OLLAMA_BASE);
+    expect(baseForMode("cloud", "http://gpu-box:11434")).toBe(OLLAMA_CLOUD_BASE);
+    expect(baseForMode("cloud", undefined)).toBe(OLLAMA_CLOUD_BASE);
+  });
+});
+
+describe("ollamaKeyPlaceholder", () => {
+  const edit = { editing: true, hasSavedKey: true, savedApiBase: "http://gpu-box:11434" };
+  it("asks for the key again only when a saved key exists and the address changed", () => {
+    expect(ollamaKeyPlaceholder({ ...edit, mode: "local", apiBase: "http://other:11434" })).toBe("Enter the key again for this address");
+    expect(ollamaKeyPlaceholder({ ...edit, hasSavedKey: false, mode: "local", apiBase: "http://other:11434" })).toBe(
+      "Only if your Ollama server needs one",
+    );
+    expect(ollamaKeyPlaceholder({ ...edit, mode: "local", apiBase: "http://GPU-box:11434/" })).toBe("Only if your Ollama server needs one");
+    expect(ollamaKeyPlaceholder({ editing: false, hasSavedKey: false, mode: "local", apiBase: "http://x:1" })).toBe(
+      "Only if your Ollama server needs one",
+    );
+  });
+  it("cloud: saved key, key for another address, or no key at all", () => {
+    const cloud = { mode: "cloud" as const, apiBase: OLLAMA_CLOUD_BASE };
+    expect(ollamaKeyPlaceholder({ ...cloud, editing: false, hasSavedKey: false })).toBe("Paste your Ollama API key");
+    expect(ollamaKeyPlaceholder({ ...cloud, editing: true, hasSavedKey: true, savedApiBase: "https://www.ollama.com" })).toBe(
+      "Saved — leave blank to keep it",
+    );
+    expect(ollamaKeyPlaceholder({ ...cloud, ...edit })).toBe("Enter the key again for this address");
+    expect(ollamaKeyPlaceholder({ ...cloud, ...edit, hasSavedKey: false })).toBe("Paste your Ollama API key");
+  });
+});
+
+describe("localProbeKey", () => {
+  it("withholds a typed key while the endpoint is being edited", () => {
+    expect(localProbeKey(" k ", false)).toBe("k");
+    expect(localProbeKey("k", true)).toBe("");
+    expect(localProbeKey("", false)).toBe("");
+  });
+});
+
+describe("probeErrorMessage", () => {
+  it("is a readable sentence, and nothing for an abort", () => {
+    expect(probeErrorMessage(false)).toBe(OLLAMA_PROBE_FAILED_MESSAGE);
+    expect(OLLAMA_PROBE_FAILED_MESSAGE).toBe("Couldn't check Ollama right now. Try again.");
+    expect(probeErrorMessage(true)).toBeNull();
+  });
+});
+
+describe("localProbeView", () => {
+  const r = (reachable: boolean, models: OllamaModel[], message = "") => ({ reachable, version: "", models, message, detail: "" });
+  it("tells a failed model list apart from an empty one", () => {
+    expect(localProbeView(null, true)).toBe("looking");
+    expect(localProbeView(r(false, []), true)).toBe("not-running");
+    expect(localProbeView(r(false, [], "Ollama isn't running at gpu:1."), false)).toBe("unreachable");
+    expect(localProbeView(r(true, [], "Ollama is running, but its model list could not be read."), true)).toBe("list-failed");
+    expect(localProbeView(r(true, []), true)).toBe("no-models");
+    expect(localProbeView(r(true, [m("qwen3:8b", true)]), false)).toBe("models");
   });
 });
 
@@ -249,7 +367,9 @@ describe("planOllamaSave", () => {
     expect(OLLAMA_LOCAL_TEST_TIMEOUT_MS).toBe(140000);
     const cloudPlan = planOllamaSave(cloud, null);
     expect(cloudPlan.label).toBe("Glm 5.2 (Cloud)");
-    expect(cloudPlan.testTimeoutMs).toBeUndefined();
+    // The backend allows 45 s x 2 tries for Cloud; the default 30 s would give up first.
+    expect(cloudPlan.testTimeoutMs).toBe(OLLAMA_CLOUD_TEST_TIMEOUT_MS);
+    expect(OLLAMA_CLOUD_TEST_TIMEOUT_MS).toBe(100000);
   });
 
   it("create: keeps a typed label and fills an empty endpoint", () => {
@@ -282,6 +402,14 @@ describe("planOllamaSave", () => {
     expect(planOllamaSave(local, savedLocal).updateApiKey).toBeUndefined();
     expect(planOllamaSave({ ...cloud, apiKey: "" }, savedCloud).updateApiKey).toBeUndefined();
     expect(planOllamaSave({ ...cloud, apiKey: " new-key\n" }, savedCloud).updateApiKey).toBe("new-key");
+  });
+
+  it("edit: a Cloud profile saved with www keeps its key on a rename-only save", () => {
+    const savedWww = { model: "ollama_chat/glm-5.2", api_base: "https://www.ollama.com" };
+    expect(planOllamaSave({ ...cloud, apiKey: "", typedLabel: "Renamed" }, savedWww)).toMatchObject({
+      runTest: false,
+      updateApiKey: undefined,
+    });
   });
 
   it("trims a pasted key for the create and the test", () => {

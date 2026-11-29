@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LlmProfile } from "../../api/bff";
-import { MODEL_OPTIONS, displayLabelForProfile, formatConnectionError } from "./llmModelOptions";
+import { MODEL_OPTIONS, displayLabelForProfile, formatConnectionError, profileListSubtitle } from "./llmModelOptions";
 
 describe("xAI presets", () => {
   it("point at the versioned API path", () => {
@@ -77,5 +77,33 @@ describe("displayLabelForProfile", () => {
 
   it("uses the saved label for Ollama profiles", () => {
     expect(displayLabelForProfile(profile("ollama", "ollama_chat/qwen3:8b", "Qwen3 8B (Cloud)"))).toBe("Qwen3 8B (Cloud)");
+  });
+});
+
+describe("profileListSubtitle", () => {
+  const base: LlmProfile = {
+    id: "p",
+    label: "x",
+    provider: "ollama",
+    model: "ollama_chat/qwen3:8b",
+    api_base: "http://localhost:11434",
+    enabled: true,
+    available: true,
+    source: "user",
+    read_only: false,
+    api_key_masked: "",
+  };
+  it("shows the Ollama model name, and Ollama Cloud for a Cloud base", () => {
+    expect(profileListSubtitle(base, "Ollama")).toBe("Ollama · qwen3:8b");
+    expect(profileListSubtitle({ ...base, api_base: "http://gpu-box:11434" }, "Ollama")).toBe("Ollama · qwen3:8b");
+    expect(profileListSubtitle({ ...base, model: "ollama_chat/glm-5.2", api_base: "https://www.ollama.com/" }, "Ollama")).toBe(
+      "Ollama Cloud · glm-5.2",
+    );
+  });
+  it("leaves other providers unchanged", () => {
+    const openai = { ...base, provider: "openai", model: MODEL_OPTIONS.openai[0].value, api_base: "" };
+    expect(profileListSubtitle(openai, "OpenAI")).toBe(`OpenAI · ${MODEL_OPTIONS.openai[0].label}`);
+    const other = { ...base, provider: "other", model: "openai/custom-x", api_base: "https://ollama.com" };
+    expect(profileListSubtitle(other, "Other")).toBe("Other · openai/custom-x");
   });
 });

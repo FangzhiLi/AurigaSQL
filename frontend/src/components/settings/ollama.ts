@@ -28,7 +28,7 @@ function clean(url: string): string {
   return s.replace(/\/+$/, "");
 }
 
-type Split = { scheme: string; hostname: string; portText: string };
+type Split = { scheme: string; hostname: string; portText: string; path: string };
 
 const HEX_GROUP = /^[0-9a-f]{1,4}$/i;
 
@@ -94,9 +94,11 @@ function split(input: string): Split {
     url = url.slice(colon + 1);
   }
   let netloc = "";
+  let rest = url;
   if (url.startsWith("//")) {
     const end = url.slice(2).search(/[/?#]/);
     netloc = end === -1 ? url.slice(2) : url.slice(2, 2 + end);
+    rest = url.slice(2 + netloc.length);
     if (netloc.includes("[") !== netloc.includes("]")) throw new Error("Invalid IPv6 URL");
     if (netloc.includes("[")) {
       const info = netloc.slice(netloc.lastIndexOf("@") + 1);
@@ -135,23 +137,43 @@ function split(input: string): Split {
   }
   const pct = hostname.indexOf("%");
   const lowered = pct === -1 ? hostname.toLowerCase() : hostname.slice(0, pct).toLowerCase() + hostname.slice(pct);
-  return { scheme, hostname: lowered, portText };
+  const pathEnd = rest.search(/[?#]/);
+  return { scheme, hostname: lowered, portText, path: pathEnd === -1 ? rest : rest.slice(0, pathEnd) };
 }
 
+/**
+ * The base to send requests to: the address as typed (case, path, userinfo, port, host all kept), minus
+ * surrounding whitespace, trailing "/" and a trailing "/api", with "http://" added when no scheme is given.
+ * Mirrors backend ollama_transport_base. Chat uses the saved base as is, so requests must not rewrite it.
+ */
+export function ollamaTransportBase(url: string): string {
+  let s = (url ?? "").trim().replace(/\/+$/, "");
+  if (s.toLowerCase().endsWith("/api")) s = s.slice(0, -4);
+  s = s.replace(/\/+$/, "");
+  if (!s) return DEFAULT_OLLAMA_BASE;
+  return s.includes("://") ? s : `http://${s}`;
+}
+
+/**
+ * A comparison key for two addresses (mode detection, key reuse). Never send requests to it; use
+ * ollamaTransportBase. Lower-cased; local hosts become "localhost" and www.ollama.com becomes ollama.com,
+ * keeping port and path.
+ */
 export function normalizeOllamaBase(url: string): string {
   const cleaned = clean(url);
   if (!cleaned) return DEFAULT_OLLAMA_BASE;
   try {
     const parts = split(cleaned);
-    if (LOCAL_HOSTS.has(parts.hostname)) {
-      // Python validates the port lazily (.port), so only a local host reaches this check.
+    const host = LOCAL_HOSTS.has(parts.hostname) ? "localhost" : parts.hostname === "www.ollama.com" ? "ollama.com" : "";
+    if (host) {
+      // Python validates the port lazily (.port), so only these hosts reach this check.
       let port = 0;
       if (parts.portText) {
         if (!/^[0-9]+$/.test(parts.portText)) throw new Error("Port could not be cast to integer value");
         port = Number(parts.portText);
         if (port > 65535) throw new Error("Port out of range 0-65535");
       }
-      return `${parts.scheme || "http"}://localhost${port ? `:${port}` : ""}`;
+      return `${parts.scheme || "http"}://${host}${port ? `:${port}` : ""}${parts.path.replace(/\/+$/, "")}`;
     }
   } catch {
     // fall through: never throw
@@ -237,6 +259,60 @@ export function isLatestProbe(seq: number, latest: number): boolean {
 
 // The backend preloads a local model before the draft test and can take up to 130 s; leave headroom.
 export const OLLAMA_LOCAL_TEST_TIMEOUT_MS = 140000;
+// A Cloud draft test may take 45 s x 2 tries on the backend; the default 30 s would give up first.
+export const OLLAMA_CLOUD_TEST_TIMEOUT_MS = 100000;
+
+/** The endpoint a mode switch lands on: back to local restores a saved local endpoint, if any. */
+export function baseForMode(mode: OllamaMode, savedApiBase: string | undefined): string {
+  if (mode === "cloud") return OLLAMA_CLOUD_BASE;
+  return savedApiBase?.trim() && modeForBase(savedApiBase) === "local" ? savedApiBase : DEFAULT_OLLAMA_BASE;
+}
+
+/** The API key field's placeholder. "Enter the key again" only when a saved key exists for another address. */
+export function ollamaKeyPlaceholder(args: {
+  mode: OllamaMode;
+  editing: boolean;
+  hasSavedKey: boolean;
+  savedApiBase?: string;
+  apiBase: string;
+}): string {
+  const current = args.mode === "cloud" ? OLLAMA_CLOUD_BASE : args.apiBase;
+  const keyElsewhere = args.editing && args.hasSavedKey && args.savedApiBase !== undefined;
+  const sameAddress = keyElsewhere && savedKeyReusable(args.savedApiBase!, current);
+  if (args.mode === "cloud") {
+    if (sameAddress) return "Saved — leave blank to keep it";
+    return keyElsewhere ? "Enter the key again for this address" : "Paste your Ollama API key";
+  }
+  return keyElsewhere && !sameAddress ? "Enter the key again for this address" : "Only if your Ollama server needs one";
+}
+
+/**
+ * The typed key to send with a local probe. While the endpoint field is being edited, the debounced probes
+ * of half-typed hosts go out without it; once the field blurs the probe reruns with the key.
+ */
+export function localProbeKey(typedKey: string, endpointEditing: boolean): string {
+  return endpointEditing ? "" : typedKey.trim();
+}
+
+export const OLLAMA_PROBE_FAILED_MESSAGE = "Couldn't check Ollama right now. Try again.";
+
+/** What to show when the probe request itself fails in the browser (timeout, network); nothing for an abort. */
+export function probeErrorMessage(aborted: boolean): string | null {
+  return aborted ? null : OLLAMA_PROBE_FAILED_MESSAGE;
+}
+
+export type LocalProbeView = "looking" | "not-running" | "unreachable" | "list-failed" | "no-models" | "models";
+
+/** Which local-mode body to show for a probe result. A reachable Ollama with a message failed to list models. */
+export function localProbeView(
+  result: { reachable: boolean; models: OllamaModel[]; message: string } | null,
+  isDefaultBase: boolean,
+): LocalProbeView {
+  if (!result) return "looking";
+  if (!result.reachable) return isDefaultBase ? "not-running" : "unreachable";
+  if (result.models.length > 0) return "models";
+  return result.message ? "list-failed" : "no-models";
+}
 
 /** The Ollama model name without the litellm prefix: "ollama_chat/qwen3:8b" -> "qwen3:8b". */
 export function ollamaModelName(model: string): string {
@@ -269,7 +345,7 @@ export type OllamaSavePlan = {
   /** Trimmed key, for the draft test and for a create. */
   apiKey: string;
   runTest: boolean;
-  testTimeoutMs: number | undefined;
+  testTimeoutMs: number;
   /** api_key for an update: "" clears the saved key, undefined keeps it. */
   updateApiKey: string | undefined;
 };
@@ -292,7 +368,7 @@ export function planOllamaSave(
     apiBase,
     apiKey,
     runTest: saved === null || ollamaSaveNeedsTest(saved, { model, api_base: apiBase, apiKeyEntered: apiKey !== "" }),
-    testTimeoutMs: next.mode === "local" ? OLLAMA_LOCAL_TEST_TIMEOUT_MS : undefined,
+    testTimeoutMs: next.mode === "local" ? OLLAMA_LOCAL_TEST_TIMEOUT_MS : OLLAMA_CLOUD_TEST_TIMEOUT_MS,
     updateApiKey: apiKey || (leftCloud ? "" : undefined),
   };
 }

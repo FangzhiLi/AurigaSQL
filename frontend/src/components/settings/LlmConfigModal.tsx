@@ -10,7 +10,7 @@ import {
   MODEL_OPTIONS,
   displayLabelForProfile,
   formatConnectionError,
-  optionLabelByValue,
+  profileListSubtitle,
   type ModelOption,
   type ProviderId,
 } from "./llmModelOptions";
@@ -606,7 +606,7 @@ export function LlmConfigModal(props: {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-medium text-ink">{displayLabelForProfile(profile)}</span>
                       <span className="block truncate text-[12px] text-muted">
-                        {isDemo ? "Demo · runs on this computer" : `${providerLabel(profile.provider)} · ${optionLabelByValue(profile.model)}`}
+                        {isDemo ? "Demo · runs on this computer" : profileListSubtitle(profile, providerLabel(profile.provider))}
                       </span>
                     </span>
                   </button>
@@ -732,6 +732,7 @@ export function LlmConfigModal(props: {
                     profileId={isEdit ? selectedProfile?.id : undefined}
                     savedApiBase={selectedProfile?.provider === "ollama" ? selectedProfile.api_base : undefined}
                     savedModel={selectedProfile?.provider === "ollama" ? selectedProfile.model : undefined}
+                    hasSavedKey={selectedProfile?.provider === "ollama" && Boolean(selectedProfile.api_key_masked)}
                     disabled={readOnly || saving}
                   />
                   {ollamaModelName(ollama.model) && (
