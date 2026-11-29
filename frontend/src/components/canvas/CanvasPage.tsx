@@ -16,7 +16,7 @@ import {
   type NodeMouseHandler,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ChevronsDown, ChevronsUp, Clock3, Database, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, Unplug } from "lucide-react";
+import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
 import { CanvasRail } from "./CanvasRail";
 import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
@@ -1653,9 +1653,9 @@ function CanvasInner(props: {
                   className={toolbarIconButton(props.embedded)}
                 >
                   {allCardsExpanded ? (
-                    <ChevronsUp className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                    <FoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
                   ) : (
-                    <ChevronsDown className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
+                    <UnfoldVertical className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
                   )}
                 </button>
               </div>
