@@ -56,7 +56,8 @@ describe("buildCheckpoints", () => {
       { type: "runtime_status" as const, status: "running" as const, phase: "waiting_for_model" as const },
     ] };
     const model = renderToStaticMarkup(<AgentResultPage {...callbacks} conversation={waiting} conversations={[waiting]} />);
-    expect(model).toContain("Waiting for model response");
+    expect(model).toContain("Planning your query");
+    expect(model).not.toContain("Waiting for model response");
     expect(model).not.toContain("Exploring the database");
   });
   it("keeps a result-page details checkpoint when only SQL output remains visible", () => {

@@ -93,10 +93,12 @@ describe("extractAgentResult", () => {
       { type: "runtime_status", status: "running", phase: "waiting_for_model" },
     ];
     const state = () => ({ ...conv(buildTimeline(rawEvents)), rawEvents });
-    expect(extractAgentResult(state()).currentStep).toBe("Waiting for model response");
+    expect(extractAgentResult(state()).currentStep).toBe("Planning your query");
     rawEvents.push({ type: "tool_call", name: "run_sqlite_readonly", args: { sql: "SELECT Zip FROM schools" } });
     expect(extractAgentResult(state()).currentStep).toBe("Running SQL");
     rawEvents.push({ type: "tool_result", name: "run_sqlite_readonly", result: TABLE });
+    expect(extractAgentResult(state()).currentStep).toBe("Reviewing query results");
+    rawEvents.push({ type: "runtime_status", status: "running", phase: "waiting_for_model" });
     expect(extractAgentResult(state()).currentStep).toBe("Reviewing query results");
   });
 

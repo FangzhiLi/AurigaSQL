@@ -107,9 +107,11 @@ export function extractAgentResult(conv: Conversation): AgentResult {
     event.type === "runtime_status" || event.type === "user_message" || event.type === "tool_call" ||
     event.type === "tool_result" || event.type === "assistant_text" || event.type === "adk_event" || event.type === "schema_inspection");
   const phase = latestActivity?.type === "runtime_status" ? latestActivity.phase : undefined;
+  const previousStep = lastProcess ? describeStep(lastProcess) : null;
   const phaseLabels = {
     reading_schema: "Reading the schema",
-    waiting_for_model: "Waiting for model response",
+    waiting_for_model: previousStep === "Reviewing query results" || previousStep === "Preparing the answer"
+      ? previousStep : "Planning your query",
     preparing_result: "Preparing results",
   };
 
@@ -118,6 +120,6 @@ export function extractAgentResult(conv: Conversation): AgentResult {
     sql: sql && sql.trim() ? sql : null,
     result: result && result.trim() ? result : null,
     steps: processNodes.length,
-    currentStep: phase ? phaseLabels[phase] : lastProcess ? describeStep(lastProcess) : null,
+    currentStep: phase ? phaseLabels[phase] : previousStep,
   };
 }
