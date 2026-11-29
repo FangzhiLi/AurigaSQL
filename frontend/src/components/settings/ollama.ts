@@ -22,25 +22,136 @@ export const RECOMMENDED_OLLAMA_MODELS: Array<{
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 function clean(url: string): string {
-  let s = (url ?? "").trim().toLowerCase().replace(/\/$/, "");
+  let s = (url ?? "").trim().toLowerCase().replace(/\/+$/, "");
   if (s && !s.includes("://")) s = `http://${s}`;
   if (s.endsWith("/api")) s = s.slice(0, -4);
-  return s.replace(/\/$/, "");
+  return s.replace(/\/+$/, "");
 }
 
-function hostnameOf(parsed: URL): string {
-  // WHATWG keeps the brackets on IPv6 hosts.
-  return parsed.hostname.replace(/^\[|\]$/g, "");
+type Split = { scheme: string; hostname: string; portText: string };
+
+const HEX_GROUP = /^[0-9a-f]{1,4}$/i;
+
+function isIPv4(text: string): boolean {
+  const octets = text.split(".");
+  return octets.length === 4 && octets.every((o) => /^(0|[1-9][0-9]{0,2})$/.test(o) && Number(o) <= 255);
+}
+
+// Mirrors ipaddress.ip_address(): true for a valid IPv4 or IPv6 literal (IPv6 may carry a %scope).
+function isIpLiteral(text: string): { ok: boolean; v4: boolean } {
+  if (isIPv4(text)) return { ok: true, v4: true };
+  const [addr, sep, scope] = (() => {
+    const i = text.indexOf("%");
+    return i === -1 ? [text, "", ""] : [text.slice(0, i), "%", text.slice(i + 1)];
+  })();
+  if (sep && (!scope || scope.includes("%"))) return { ok: false, v4: false };
+  const parts = addr.split(":");
+  if (parts.length < 3) return { ok: false, v4: false };
+  if (parts[parts.length - 1].includes(".")) {
+    if (!isIPv4(parts[parts.length - 1])) return { ok: false, v4: false };
+    parts.pop();
+    parts.push("0", "0");
+  }
+  if (parts.length > 9) return { ok: false, v4: false };
+  let skip = -1;
+  for (let i = 1; i < parts.length - 1; i++) {
+    if (parts[i] === "") {
+      if (skip !== -1) return { ok: false, v4: false };
+      skip = i;
+    }
+  }
+  if (skip !== -1) {
+    let hi = skip;
+    let lo = parts.length - skip - 1;
+    if (!parts[0] && --hi) return { ok: false, v4: false };
+    if (!parts[parts.length - 1] && --lo) return { ok: false, v4: false };
+    if (8 - (hi + lo) < 1) return { ok: false, v4: false };
+  } else if (parts.length !== 8 || !parts[0] || !parts[parts.length - 1]) {
+    return { ok: false, v4: false };
+  }
+  const groups = parts.filter((g, i) => !(g === "" && skip !== -1 && (i === 0 || i === parts.length - 1 || i === skip)));
+  return { ok: groups.every((g) => HEX_GROUP.test(g)), v4: false };
+}
+
+function checkBracketedHost(hostname: string): void {
+  if (hostname.startsWith("v")) {
+    if (!/^v[a-f0-9]+\..+$/i.test(hostname)) throw new Error("IPvFuture address is invalid");
+    return;
+  }
+  const ip = isIpLiteral(hostname);
+  if (!ip.ok || ip.v4) throw new Error("Invalid bracketed host");
+}
+
+// Mirrors Python's urlsplit (scheme, hostname, port) for the cleaned string, including the ValueErrors it
+// raises (bad brackets, bad port). No percent-decoding, no IPv4 canonicalisation, backslash is an ordinary
+// character. ASCII inputs only: urlsplit's NFKC netloc check is not mirrored.
+function split(input: string): Split {
+  let url = input.replace(/[\t\r\n]/g, "");
+  let scheme = "";
+  const colon = url.indexOf(":");
+  if (colon > 0 && /^[a-zA-Z]/.test(url) && /^[a-zA-Z0-9+.-]*$/.test(url.slice(0, colon))) {
+    scheme = url.slice(0, colon).toLowerCase();
+    url = url.slice(colon + 1);
+  }
+  let netloc = "";
+  if (url.startsWith("//")) {
+    const end = url.slice(2).search(/[/?#]/);
+    netloc = end === -1 ? url.slice(2) : url.slice(2, 2 + end);
+    if (netloc.includes("[") !== netloc.includes("]")) throw new Error("Invalid IPv6 URL");
+    if (netloc.includes("[")) {
+      const info = netloc.slice(netloc.lastIndexOf("@") + 1);
+      const open = info.indexOf("[");
+      let host: string;
+      if (open !== -1) {
+        if (open > 0) throw new Error("Invalid IPv6 URL");
+        const bracketed = info.slice(1);
+        const close = bracketed.indexOf("]");
+        host = close === -1 ? bracketed : bracketed.slice(0, close);
+        const after = close === -1 ? "" : bracketed.slice(close + 1);
+        if (after && !after.startsWith(":")) throw new Error("Invalid IPv6 URL");
+      } else {
+        const i = info.indexOf(":");
+        host = i === -1 ? info : info.slice(0, i);
+      }
+      checkBracketedHost(host);
+    }
+  }
+
+  const hostinfo = netloc.slice(netloc.lastIndexOf("@") + 1);
+  let hostname: string;
+  let portText: string;
+  const open = hostinfo.indexOf("[");
+  if (open !== -1) {
+    const bracketed = hostinfo.slice(open + 1);
+    const close = bracketed.indexOf("]");
+    hostname = close === -1 ? bracketed : bracketed.slice(0, close);
+    const after = close === -1 ? "" : bracketed.slice(close + 1);
+    const c = after.indexOf(":");
+    portText = c === -1 ? "" : after.slice(c + 1);
+  } else {
+    const i = hostinfo.indexOf(":");
+    hostname = i === -1 ? hostinfo : hostinfo.slice(0, i);
+    portText = i === -1 ? "" : hostinfo.slice(i + 1);
+  }
+  const pct = hostname.indexOf("%");
+  const lowered = pct === -1 ? hostname.toLowerCase() : hostname.slice(0, pct).toLowerCase() + hostname.slice(pct);
+  return { scheme, hostname: lowered, portText };
 }
 
 export function normalizeOllamaBase(url: string): string {
   const cleaned = clean(url);
   if (!cleaned) return DEFAULT_OLLAMA_BASE;
   try {
-    const parsed = new URL(cleaned);
-    if (LOCAL_HOSTS.has(hostnameOf(parsed))) {
-      const scheme = parsed.protocol.replace(/:$/, "");
-      return `${scheme}://localhost${parsed.port ? `:${parsed.port}` : ""}`;
+    const parts = split(cleaned);
+    if (LOCAL_HOSTS.has(parts.hostname)) {
+      // Python validates the port lazily (.port), so only a local host reaches this check.
+      let port = 0;
+      if (parts.portText) {
+        if (!/^[0-9]+$/.test(parts.portText)) throw new Error("Port could not be cast to integer value");
+        port = Number(parts.portText);
+        if (port > 65535) throw new Error("Port out of range 0-65535");
+      }
+      return `${parts.scheme || "http"}://localhost${port ? `:${port}` : ""}`;
     }
   } catch {
     // fall through: never throw
@@ -50,7 +161,7 @@ export function normalizeOllamaBase(url: string): string {
 
 export function isOllamaCloud(url: string): boolean {
   try {
-    const host = hostnameOf(new URL(clean(url)));
+    const host = split(clean(url)).hostname;
     return host === "ollama.com" || host === "www.ollama.com";
   } catch {
     return false;

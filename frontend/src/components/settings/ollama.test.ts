@@ -45,6 +45,45 @@ describe("normalizeOllamaBase variants", () => {
   });
 });
 
+// Expected values are the backend's (shared/ollama.py) outputs for the same inputs.
+describe("backend parity (urlsplit semantics)", () => {
+  const normalizeCases: Array<[string, string]> = [
+    ["http://localhost:80", "http://localhost:80"],
+    ["https://localhost:443", "https://localhost:443"],
+    ["http://127.0.0.1:0", "http://localhost"],
+    ["http://127.1:11434", "http://127.1:11434"],
+    ["http://2130706433:11434", "http://2130706433:11434"],
+    ["http://[0:0:0:0:0:0:0:1]:11434", "http://[0:0:0:0:0:0:0:1]:11434"],
+    ["http://%6cocalhost:11434", "http://%6cocalhost:11434"],
+    ["http://ollama.com\\@evil.test", "http://ollama.com\\@evil.test"],
+    ["https://ollama.com\\x", "https://ollama.com\\x"],
+    ["http://h:1//", "http://h:1"],
+    ["localhost:", "http://localhost"],
+    ["localhost:abc", "http://localhost:abc"],
+    ["http://127.0.0.1:99999", "http://127.0.0.1:99999"],
+    ["http://[::1", "http://[::1"],
+    ["http://u:p@localhost:5", "http://localhost:5"],
+    ["http://localhost?x", "http://localhost"],
+    ["http://[::1]x:5", "http://[::1]x:5"],
+    [":[::1[::1]@127.0.0.1", "http://:[::1[::1]@127.0.0.1"],
+    ["www.ollama.com:https://", "http://www.ollama.com:https:"],
+  ];
+  it.each(normalizeCases)("normalize %s", (input, expected) => {
+    expect(normalizeOllamaBase(input)).toBe(expected);
+  });
+  const cloudCases: Array<[string, boolean]> = [
+    ["http://ollama.com\\@evil.test", false],
+    ["https://ollama.com\\x", false],
+    ["https://ollama.com.evil.test", false],
+    ["https://ollama.com", true],
+    ["www.ollama.com:https://", true],
+    ["u:p@abc[::1]abcu:p@www.ollama.com", false],
+  ];
+  it.each(cloudCases)("isOllamaCloud %s", (input, expected) => {
+    expect(isOllamaCloud(input)).toBe(expected);
+  });
+});
+
 describe("modeForBase", () => {
   it("maps bases to modes", () => {
     expect(modeForBase("https://ollama.com/")).toBe("cloud");
