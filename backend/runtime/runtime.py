@@ -46,6 +46,7 @@ from data.engines.session import cleanup_data_session, execute_final_sql
 from shared.config import LOGS_DIR
 from shared.llm_compat import UserFacingLLMError, friendly_llm_error, llm_call_kwargs
 from shared.model_registry import get_spec, resolve_credentials
+from shared.ollama import warn_if_near_context_limit
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ class RegistryLiteLLMConnector(LLMConnector):
             "temperature": 0.0,
             "max_tokens": self.spec.max_tokens,
             "num_retries": 0,
-            **llm_call_kwargs(self.spec.litellm_model),
+            **llm_call_kwargs(self.spec.litellm_model, api_base=self.spec.api_base),
         }
         kwargs.update(resolve_credentials(self.spec))
         if self.temporary:
@@ -107,6 +108,7 @@ class RegistryLiteLLMConnector(LLMConnector):
             raise UserFacingLLMError(
                 friendly_llm_error(exc, provider=self.spec.provider, model=self.spec.litellm_model, api_base=self.spec.api_base)
             ) from exc
+        warn_if_near_context_limit(self.spec.litellm_model, self.spec.api_base, response)
         message = response.choices[0].message
         usage = response.usage
         usage_details = getattr(usage, "completion_tokens_details", None) if usage else None

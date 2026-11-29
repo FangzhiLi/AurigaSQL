@@ -1,5 +1,9 @@
 """Ollama address rules and per-call options. Pure functions, no I/O."""
+import logging
+from typing import Any
 from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_OLLAMA_BASE = "http://localhost:11434"
 OLLAMA_CLOUD_BASE = "https://ollama.com"
@@ -56,3 +60,15 @@ def ollama_call_options(model: str, api_base: str) -> dict:
     if is_local_ollama_model(model, api_base):
         return {"num_ctx": OLLAMA_NUM_CTX, "keep_alive": OLLAMA_KEEP_ALIVE}
     return {}
+
+
+def warn_if_near_context_limit(model: str, api_base: str, response: Any) -> None:
+    """Log a warning when a local Ollama prompt nearly fills the context window."""
+    if not is_local_ollama_model(model, api_base):
+        return
+    tokens = getattr(getattr(response, "usage", None), "prompt_tokens", None)
+    if isinstance(tokens, (int, float)) and tokens >= 0.9 * OLLAMA_NUM_CTX:
+        logger.warning(
+            "Ollama prompt used %s of %s context tokens for %s; older context may be cut off.",
+            tokens, OLLAMA_NUM_CTX, model,
+        )

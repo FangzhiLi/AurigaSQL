@@ -40,3 +40,23 @@ class OllamaAddressTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ContextWarningTests(unittest.TestCase):
+    @staticmethod
+    def _resp(tokens):
+        from types import SimpleNamespace
+        return SimpleNamespace(usage=SimpleNamespace(prompt_tokens=tokens))
+
+    def test_warns_near_context_limit(self):
+        from shared.ollama import warn_if_near_context_limit
+        with self.assertLogs("shared.ollama", "WARNING"):
+            warn_if_near_context_limit("ollama_chat/qwen3:8b", "http://localhost:11434", self._resp(14746))
+
+    def test_no_warning_below_limit_or_for_cloud(self):
+        from types import SimpleNamespace
+        from shared.ollama import warn_if_near_context_limit
+        with self.assertNoLogs("shared.ollama", "WARNING"):
+            warn_if_near_context_limit("ollama_chat/qwen3:8b", "http://localhost:11434", self._resp(14745))
+            warn_if_near_context_limit("ollama_chat/gpt-oss:120b", "https://ollama.com", self._resp(16000))
+            warn_if_near_context_limit("ollama_chat/qwen3:8b", "http://localhost:11434", SimpleNamespace())

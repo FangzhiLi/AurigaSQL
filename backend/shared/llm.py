@@ -29,7 +29,7 @@ except ImportError:
             max_tokens=max_tokens,
             num_retries=MAX_RETRIES,
             timeout=1500,
-            **llm_call_kwargs(model_name, side_call=True),
+            **llm_call_kwargs(model_name, side_call=True, api_base=settings.litellm_api_base or ""),
         )
         if settings.litellm_api_base:
             kwargs["api_base"] = settings.litellm_api_base

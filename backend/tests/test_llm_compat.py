@@ -166,3 +166,47 @@ class FriendlyErrorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OllamaKwargsTests(unittest.TestCase):
+    LOCAL = "http://localhost:11434"
+
+    def test_local_ollama_gets_context_and_keep_alive(self):
+        kwargs = llm_call_kwargs("ollama_chat/qwen3:8b", api_base=self.LOCAL)
+        self.assertEqual(kwargs["num_ctx"], 16384)
+        self.assertEqual(kwargs["keep_alive"], "30m")
+        self.assertIs(kwargs["drop_params"], True)
+
+    def test_local_ollama_side_call_turns_thinking_off(self):
+        kwargs = llm_call_kwargs("ollama_chat/qwen3:8b", side_call=True, api_base=self.LOCAL)
+        self.assertEqual(kwargs["reasoning_effort"], "none")
+        self.assertNotIn("reasoning_effort", llm_call_kwargs("ollama_chat/qwen3:8b", api_base=self.LOCAL))
+
+    def test_options_reach_the_ollama_request_body(self):
+        from litellm.llms.ollama.chat.transformation import OllamaChatConfig
+
+        kwargs = llm_call_kwargs("ollama_chat/qwen3:8b", api_base=self.LOCAL)
+        params = litellm.utils.get_optional_params(
+            model="qwen3:8b",
+            custom_llm_provider="ollama_chat",
+            drop_params=kwargs["drop_params"],
+            num_ctx=kwargs["num_ctx"],
+            keep_alive=kwargs["keep_alive"],
+            max_tokens=100,
+        )
+        body = OllamaChatConfig().transform_request(
+            model="qwen3:8b",
+            messages=[{"role": "user", "content": "hi"}],
+            optional_params=dict(params),
+            litellm_params={},
+            headers={},
+        )
+        self.assertEqual(body["options"]["num_ctx"], 16384)
+        self.assertEqual(body["keep_alive"], "30m")
+
+    def test_cloud_and_other_models_unchanged(self):
+        for model, base in (("ollama_chat/gpt-oss:120b", "https://ollama.com"), ("openai/gpt-6.2-sol", "")):
+            kwargs = llm_call_kwargs(model, side_call=True, api_base=base)
+            self.assertNotIn("num_ctx", kwargs, model)
+            self.assertNotIn("keep_alive", kwargs, model)
+            self.assertNotEqual(kwargs.get("reasoning_effort"), "none", model)

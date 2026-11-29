@@ -20,6 +20,8 @@ from urllib.parse import urlparse
 
 import litellm
 
+from shared.ollama import is_local_ollama_model, ollama_call_options
+
 PROVIDER_LABELS = {
     "openai": "OpenAI",
     "anthropic": "Anthropic",
@@ -50,9 +52,13 @@ def _is_anthropic(model: str) -> bool:
     return model.startswith(("claude-", "anthropic/"))
 
 
-def llm_call_kwargs(model: str, *, side_call: bool = False) -> dict[str, Any]:
+def llm_call_kwargs(model: str, *, side_call: bool = False, api_base: str = "") -> dict[str, Any]:
     kwargs: dict[str, Any] = {"drop_params": True}
-    if side_call and model.startswith("openai/glm-"):
+    if is_local_ollama_model(model, api_base):
+        kwargs.update(ollama_call_options(model, api_base))
+        if side_call:
+            kwargs["reasoning_effort"] = "none"
+    elif side_call and model.startswith("openai/glm-"):
         # Z.ai GLM thinks for hundreds of tokens even on a title, and LiteLLM does not know it
         # reasons, so reasoning_effort would be dropped. Z.ai's own switch turns it off.
         kwargs["extra_body"] = {"thinking": {"type": "disabled"}}

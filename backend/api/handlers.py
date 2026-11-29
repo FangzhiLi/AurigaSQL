@@ -651,7 +651,7 @@ def _call_llm_for_selected_model(
             max_tokens=max_tokens,
             num_retries=5,
             timeout=1500,
-            **llm_call_kwargs(spec.litellm_model, side_call=True),
+            **llm_call_kwargs(spec.litellm_model, side_call=True, api_base=spec.api_base),
         )
         kwargs.update(resolve_credentials(spec))
         try:
@@ -673,7 +673,7 @@ def _call_llm_for_selected_model(
         max_tokens=max_tokens,
         num_retries=5,
         timeout=1500,
-        **llm_call_kwargs(router_model, side_call=True),
+        **llm_call_kwargs(router_model, side_call=True, api_base=settings.litellm_api_base or ""),
     )
     if settings.litellm_api_base:
         kwargs["api_base"] = settings.litellm_api_base
