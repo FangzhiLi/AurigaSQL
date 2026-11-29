@@ -7,6 +7,7 @@ import {
   expectRecord,
   expectString,
   jsonFetch,
+  httpError,
 } from "./client";
 
 export type TaskItem = {
@@ -562,7 +563,7 @@ export const bff = {
     });
     if (!response.ok) {
       const text = await response.text().catch(() => "");
-      throw new Error(`${response.status} ${response.statusText}: ${text.slice(0, 200)}`);
+      throw httpError(response, text);
     }
     return parseDatabaseFileImportResponse(await response.json());
   },

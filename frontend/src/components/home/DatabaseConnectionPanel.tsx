@@ -30,6 +30,8 @@ const ENGINE_CHOICES: DataEngine[] = ["postgres", "mysql", "duckdb", "sqlite"];
 const DEMO_GROUP_IDS: DemoGroupId[] = ["bird", "bird_interact_a"];
 type ConnectionMode = DataEngine | "demo" | null;
 
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 const SSL_MODE_HINTS: Record<PostgresSslMode, string> = {
   disable: "Plaintext connection without TLS. Best for local Docker or localhost demos.",
   allow: "Tries unencrypted first, then falls back to SSL if the server requires it.",
@@ -76,6 +78,8 @@ export function DatabaseConnectionPanel(props: {
   const [mode, setMode] = useState<ConnectionMode>(showDemoOption ? "demo" : "postgres");
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
+  // Why the last picked file was rejected; kept so Test/Save can repeat it instead of "path required".
+  const [fileError, setFileError] = useState<string | null>(null);
   const [host, setHost] = useState("127.0.0.1");
   const [port, setPort] = useState("5432");
   const [database, setDatabase] = useState("");
@@ -158,6 +162,7 @@ export function DatabaseConnectionPanel(props: {
       setMode(showDemoOption ? "demo" : "postgres");
       setName("");
       setPath("");
+      setFileError(null);
       setHost("127.0.0.1");
       setPort("5432");
       setDatabase("");
@@ -175,6 +180,7 @@ export function DatabaseConnectionPanel(props: {
     setMode(conn.engine);
     setName(conn.name);
     setPath(conn.path || "");
+    setFileError(null);
     setHost(conn.host || "127.0.0.1");
     setPort(conn.port ? String(conn.port) : conn.engine === "mysql" ? "3306" : "5432");
     setDatabase(conn.database || "");
@@ -281,6 +287,7 @@ export function DatabaseConnectionPanel(props: {
       }
     } else {
       setPath(value.path ?? "");
+      setFileError(null);
     }
     setTestFeedback(null);
     setMessage("Parsed connection details. Click Test to verify.");
@@ -310,6 +317,7 @@ export function DatabaseConnectionPanel(props: {
 
   function applySelectedPath(selectedPath: string) {
     setPath(selectedPath);
+    setFileError(null);
     invalidateDraftResults();
     if (!name.trim()) {
       const fileName = selectedPath.split(/[\\/]/).pop() ?? "";
@@ -335,7 +343,7 @@ export function DatabaseConnectionPanel(props: {
         }
       } catch (error) {
         if (!request.isCurrent()) return;
-        setMessage(`Failed to select file: ${String(error)}`);
+        setMessage(`Failed to select file: ${errorText(error)}`);
         setMessageTone("error");
       } finally {
         if (request.isCurrent()) setBusy(null);
@@ -361,12 +369,16 @@ export function DatabaseConnectionPanel(props: {
         setMessage(result.message || "File selected");
         setMessageTone("info");
       } else {
-        setMessage(result.message || "Selected file could not be validated");
+        const reason = result.message || "Selected file could not be validated";
+        setMessage(reason);
+        setFileError(reason);
         setMessageTone("error");
       }
     } catch (error) {
       if (!request.isCurrent()) return;
-      setMessage(`Failed to import file: ${String(error)}`);
+      const reason = `Failed to import file: ${errorText(error)}`;
+      setMessage(reason);
+      setFileError(reason);
       setMessageTone("error");
     } finally {
       if (request.isCurrent()) setBusy(null);
@@ -381,7 +393,7 @@ export function DatabaseConnectionPanel(props: {
       return;
     }
     if (!isNetworkEngine && !path.trim()) {
-      setMessage("File path is required");
+      setMessage(fileError ?? "File path is required");
       setMessageTone("error");
       return;
     }
@@ -420,7 +432,7 @@ export function DatabaseConnectionPanel(props: {
       const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
       setTestFeedback({
         ok: false,
-        message: String(error),
+        message: errorText(error),
         latencyMs,
         schemaPreview: "",
       });
@@ -441,7 +453,7 @@ export function DatabaseConnectionPanel(props: {
       return;
     }
     if (!isNetworkEngine && !path.trim()) {
-      setMessage("Name and file path are required");
+      setMessage(fileError ?? "Name and file path are required");
       setMessageTone("error");
       return;
     }
@@ -503,7 +515,7 @@ export function DatabaseConnectionPanel(props: {
       }
     } catch (error) {
       if (draftRevisionRef.current !== requestRevision) return;
-      setMessage(String(error));
+      setMessage(errorText(error));
       setMessageTone("error");
     } finally {
       if (draftRevisionRef.current === requestRevision) setBusy(null);
@@ -533,7 +545,7 @@ export function DatabaseConnectionPanel(props: {
       props.onDemoGroupConnected?.(selected);
     } catch (error) {
       setMessageTone("error");
-      setMessage(`Failed to connect demo data: ${String(error)}`);
+      setMessage(`Failed to connect demo data: ${errorText(error)}`);
     } finally {
       setPresetBusy(false);
     }
@@ -556,7 +568,7 @@ export function DatabaseConnectionPanel(props: {
       results.forEach((result) => props.onDemoGroupConnected?.(result));
     } catch (error) {
       setMessageTone("error");
-      setMessage(`Failed to disconnect demo data: ${String(error)}`);
+      setMessage(`Failed to disconnect demo data: ${errorText(error)}`);
     } finally {
       setPresetBusy(false);
     }
@@ -625,7 +637,7 @@ export function DatabaseConnectionPanel(props: {
                     "cursor-not-allowed opacity-40 hover:bg-canvas hover:text-muted",
                 )}
               >
-                <DialectIcon dialect={item} className="h-4 w-4" />
+                <DialectIcon dialect={item} className="h-4 w-4" decorative />
                 <span className="truncate">{dialectLabel(item)}</span>
               </button>
             );
@@ -718,7 +730,7 @@ export function DatabaseConnectionPanel(props: {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <DialectIcon dialect={engine} className="h-4 w-4" />
+                <DialectIcon dialect={engine} className="h-4 w-4" decorative={!isEditMode} />
                 <span className="truncate text-[13px] font-semibold text-ink">
                   {isEditMode ? `Edit ${editing.name}` : `${selectedEngineLabel} connection`}
                 </span>
@@ -991,6 +1003,7 @@ export function DatabaseConnectionPanel(props: {
                       value={path}
                       onChange={(event) => {
                         setPath(event.target.value);
+                        setFileError(null);
                         invalidateDraftResults();
                       }}
                       placeholder={
