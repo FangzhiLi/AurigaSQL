@@ -172,7 +172,7 @@ export function HomeSidebar(props: {
                 onClick={() => props.onOpen(item.latest.id)}
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
-                <HistoryAvatar seed={item.key} index={c.historyAvatar} className="h-8 w-8 shrink-0 text-muted" />
+                <HistoryAvatar seed={item.key} index={c.historyAvatar} variant={c.historyAvatarVariant} className="h-8 w-8 shrink-0 text-muted" />
                 <span className="block min-w-0 flex-1">
                   <HistoryTitle title={c.summary ?? c.title} selected={selected} running={running} />
                   <span className={cn("mt-1 flex items-center gap-1.5 text-[12px]", selected ? "text-accent/75" : "text-faint")}>

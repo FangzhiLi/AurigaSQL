@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { PET_COUNT, renderPet } from "./historyAvatarPets";
 import { useHistoryIconStyle, type HistoryIconStyle } from "../../lib/historyIcons";
 import { INK, INK_ON_DARK, isDark, RETRO_EXPRESSIONS, RetroFace, type FaceSpot } from "./retroFace";
-import { HISTORY_AVATAR_COUNTS, historyAvatarIndex } from "../../lib/historyAvatar";
+import { HISTORY_AVATAR_COUNTS, historyAvatarHue, historyAvatarIndex } from "../../lib/historyAvatar";
 export { HISTORY_AVATAR_COUNTS, historyAvatarIndex } from "../../lib/historyAvatar";
 
 /* History icons use a saved assignment, with a stable key hash for older entries.
@@ -426,6 +426,7 @@ export function HistoryAvatar(props: {
   set?: HistoryAvatarSet;
   /** Saved assignment or Settings preview index; defaults to the seed's hash. */
   index?: number;
+  variant?: number;
   className?: string;
 }) {
   const preference = useHistoryIconStyle();
@@ -433,9 +434,13 @@ export function HistoryAvatar(props: {
   return set ? <AvatarSvg {...props} set={set} /> : null;
 }
 
-function AvatarSvg({ seed, set, index, className }: { seed: string; set: HistoryAvatarSet; index?: number; className?: string }) {
+function AvatarSvg({ seed, set, index, variant = 0, className }: { seed: string; set: HistoryAvatarSet; index?: number; variant?: number; className?: string }) {
   const id = `ha-${useId().replace(/:/g, "")}`;
   const i = index === undefined ? historyAvatarIndex(seed, HISTORY_AVATAR_COUNTS[set]) : index % HISTORY_AVATAR_COUNTS[set];
+  const hue = historyAvatarHue(variant);
+  const style = variant === 0 ? undefined : set === "starSketch"
+    ? { color: `hsl(${200 + hue} 38% 45%)` }
+    : { filter: `hue-rotate(${hue}deg)` };
 
   let content: ReactNode;
   switch (set) {
@@ -458,7 +463,7 @@ function AvatarSvg({ seed, set, index, className }: { seed: string; set: History
   }
 
   return (
-    <svg viewBox={VIEW_BOX[set]} aria-hidden="true" focusable="false" className={className}>
+    <svg viewBox={VIEW_BOX[set]} aria-hidden="true" focusable="false" className={className} style={style}>
       {content}
     </svg>
   );

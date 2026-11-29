@@ -77,7 +77,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: action.createdAt,
       };
-      conversation.historyAvatar = assignHistoryAvatar(state.conversations, conversation);
+      Object.assign(conversation, assignHistoryAvatar(state.conversations, conversation));
       return {
         ...state,
         conversations: [conversation, ...state.conversations],
@@ -139,7 +139,9 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: pending?.createdAt ?? action.createdAt,
       };
-      conv.historyAvatar = pending?.historyAvatar ?? assignHistoryAvatar(state.conversations, conv);
+      Object.assign(conv, pending ? {
+        historyAvatar: pending.historyAvatar, historyAvatarVariant: pending.historyAvatarVariant,
+      } : assignHistoryAvatar(state.conversations, conv));
       if (pending) {
         return {
           ...patch(state, pending.id, () => conv),
@@ -192,7 +194,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: action.createdAt,
       };
-      conv.historyAvatar = assignHistoryAvatar(state.conversations, conv);
+      Object.assign(conv, assignHistoryAvatar(state.conversations, conv));
       return {
         ...state,
         view: "canvas",

@@ -22,6 +22,7 @@ export type SourceMismatch = {
 export type Conversation = {
   id: string; // backend task_id
   historyAvatar?: number; // assigned once per History work; reduced modulo the selected icon set
+  historyAvatarVariant?: number; // fixed palette variation, unique with its shape across saved works
   temporary?: boolean;
   provisional?: boolean;
   sourceMismatch?: SourceMismatch;

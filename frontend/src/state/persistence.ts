@@ -4,6 +4,7 @@ import { inferDataEngine, normalizeDataEngine } from "../lib/databaseEngine";
 import type { DataSource } from "../api/bff";
 import { CANVAS_TONES, type CanvasToneId } from "../lib/canvasTones";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
+import { normalizeHistoryAvatars } from "../lib/historyAvatar";
 
 const STORAGE_KEY = "aurigasql.app-state.v1";
 const LEGACY_STORAGE_KEY = "dbagent.app-state.v1";
@@ -96,6 +97,8 @@ function readConversation(value: unknown): Conversation | null {
     id: record.id,
     historyAvatar: typeof record.historyAvatar === "number" && Number.isSafeInteger(record.historyAvatar) && record.historyAvatar >= 0
       ? record.historyAvatar : undefined,
+    historyAvatarVariant: typeof record.historyAvatarVariant === "number" && Number.isSafeInteger(record.historyAvatarVariant) && record.historyAvatarVariant >= 0
+      ? record.historyAvatarVariant : undefined,
     source: readSource(record.source, record.database),
     database: record.database,
     databases: record.databases as string[],
@@ -139,7 +142,7 @@ function normalizeState(value: unknown): AppState {
   return {
     view: "home",
     sidebar_width: normalizeSidebarWidth(record.sidebar_width),
-    conversations,
+    conversations: normalizeHistoryAvatars(conversations),
     activeId: null,
     canvasDb: typeof record.canvasDb === "string" ? record.canvasDb : null,
     currentCanvasWorkId: typeof record.currentCanvasWorkId === "string" ? record.currentCanvasWorkId : null,
