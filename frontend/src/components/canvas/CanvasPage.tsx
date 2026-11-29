@@ -1079,6 +1079,17 @@ function CanvasInner(props: {
             rowX,
             rowX + cardWidth(tn),
             out.flatMap((node) => {
+              // A follow-up draft being written is an obstacle too, so a thread
+              // that gets re-laid out (e.g. after a tool group expands) never
+              // lands on top of it.
+              if (node.type === "floatingDraft" && node.id.startsWith("branch-draft:")) {
+                return [{
+                  top: node.position.y,
+                  bottom: node.position.y + (nodeHeights[node.id] ?? BRANCH_DRAFT_H),
+                  left: node.position.x,
+                  right: node.position.x + FLOATING_DRAFT_W,
+                }];
+              }
               if (node.type !== "card") return [];
               const blockerTop = node.position.y;
               return [{
