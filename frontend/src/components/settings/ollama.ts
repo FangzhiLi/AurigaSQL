@@ -144,7 +144,7 @@ function split(input: string): Split {
 /**
  * The base to send requests to: the address as typed (case, path, userinfo, port, host all kept), minus
  * surrounding whitespace, trailing "/" and a trailing "/api", with "http://" added when no scheme is given.
- * Mirrors backend ollama_transport_base. Chat uses the saved base as is, so requests must not rewrite it.
+ * Mirrors backend ollama_transport_base. Chat, the probe and the preload all send requests to this base, so the saved value is already clean.
  */
 export function ollamaTransportBase(url: string): string {
   let s = (url ?? "").trim().replace(/\/+$/, "");

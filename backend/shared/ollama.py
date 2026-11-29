@@ -49,7 +49,7 @@ def _hostname(url: str) -> str:
 def ollama_transport_base(url: str) -> str:
     """The base to send requests to: the address as typed (case, path, userinfo, port, host all kept),
     minus surrounding whitespace, trailing "/" and a trailing "/api", with "http://" added when no scheme
-    is given. Chat (LiteLLM) uses the saved base as is, so the probe and preload must not rewrite it."""
+    is given. Chat (LiteLLM), the probe and the preload all use this same base."""
     url = (url or "").strip().rstrip("/")
     if url.lower().endswith("/api"):
         url = url[: -len("/api")]
@@ -169,7 +169,7 @@ class OllamaRedirectError(Exception):
 
 
 def _redirect_error(exc: urllib.error.HTTPError, url: str, secret: str) -> OllamaRedirectError:
-    base = url.split("/api/", 1)[0]
+    base = url.rsplit("/api/", 1)[0]
     return OllamaRedirectError(base, exc.code, exc.headers.get("Location", "") if exc.headers else "", secret)
 
 

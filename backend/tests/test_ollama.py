@@ -612,9 +612,6 @@ class KeyStaysWithAddressTests(unittest.TestCase):
         self.assertEqual(models[p.id]["label"], "Qwen3 1.7B")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ResolveCredentialsBaseTests(unittest.TestCase):
     def _spec(self, provider, model, base):
@@ -716,3 +713,16 @@ class RedirectTests(unittest.TestCase):
         self.assertIn("redirected the request", message)
         self.assertNotIn("not downloaded", message)
         self.assertNotIn("secret", message + detail)
+
+
+class RedirectMessageHostTests(unittest.TestCase):
+    def test_proxy_path_containing_api_keeps_its_address(self):
+        from shared.ollama import OllamaRedirectError, _redirect_error
+        import urllib.error
+        exc = urllib.error.HTTPError("u", 302, "Found", {"Location": "http://x/"}, None)
+        err = _redirect_error(exc, "http://host/api/ollama/api/generate", "")
+        self.assertIsInstance(err, OllamaRedirectError)
+        self.assertIn("Ollama at host/api/ollama redirected", err.message)
+
+if __name__ == "__main__":
+    unittest.main()
