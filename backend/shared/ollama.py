@@ -1,5 +1,9 @@
 """Ollama address rules and per-call options. Pure functions, no I/O."""
+import json
 import logging
+import socket
+import urllib.error
+import urllib.request
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -13,6 +17,15 @@ OLLAMA_KEEP_ALIVE = "30m"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _CLOUD_HOSTS = {"ollama.com", "www.ollama.com"}
 _PREFIX = "ollama_chat/"
+
+OLLAMA_TOOL_PROBE = {
+    "type": "function",
+    "function": {
+        "name": "ping",
+        "description": "Connection check",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
 
 
 def _clean(url: str) -> str:
@@ -72,3 +85,31 @@ def warn_if_near_context_limit(model: str, api_base: str, response: Any) -> None
             "Ollama prompt used %s of %s context tokens for %s; older context may be cut off.",
             tokens, OLLAMA_NUM_CTX, model,
         )
+
+
+def preload_ollama_model(model: str, api_base: str, api_key: str = "", timeout: float = 120) -> None:
+    """Load a model into Ollama's memory with the same options chat uses.
+
+    Raises TimeoutError if loading takes longer than `timeout`, OSError if Ollama is unreachable.
+    """
+    name = model[len(_PREFIX):] if model.startswith(_PREFIX) else model
+    body = json.dumps(
+        {"model": name, "keep_alive": OLLAMA_KEEP_ALIVE, "options": {"num_ctx": OLLAMA_NUM_CTX}}
+    ).encode()
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    request = urllib.request.Request(
+        f"{normalize_ollama_base(api_base)}/api/generate", data=body, headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
+            resp.read()
+    except urllib.error.HTTPError as exc:
+        raise OSError(f"Ollama returned HTTP {exc.code} while loading {name}") from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, (socket.timeout, TimeoutError)):
+            raise TimeoutError(str(exc.reason)) from exc
+        raise OSError(str(exc.reason)) from exc
+    except socket.timeout as exc:
+        raise TimeoutError(str(exc)) from exc

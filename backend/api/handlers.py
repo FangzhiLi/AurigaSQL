@@ -882,13 +882,15 @@ def _validate_profile_payload(
 
 def _test_profile_connection(
     provider: str, model: Optional[str], api_key: Optional[str], api_base: Optional[str]
-) -> tuple[bool, str, str]:
-    """Return (ok, message for the user, raw provider error or "")."""
+) -> tuple[bool, str, str, bool]:
+    """Return (ok, message for the user, raw provider error or "", timed_out)."""
     import litellm
+    from shared import ollama as ollama_mod
 
     model = (model or "").strip()
     api_key = (api_key or "").strip()
     api_base = (api_base or "").strip()
+    local_ollama = ollama_mod.is_local_ollama_model(model, api_base)
 
     kwargs = {
         "model": model,
@@ -899,24 +901,52 @@ def _test_profile_connection(
         "temperature": 0.0,
         # Room for a reasoning model to think before it writes "OK".
         "max_tokens": 256,
-        "num_retries": 1,
-        "timeout": 45,
-        **llm_call_kwargs(model, side_call=True),
+        # A local model may need a long first load; retrying would only restart it.
+        "num_retries": 0 if local_ollama else 1,
+        "timeout": 120 if local_ollama else 45,
+        **llm_call_kwargs(model, side_call=True, api_base=api_base),
     }
+    if model.startswith("ollama_chat/"):
+        # Chat sends tools, so a model that cannot use them must fail here, not mid-conversation.
+        kwargs["tools"] = [ollama_mod.OLLAMA_TOOL_PROBE]
     if api_base:
         kwargs["api_base"] = api_base
     if api_key:
         kwargs["api_key"] = api_key
     elif api_base and model.startswith("openai/"):
         kwargs["api_key"] = "not-needed"
+    if local_ollama:
+        try:
+            ollama_mod.preload_ollama_model(model, api_base, api_key)
+        except TimeoutError as exc:
+            logger.warning("ollama preload timed out model=%s", model)
+            return (
+                False,
+                f'"{model[len("ollama_chat/"):]}" did not finish loading in time. Try again, or pick a smaller model.',
+                str(exc),
+                True,
+            )
+        except OSError as exc:
+            logger.warning("ollama preload failed model=%s: %s", model, exc)
+            return (
+                False,
+                f"Could not reach Ollama at {api_base or ollama_mod.DEFAULT_OLLAMA_BASE}. Start Ollama, then try again.",
+                str(exc),
+                False,
+            )
     try:
         resp = litellm.completion(**kwargs)
     except Exception as exc:
         logger.warning("llm connection test failed model=%s: %s", model, exc)
-        return False, friendly_llm_error(exc, provider=provider, model=model, api_base=api_base), str(exc)
+        return (
+            False,
+            friendly_llm_error(exc, provider=provider, model=model, api_base=api_base),
+            str(exc),
+            isinstance(exc, litellm.Timeout),
+        )
     # Any reply proves the key, endpoint and model work, even an empty one from a model
     # that spent the whole budget thinking.
-    return True, completion_text(resp) or "Connection succeeded", ""
+    return True, completion_text(resp) or "Connection succeeded", "", False
 
 
 async def health():
@@ -1006,26 +1036,26 @@ async def set_llm_default(req: SetDefaultRequest):
 async def test_llm_config(profile_id: str):
     user_profile = get_user_profile(profile_id)
     if user_profile:
-        ok, message, detail = await asyncio.to_thread(
+        ok, message, detail, timed_out = await asyncio.to_thread(
             _test_profile_connection,
             user_profile.provider,
             user_profile.model,
             user_profile.api_key,
             user_profile.api_base,
         )
-        return {"ok": ok, "message": message, "detail": detail}
+        return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
     spec = next((item for item in all_specs() if item.id == profile_id), None)
     if not spec:
         raise HTTPException(404, "Profile not found")
-    ok, message, detail = await asyncio.to_thread(
+    ok, message, detail, timed_out = await asyncio.to_thread(
         _test_profile_connection,
         spec.provider,
         spec.litellm_model,
         spec.api_key,
         spec.api_base,
     )
-    return {"ok": ok, "message": message, "detail": detail}
+    return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
 
 async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
@@ -1034,14 +1064,14 @@ async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     api_key = req.api_key if req.api_key not in (None, "", *MASK_SENTINELS) else (profile.api_key if profile else "")
     api_base = req.api_base if req.api_base is not None else (profile.api_base if profile else "")
     _validate_profile_payload(req.provider, model, api_key, api_base)
-    ok, message, detail = await asyncio.to_thread(
+    ok, message, detail, timed_out = await asyncio.to_thread(
         _test_profile_connection,
         req.provider,
         model,
         api_key,
         api_base,
     )
-    return {"ok": ok, "message": message, "detail": detail}
+    return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
 
 async def local_model_status():

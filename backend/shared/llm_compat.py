@@ -57,7 +57,9 @@ def llm_call_kwargs(model: str, *, side_call: bool = False, api_base: str = "") 
     if is_local_ollama_model(model, api_base):
         kwargs.update(ollama_call_options(model, api_base))
         if side_call:
-            kwargs["reasoning_effort"] = "none"
+            # LiteLLM passes reasoning_effort through for gpt-oss, which accepts only low/medium/high.
+            name = model[len("ollama_chat/"):]
+            kwargs["reasoning_effort"] = "low" if name.startswith("gpt-oss") else "none"
     elif side_call and model.startswith("openai/glm-"):
         # Z.ai GLM thinks for hundreds of tokens even on a title, and LiteLLM does not know it
         # reasons, so reasoning_effort would be dropped. Z.ai's own switch turns it off.
@@ -129,6 +131,8 @@ def friendly_llm_error(
     name = _model_name(model)
     reason = _provider_message(exc)
 
+    if "does not support tools" in reason:
+        return f'"{name}" can\'t use tools, so it can\'t look up tables or run SQL. Pick a model that supports tools.'
     if isinstance(exc, litellm.ContextWindowExceededError):
         return f'The conversation is too long for "{name}". Start a new chat or pick a model with a larger context window.'
     if isinstance(exc, litellm.UnsupportedParamsError):

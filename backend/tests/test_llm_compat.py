@@ -157,15 +157,20 @@ class FriendlyErrorTests(unittest.TestCase):
         exc = litellm.AuthenticationError("bad key", "gemini", "gemini-4-carbon")
         self.assertTrue(friendly_llm_error(exc, model="gemini/gemini-4-carbon").startswith("Gemini rejected the API key."))
 
+    def test_tool_support_error_is_readable(self):
+        exc = litellm.BadRequestError(
+            "registry.ollama.ai/library/gemma3:4b does not support tools", "gemma3:4b", "ollama_chat"
+        )
+        self.assertEqual(
+            friendly_llm_error(exc, provider="ollama", model="ollama_chat/gemma3:4b"),
+            "\"gemma3:4b\" can't use tools, so it can't look up tables or run SQL. Pick a model that supports tools.",
+        )
+
     def test_unexpected_errors_still_read_as_a_sentence(self):
         self.assertEqual(
             friendly_llm_error(RuntimeError("boom"), provider="openai", model="openai/gpt-5.4"),
             "Something went wrong while calling OpenAI: boom",
         )
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class OllamaKwargsTests(unittest.TestCase):
@@ -181,6 +186,11 @@ class OllamaKwargsTests(unittest.TestCase):
         kwargs = llm_call_kwargs("ollama_chat/qwen3:8b", side_call=True, api_base=self.LOCAL)
         self.assertEqual(kwargs["reasoning_effort"], "none")
         self.assertNotIn("reasoning_effort", llm_call_kwargs("ollama_chat/qwen3:8b", api_base=self.LOCAL))
+
+    def test_local_gpt_oss_side_call_uses_low_effort(self):
+        kwargs = llm_call_kwargs("ollama_chat/gpt-oss:20b", side_call=True, api_base=self.LOCAL)
+        self.assertEqual(kwargs["reasoning_effort"], "low")
+        self.assertEqual(kwargs["num_ctx"], 16384)
 
     def test_options_reach_the_ollama_request_body(self):
         from litellm.llms.ollama.chat.transformation import OllamaChatConfig
@@ -210,3 +220,7 @@ class OllamaKwargsTests(unittest.TestCase):
             self.assertNotIn("num_ctx", kwargs, model)
             self.assertNotIn("keep_alive", kwargs, model)
             self.assertNotEqual(kwargs.get("reasoning_effort"), "none", model)
+
+
+if __name__ == "__main__":
+    unittest.main()

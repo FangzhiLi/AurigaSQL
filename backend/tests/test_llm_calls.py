@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,6 +25,7 @@ from runtime import runtime as runtime_module
 from runtime.runtime import DbAgentRuntime, RegistryLiteLLMConnector
 from shared import llm_profile_store
 from shared.llm_compat import UserFacingLLMError
+from shared.ollama import OLLAMA_TOOL_PROBE
 
 
 def _reply(content, finish_reason="stop"):
@@ -70,7 +72,7 @@ class ConnectionTestTests(unittest.TestCase):
     def test_thinking_model_with_no_visible_text_still_connects(self):
         fake = RecordingCompletion(content=None)
         with patch("litellm.completion", fake):
-            ok, message, detail = handlers._test_profile_connection("gemini", "gemini/gemini-4-carbon", "key", "")
+            ok, message, detail, _timed_out = handlers._test_profile_connection("gemini", "gemini/gemini-4-carbon", "key", "")
         self.assertTrue(ok)
         self.assertEqual(message, "Connection succeeded")
         self.assertEqual(detail, "")
@@ -86,7 +88,7 @@ class ConnectionTestTests(unittest.TestCase):
         # Real LiteLLM, no network mock: before the fix it raised UnsupportedParamsError
         # locally; now the request goes out and fails only because nothing listens there.
         base = f"http://127.0.0.1:{_closed_port()}/v1"
-        ok, message, detail = handlers._test_profile_connection("openai", "openai/gpt-6.2-sol", "sk-test", base)
+        ok, message, detail, _timed_out = handlers._test_profile_connection("openai", "openai/gpt-6.2-sol", "sk-test", base)
         self.assertFalse(ok)
         self.assertNotIn("UnsupportedParams", detail)
         self.assertEqual(message, f"Could not reach {base}. Check the endpoint URL and your network connection.")
@@ -103,6 +105,79 @@ class ConnectionTestTests(unittest.TestCase):
         self.assertEqual(body["ok"], False)
         self.assertEqual(body["message"], "OpenAI rejected the API key. Check that it is copied in full and still active.")
         self.assertIn("Incorrect API key provided", body["detail"])
+
+    def test_local_ollama_test_preloads_then_calls_with_tools(self):
+        fake = RecordingCompletion()
+        preload = unittest.mock.Mock()
+        with patch("litellm.completion", fake), patch("shared.ollama.preload_ollama_model", preload):
+            result = handlers._test_profile_connection("ollama", "ollama_chat/qwen3:8b", "", "http://localhost:11434")
+        preload.assert_called_once()
+        self.assertEqual(preload.call_args.args[:2], ("ollama_chat/qwen3:8b", "http://localhost:11434"))
+        call = fake.calls[0]
+        self.assertEqual(call["tools"], [OLLAMA_TOOL_PROBE])
+        self.assertEqual(call["timeout"], 120)
+        self.assertEqual(call["num_retries"], 0)
+        self.assertEqual(call["num_ctx"], 16384)
+        self.assertEqual((result[0], result[2], result[3]), (True, "", False))
+
+    def test_cloud_ollama_test_sends_tool_without_preload(self):
+        fake = RecordingCompletion()
+        preload = unittest.mock.Mock()
+        with patch("litellm.completion", fake), patch("shared.ollama.preload_ollama_model", preload):
+            ok, _msg, _detail, timed_out = handlers._test_profile_connection(
+                "ollama", "ollama_chat/gpt-oss:120b", "key", "https://ollama.com"
+            )
+        preload.assert_not_called()
+        self.assertTrue(ok)
+        self.assertFalse(timed_out)
+        self.assertEqual(fake.calls[0]["tools"], [OLLAMA_TOOL_PROBE])
+        self.assertEqual(fake.calls[0]["timeout"], 45)
+
+    def test_preload_timeout_reports_timed_out(self):
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake), patch(
+            "shared.ollama.preload_ollama_model", side_effect=TimeoutError("timed out")
+        ):
+            ok, message, detail, timed_out = handlers._test_profile_connection(
+                "ollama", "ollama_chat/qwen3:8b", "", "http://localhost:11434"
+            )
+        self.assertFalse(ok)
+        self.assertTrue(timed_out)
+        self.assertIn("did not finish loading", message)
+        self.assertIn("timed out", detail)
+        self.assertEqual(fake.calls, [])
+
+    def test_preload_connection_failure_is_readable(self):
+        with patch("litellm.completion", RecordingCompletion()), patch(
+            "shared.ollama.preload_ollama_model", side_effect=ConnectionRefusedError("refused")
+        ):
+            ok, message, detail, timed_out = handlers._test_profile_connection(
+                "ollama", "ollama_chat/qwen3:8b", "", "http://localhost:11434"
+            )
+        self.assertFalse(ok)
+        self.assertFalse(timed_out)
+        self.assertEqual(message, "Could not reach Ollama at http://localhost:11434. Start Ollama, then try again.")
+        self.assertIn("refused", detail)
+
+    def test_completion_timeout_reports_timed_out(self):
+        def slow(**_):
+            raise litellm.Timeout("took too long", "qwen3:8b", "ollama_chat")
+
+        with patch("litellm.completion", slow), patch("shared.ollama.preload_ollama_model"):
+            ok, _msg, _detail, timed_out = handlers._test_profile_connection(
+                "ollama", "ollama_chat/qwen3:8b", "", "http://localhost:11434"
+            )
+        self.assertFalse(ok)
+        self.assertTrue(timed_out)
+
+    def test_non_ollama_test_unchanged(self):
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake):
+            result = handlers._test_profile_connection("openai", "openai/gpt-6.2-sol", "key", "")
+        self.assertNotIn("tools", fake.calls[0])
+        self.assertEqual(fake.calls[0]["timeout"], 45)
+        self.assertEqual(fake.calls[0]["num_retries"], 1)
+        self.assertIs(result[3], False)
 
 
 class SideCallTests(ProfileStoreMixin, unittest.TestCase):
