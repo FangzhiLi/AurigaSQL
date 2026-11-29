@@ -31,7 +31,7 @@ import { cardLabel } from "./cardKind";
 import { cn } from "../../lib/cn";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
-import { ThreadNodeCard, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
+import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
 import type { CanvasToneId } from "../../lib/canvasTones";
@@ -55,6 +55,7 @@ const MAX_LEFT_PANEL_H = 980;
 const CARD_W = 320;
 const FLOATING_DRAFT_W = 360;
 const FLOATING_DRAFT_H = 178;
+const BRANCH_DRAFT_H = 270; // rendered height of a follow-up draft box, incl. its model row
 const ANSWER_CARD_W = 560;
 const TOOL_GROUP_BUTTON_W = 320;
 const TOOL_GROUP_CARD_W = 704;
@@ -67,14 +68,13 @@ const DEFAULT_FIT_VIEW = { padding: DEFAULT_THREAD_FOCUS.padding, maxZoom: DEFAU
 
 type CanvasNode = CardNode | FloatingDraftNodeT;
 type LeftPanel = "threads" | "schema" | "data" | null;
-type BranchDraftKind = "follow_up" | "fork";
 type BranchDraft = {
   id: string;
   x: number;
   y: number;
   parentCanvasNodeId: string;
+  sourceHandle?: string; // set when the follow-up starts from a sub-tool row
   target: BranchTarget;
-  kind: BranchDraftKind;
 };
 type ResizeEdge =
   | "right"
@@ -161,6 +161,14 @@ function canvasNodeIdForThreadNode(threadId: string, groups: ThreadGroup[], node
   const group = groups.find((item) => item.nodes.some((node) => node.id === nodeId));
   if (!group) return `${threadId}:${nodeId}`;
   return `${threadId}:${groupCardContent(group.nodes).id}`;
+}
+
+/** Follow-ups anchored on a tool inside a tool-group card leave from that
+ *  tool's row handle; anything else uses the card's default handle. */
+function subToolSourceHandle(groups: ThreadGroup[], nodeId: string): string | undefined {
+  const group = groups.find((item) => item.nodes.some((node) => node.id === nodeId));
+  if (!group) return undefined;
+  return groupCardContent(group.nodes).kind === "tool_group" ? toolHandleId(nodeId) : undefined;
 }
 
 type ThreadGroup = {
@@ -502,7 +510,7 @@ function CanvasInner(props: {
       const createDraft = selectedNode?.data.onCreateBranchDraft;
       if (!createDraft) return;
       event.preventDefault();
-      createDraft("follow_up");
+      createDraft();
     }
 
     window.addEventListener("keydown", onKeyDown);
@@ -686,24 +694,35 @@ function CanvasInner(props: {
   }, [props.prefillDraft?.token, setNodes]);
 
   const addBranchDraft = useCallback(
-    (parentCanvasNodeId: string, target: BranchTarget, kind: BranchDraftKind) => {
+    (parentCanvasNodeId: string, target: BranchTarget, sourceHandle?: string) => {
       const parentNode = nodesRef.current.find((node) => node.id === parentCanvasNodeId && node.type === "card") as CardNode | undefined;
       if (!parentNode) return;
       const parentWidth = cardWidth(parentNode.data.tn);
-      const parentHeight = nodeHeights[parentCanvasNodeId] ?? estimateHeight(parentNode.data.tn);
-      const draftId = `branch-draft:${kind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-      const x =
-        kind === "fork"
-          ? parentNode.position.x + Math.max(BRANCH_MIN_X_OFFSET, parentWidth + BRANCH_X_PADDING)
-          : parentNode.position.x + parentWidth / 2 - FLOATING_DRAFT_W / 2;
-      const y =
-        kind === "fork"
-          ? parentNode.position.y
-          : parentNode.position.y + parentHeight + 94;
+      const draftId = `branch-draft:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      const x = parentNode.position.x + Math.max(BRANCH_MIN_X_OFFSET, parentWidth + BRANCH_X_PADDING);
+      // Start level with the card, then slide down past any card already on the
+      // right (earlier follow-ups of this card, or other threads) so the draft
+      // never lands on top of one.
+      const y = resolveCanvasRowY(
+        parentNode.position.y,
+        BRANCH_DRAFT_H,
+        BRANCH_GAP_Y,
+        x,
+        x + FLOATING_DRAFT_W,
+        nodesRef.current.flatMap((node) => {
+          if (node.type !== "card") return [];
+          return [{
+            top: node.position.y,
+            bottom: node.position.y + (nodeHeights[node.id] ?? estimateHeight(node.data.tn)),
+            left: node.position.x,
+            right: node.position.x + cardWidth(node.data.tn),
+          }];
+        }),
+      );
 
       setBranchDrafts((current) => [
-        ...current.filter((draft) => !(draft.parentCanvasNodeId === parentCanvasNodeId && draft.kind === kind)),
-        { id: draftId, x, y, parentCanvasNodeId, target, kind },
+        ...current.filter((draft) => !(draft.parentCanvasNodeId === parentCanvasNodeId && draft.sourceHandle === sourceHandle)),
+        { id: draftId, x, y, parentCanvasNodeId, sourceHandle, target },
       ]);
       setSelectedBranchDraftId(draftId);
       setNodes((current) => current.map((node) => ({ ...node, selected: node.id === draftId })));
@@ -988,11 +1007,11 @@ function CanvasInner(props: {
           type: "floatingDraft",
           position: { x: draft.x, y: draft.y },
           data: {
-            title: draft.kind === "fork" ? "Fork question" : "Follow-up question",
-            placeholder: draft.kind === "fork" ? "Explore a parallel direction..." : "Ask a follow-up from this card...",
+            title: "Follow-up question",
+            placeholder: draft.sourceHandle ? "Ask a follow-up from this tool..." : "Ask a follow-up from this card...",
             onOpenLlmConfig: props.onOpenLlmConfig,
             onSubmit: async (text: string, toneId: CanvasToneId) => {
-              const started = await startCanvasQuestion(text, { ...draft.target, branchKind: draft.kind }, toneId);
+              const started = await startCanvasQuestion(text, draft.target, toneId);
               if (!started) return false;
               setBranchDrafts((currentDrafts) => currentDrafts.filter((item) => item.id !== draft.id));
               setSelectedBranchDraftId((current) => (current === draft.id ? null : current));
@@ -1019,7 +1038,7 @@ function CanvasInner(props: {
           parentForCanvasNode && conv.parentNodeId
             ? threadNodes(parentForCanvasNode).find((node) => node.id === conv.parentNodeId) ?? null
             : null;
-        const branchOrigin = parentAnchorNode ? { label: cardLabel(parentAnchorNode), kind: conv.canvasBranchKind } : null;
+        const branchOrigin = parentAnchorNode ? { label: cardLabel(parentAnchorNode) } : null;
         const siblingCount = parentCanvasNodeId ? branchCounts.get(parentCanvasNodeId) ?? 1 : 0;
         const branchIndex =
           parentCanvasNodeId && siblingCount > 0
@@ -1034,30 +1053,17 @@ function CanvasInner(props: {
             : -1;
         const floatingPosition =
           !parentCanvasNodeId ? floatingThreadPositions[conv.id] : undefined;
-        const isFollowUpBranch = conv.canvasBranchKind === "follow_up";
-        const parentWidth = parentNode ? cardWidth(parentNode.data.tn) : CARD_W;
-        const parentHeight = parentNode
-          ? nodeHeights[parentNode.id] ?? estimateHeight(parentNode.data.tn)
-          : 0;
         const branchOffsetX = parentNode
           ? Math.max(BRANCH_MIN_X_OFFSET, cardWidth(parentNode.data.tn) + BRANCH_X_PADDING)
           : COLUMN_W;
         const baseY = parentNode
-          ? isFollowUpBranch
-            ? parentNode.position.y + parentHeight + BRANCH_GAP_Y
-            : parentNode.position.y + Math.max(0, branchIndex) * BRANCH_SIBLING_Y
+          ? parentNode.position.y + Math.max(0, branchIndex) * BRANCH_SIBLING_Y
           : floatingPosition?.y ?? 40;
         const baseX = parentNode
-          ? isFollowUpBranch
-            ? parentNode.position.x + parentWidth / 2 - CARD_W / 2
-            : parentNode.position.x + branchOffsetX
+          ? parentNode.position.x + branchOffsetX
           : floatingPosition?.x ?? columnIndex(conv, ci) * COLUMN_W + 40;
         const rowGapY = parentNode ? BRANCH_GAP_Y : GAP_Y;
-        let threadCenterX = parentNode
-          ? isFollowUpBranch
-            ? parentNode.position.x + parentWidth / 2
-            : baseX + CARD_W / 2
-          : baseX + CARD_W / 2;
+        let threadCenterX = baseX + CARD_W / 2;
 
         let cursorY = baseY;
         groups.forEach((group, gi) => {
@@ -1108,7 +1114,7 @@ function CanvasInner(props: {
               compact: props.embedded,
               onCreateBranchDraft:
                 !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
-                  ? (kind) =>
+                  ? () =>
                       addBranchDraft(id, {
                         parentThreadId: conv.id,
                         parentNodeId: tn.id,
@@ -1117,23 +1123,21 @@ function CanvasInner(props: {
                           tn.kind === "question" || (tn.kind === "answer" && conv.parentThreadId === null)
                             ? "auto"
                             : "manual",
-                        branchKind: kind,
-                      }, kind)
+                      })
                   : undefined,
               onRevert:
                 !props.onRevertConversation || (gi === 0 && tn.kind === "question" && !branchOrigin)
                   ? undefined
                   : () => props.onRevertConversation?.(conv.id, tn.id),
-              onBranchTool:
-                tn.kind === "tool_group"
-                  ? async (tool, prompt) => {
-                      await startCanvasQuestion(prompt, {
+              onCreateToolBranchDraft:
+                !conv.provisional && tn.kind === "tool_group"
+                  ? (tool) =>
+                      addBranchDraft(id, {
                         parentThreadId: conv.id,
                         parentNodeId: tool.id,
                         label: cardLabel(tool),
                         mode: "manual",
-                      });
-                    }
+                      }, toolHandleId(tool.id))
                   : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined
@@ -1198,13 +1202,15 @@ function CanvasInner(props: {
 
       if (conv.parentThreadId && conv.parentNodeId) {
         const parent = allConversationById.get(conv.parentThreadId);
-        const sourceId = parent
-          ? canvasNodeIdForThreadNode(conv.parentThreadId, buildThreadGroups(threadNodes(parent)), conv.parentNodeId)
+        const parentGroups = parent ? buildThreadGroups(threadNodes(parent)) : null;
+        const sourceId = parentGroups
+          ? canvasNodeIdForThreadNode(conv.parentThreadId, parentGroups, conv.parentNodeId)
           : `${conv.parentThreadId}:${conv.parentNodeId}`;
         const targetNode = groupCardContent(groups[0].nodes);
         es.push({
           id: `e:branch:${conv.parentThreadId}:${conv.parentNodeId}:${conv.id}:${targetNode.id}`,
           source: sourceId,
+          sourceHandle: parentGroups ? subToolSourceHandle(parentGroups, conv.parentNodeId) : undefined,
           target: `${conv.id}:${targetNode.id}`,
           style: solid,
         });
@@ -1226,8 +1232,9 @@ function CanvasInner(props: {
       es.push({
         id: `e:draft:${draft.parentCanvasNodeId}:${draft.id}`,
         source: draft.parentCanvasNodeId,
+        sourceHandle: draft.sourceHandle,
         target: draft.id,
-        style: draft.kind === "fork" ? solid : dashed,
+        style: solid,
       });
     });
 

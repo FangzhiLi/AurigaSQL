@@ -101,10 +101,6 @@ function readConversation(value: unknown): Conversation | null {
     canvasWorkId: typeof record.canvasWorkId === "string" ? record.canvasWorkId : null,
     parentThreadId: typeof record.parentThreadId === "string" ? record.parentThreadId : null,
     parentNodeId: typeof record.parentNodeId === "string" ? record.parentNodeId : null,
-    canvasBranchKind:
-      record.canvasBranchKind === "follow_up" || record.canvasBranchKind === "fork"
-        ? record.canvasBranchKind
-        : undefined,
     canvasTone: isCanvasTone(record.canvasTone) ? record.canvasTone : undefined,
     title: record.title,
     summary: typeof record.summary === "string" ? record.summary : null,

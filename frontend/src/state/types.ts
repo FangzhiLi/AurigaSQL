@@ -12,7 +12,6 @@ export type ConversationStatus =
   | "stopped"
   | "error";
 export type QueryMode = "agent" | "workspace";
-export type CanvasBranchKind = "follow_up" | "fork";
 
 export type SourceMismatch = {
   selectedSource: DataSource;
@@ -29,9 +28,8 @@ export type Conversation = {
   databases: string[];
   mode: QueryMode; // creation mode; the active view controls how history is displayed
   canvasWorkId: string | null; // groups all runs/cards that belong to one canvas work/session
-  parentThreadId: string | null; // branch threads: which conversation they forked from
-  parentNodeId: string | null; // branch threads: which card inside the parent thread they forked from
-  canvasBranchKind?: CanvasBranchKind;
+  parentThreadId: string | null; // branch threads: which conversation they follow up from
+  parentNodeId: string | null; // branch threads: which card inside the parent thread they follow up from
   canvasTone?: CanvasToneId;
   title: string; // the user's first query, verbatim — never truncate here (echo dedupe + root node depend on it)
   summary: string | null; // short AI-generated title for the sidebar (falls back to title)
@@ -90,7 +88,6 @@ export type Action =
       canvasWorkId?: string | null;
       parentThreadId?: string | null;
       parentNodeId?: string | null;
-      canvasBranchKind?: CanvasBranchKind;
       canvasTone?: CanvasToneId;
       canvasScope?: CanvasScope;
       preserveView?: boolean;
@@ -108,7 +105,6 @@ export type Action =
       canvasWorkId?: string | null;
       parentThreadId: string;
       parentNodeId: string;
-      canvasBranchKind?: CanvasBranchKind;
       canvasTone?: CanvasToneId;
       canvasScope?: CanvasScope;
     }

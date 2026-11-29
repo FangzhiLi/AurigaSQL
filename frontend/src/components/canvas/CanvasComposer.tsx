@@ -8,7 +8,6 @@ export type BranchTarget = {
   parentNodeId: string;
   label: string;
   mode?: "auto" | "manual";
-  branchKind?: "follow_up" | "fork";
 };
 
 /** Docked at the bottom of the left rail — the canvas's action column. Plain

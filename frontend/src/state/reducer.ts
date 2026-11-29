@@ -124,7 +124,6 @@ export function reducer(state: AppState, action: Action): AppState {
         canvasWorkId: action.temporary || action.mode === "workspace" ? action.canvasWorkId ?? action.id : null,
         parentThreadId: action.parentThreadId ?? null,
         parentNodeId: action.parentNodeId ?? null,
-        canvasBranchKind: action.canvasBranchKind,
         canvasTone: action.canvasTone,
         title: action.title, // verbatim — buildNodes dedupes the SSE echo by exact match; display layers truncate visually
         summary: null,
@@ -176,7 +175,6 @@ export function reducer(state: AppState, action: Action): AppState {
         canvasWorkId: action.canvasWorkId ?? action.parentThreadId,
         parentThreadId: action.parentThreadId,
         parentNodeId: action.parentNodeId,
-        canvasBranchKind: action.canvasBranchKind,
         canvasTone: action.canvasTone,
         title: action.title,
         summary: null,
