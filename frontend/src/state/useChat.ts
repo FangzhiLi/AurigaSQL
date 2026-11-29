@@ -175,7 +175,7 @@ export function useChat(dispatch: Dispatch<Action>) {
       if (temporary) return;
       // Fire-and-forget: a short AI title for the sidebar (from the first query).
       bff
-        .summaryTitle(query)
+        .summaryTitle(query, model)
         .then((r) => {
           if (r.title) dispatch({ type: "SET_SUMMARY", id: started.task_id, summary: r.title });
         })

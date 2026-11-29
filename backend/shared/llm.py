@@ -9,6 +9,7 @@ import logging
 
 from shared.config import settings
 from shared import llm_logger  # noqa: F401  registers LiteLlm callbacks
+from shared.llm_compat import completion_text, llm_call_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ except ImportError:
             max_tokens=max_tokens,
             num_retries=MAX_RETRIES,
             timeout=1500,
+            **llm_call_kwargs(model_name, side_call=True),
         )
         if settings.litellm_api_base:
             kwargs["api_base"] = settings.litellm_api_base
@@ -35,4 +37,4 @@ except ImportError:
             kwargs["api_key"] = settings.litellm_api_key
 
         resp = litellm.completion(**kwargs)
-        return resp.choices[0].message.content.strip()
+        return completion_text(resp)

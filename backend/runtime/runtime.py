@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import sys
@@ -43,7 +44,10 @@ from runtime.trajectory_adapter import final_answer_events, trajectory_to_agent_
 from data.engines.models import DataSourceSession
 from data.engines.session import cleanup_data_session, execute_final_sql
 from shared.config import LOGS_DIR
+from shared.llm_compat import UserFacingLLMError, friendly_llm_error, llm_call_kwargs
 from shared.model_registry import get_spec, resolve_credentials
+
+logger = logging.getLogger(__name__)
 
 
 _FENCED_SQL_RE = re.compile(
@@ -91,12 +95,18 @@ class RegistryLiteLLMConnector(LLMConnector):
             "temperature": 0.0,
             "max_tokens": self.spec.max_tokens,
             "num_retries": 0,
+            **llm_call_kwargs(self.spec.litellm_model),
         }
         kwargs.update(resolve_credentials(self.spec))
         if self.temporary:
             kwargs["no-log"] = True
             kwargs["caching"] = False
-        response = self._litellm.completion(**kwargs)
+        try:
+            response = self._litellm.completion(**kwargs)
+        except Exception as exc:
+            raise UserFacingLLMError(
+                friendly_llm_error(exc, provider=self.spec.provider, model=self.spec.litellm_model, api_base=self.spec.api_base)
+            ) from exc
         message = response.choices[0].message
         usage = response.usage
         usage_details = getattr(usage, "completion_tokens_details", None) if usage else None
@@ -256,7 +266,11 @@ class DbAgentRuntime:
                 await stream_task
             if ipc_task:
                 await ipc_task
-            state.error = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, UserFacingLLMError):
+                logger.warning("agent llm call failed task_id=%s: %s", task_id, exc.__cause__)
+                state.error = exc.user_message
+            else:
+                state.error = f"{type(exc).__name__}: {exc}"
             state.done = True
             for evt in [{"type": "error", "message": state.error}, {"type": "done"}]:
                 self._publish_event(state, evt)

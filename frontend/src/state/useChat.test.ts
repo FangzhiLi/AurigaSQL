@@ -139,6 +139,17 @@ describe("chat startup", () => {
     expect(bff.startFreechat).toHaveBeenCalledWith(source.id, "Compare credit", null, null, undefined, undefined, provisionalId);
   });
 
+  it("asks for the sidebar title with the chat's model", async () => {
+    const chat = useChat(() => {});
+    const finish = pendingStart();
+    const startup = chat.startConversation(source, "Compare credit", "agent", "gemini-profile");
+    finish();
+    await startup;
+    dispose = () => chat.clearConversations(["new"]);
+
+    expect(bff.summaryTitle).toHaveBeenCalledWith("Compare credit", "gemini-profile");
+  });
+
   it("cleans up a created session when the user explicitly cancels startup", async () => {
     const dispatch = vi.fn();
     const chat = useChat(dispatch);

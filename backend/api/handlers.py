@@ -32,6 +32,7 @@ from data.connections.demo import (
 )
 from shared.config import RESOURCE_ROOT, RUNTIME_ROOT, settings
 from shared.llm import call_llm
+from shared.llm_compat import UserFacingLLMError, completion_text, friendly_llm_error, llm_call_kwargs
 from shared.llm_profile_store import (
     MASK_SENTINELS,
     create_profile,
@@ -627,35 +628,62 @@ def _call_llm_for_selected_model(
     *,
     temporary: bool = False,
 ) -> str:
-    """Call LiteLLM using the selected frontend model id when provided."""
+    """Call LiteLLM with the selected model id, or the user's default profile when none is given.
+
+    The server env model is only a last resort for installs with no saved profile. Provider
+    failures are raised as UserFacingLLMError with a readable message.
+    """
     import litellm
 
-    if not model and not temporary:
-        router_model = settings.db_router_model or settings.user_sim_model
+    def _private(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        # Temporary Chat: keep the call out of LiteLLM logging and caching.
+        if temporary:
+            kwargs["no-log"] = True
+            kwargs["caching"] = False
+        return kwargs
+
+    if model or all_specs():
+        spec = get_spec(model)
+        kwargs = dict(
+            model=spec.litellm_model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            num_retries=5,
+            timeout=1500,
+            **llm_call_kwargs(spec.litellm_model, side_call=True),
+        )
+        kwargs.update(resolve_credentials(spec))
+        try:
+            resp = litellm.completion(**_private(kwargs))
+        except Exception as exc:
+            raise UserFacingLLMError(
+                friendly_llm_error(exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base)
+            ) from exc
+        return completion_text(resp)
+
+    router_model = settings.db_router_model or settings.user_sim_model
+    if not temporary:
         return call_llm(messages, router_model, temperature, max_tokens)
 
     kwargs = dict(
+        model=router_model,
         messages=messages,
         temperature=temperature,
         max_tokens=max_tokens,
         num_retries=5,
         timeout=1500,
+        **llm_call_kwargs(router_model, side_call=True),
     )
-    if model:
-        spec = get_spec(model)
-        kwargs["model"] = spec.litellm_model
-        kwargs.update(resolve_credentials(spec))
-    else:
-        kwargs["model"] = settings.db_router_model or settings.user_sim_model
-        if settings.litellm_api_base:
-            kwargs["api_base"] = settings.litellm_api_base
-        if settings.litellm_api_key:
-            kwargs["api_key"] = settings.litellm_api_key
-    if temporary:
-        kwargs["no-log"] = True
-        kwargs["caching"] = False
-    resp = litellm.completion(**kwargs)
-    return resp.choices[0].message.content.strip()
+    if settings.litellm_api_base:
+        kwargs["api_base"] = settings.litellm_api_base
+    if settings.litellm_api_key:
+        kwargs["api_key"] = settings.litellm_api_key
+    return completion_text(litellm.completion(**_private(kwargs)))
+
+
+def _llm_error_detail(exc: Exception, fallback: str) -> str:
+    return exc.user_message if isinstance(exc, UserFacingLLMError) else fallback
 
 
 def _extract_json_object(text: str) -> dict[str, Any]:
@@ -852,7 +880,10 @@ def _validate_profile_payload(
         raise HTTPException(400, "api_key or api_base is required")
 
 
-def _test_profile_connection(model: Optional[str], api_key: Optional[str], api_base: Optional[str]) -> tuple[bool, str]:
+def _test_profile_connection(
+    provider: str, model: Optional[str], api_key: Optional[str], api_base: Optional[str]
+) -> tuple[bool, str, str]:
+    """Return (ok, message for the user, raw provider error or "")."""
     import litellm
 
     model = (model or "").strip()
@@ -866,9 +897,11 @@ def _test_profile_connection(model: Optional[str], api_key: Optional[str], api_b
             {"role": "user", "content": "ping"},
         ],
         "temperature": 0.0,
-        "max_tokens": 16,
+        # Room for a reasoning model to think before it writes "OK".
+        "max_tokens": 256,
         "num_retries": 1,
         "timeout": 45,
+        **llm_call_kwargs(model, side_call=True),
     }
     if api_base:
         kwargs["api_base"] = api_base
@@ -878,10 +911,12 @@ def _test_profile_connection(model: Optional[str], api_key: Optional[str], api_b
         kwargs["api_key"] = "not-needed"
     try:
         resp = litellm.completion(**kwargs)
-        content = resp.choices[0].message.content.strip()
-        return True, content or "Connection succeeded"
     except Exception as exc:
-        return False, str(exc)
+        logger.warning("llm connection test failed model=%s: %s", model, exc)
+        return False, friendly_llm_error(exc, provider=provider, model=model, api_base=api_base), str(exc)
+    # Any reply proves the key, endpoint and model work, even an empty one from a model
+    # that spent the whole budget thinking.
+    return True, completion_text(resp) or "Connection succeeded", ""
 
 
 async def health():
@@ -971,24 +1006,26 @@ async def set_llm_default(req: SetDefaultRequest):
 async def test_llm_config(profile_id: str):
     user_profile = get_user_profile(profile_id)
     if user_profile:
-        ok, message = await asyncio.to_thread(
+        ok, message, detail = await asyncio.to_thread(
             _test_profile_connection,
+            user_profile.provider,
             user_profile.model,
             user_profile.api_key,
             user_profile.api_base,
         )
-        return {"ok": ok, "message": message}
+        return {"ok": ok, "message": message, "detail": detail}
 
     spec = next((item for item in all_specs() if item.id == profile_id), None)
     if not spec:
         raise HTTPException(404, "Profile not found")
-    ok, message = await asyncio.to_thread(
+    ok, message, detail = await asyncio.to_thread(
         _test_profile_connection,
+        spec.provider,
         spec.litellm_model,
         spec.api_key,
         spec.api_base,
     )
-    return {"ok": ok, "message": message}
+    return {"ok": ok, "message": message, "detail": detail}
 
 
 async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
@@ -997,13 +1034,14 @@ async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     api_key = req.api_key if req.api_key not in (None, "", *MASK_SENTINELS) else (profile.api_key if profile else "")
     api_base = req.api_base if req.api_base is not None else (profile.api_base if profile else "")
     _validate_profile_payload(req.provider, model, api_key, api_base)
-    ok, message = await asyncio.to_thread(
+    ok, message, detail = await asyncio.to_thread(
         _test_profile_connection,
+        req.provider,
         model,
         api_key,
         api_base,
     )
-    return {"ok": ok, "message": message}
+    return {"ok": ok, "message": message, "detail": detail}
 
 
 async def local_model_status():
@@ -1088,7 +1126,8 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
                 [{"role": "system", "content": system_msg}, {"role": "user", "content": user_msg}],
                 req.model,
                 0.0,
-                160,
+                # A reasoning model can spend ~150 tokens thinking before the JSON.
+                1024,
                 temporary=req.temporary,
             ),
             timeout=20,
@@ -1451,9 +1490,9 @@ async def title(req: TitleRequest):
                 },
                 {"role": "user", "content": text[:2000]},
             ],
-            None,
+            req.model,
             0.0,
-            128,
+            512,
         )
         title_text = out.splitlines()[0].strip().strip("\"'").strip() if out else ""
     except Exception as exc:
@@ -1518,13 +1557,13 @@ async def analyze(req: AnalyzeRequest):
                     )
                 except Exception as fallback_exc:
                     logger.exception("result analysis fallback failed: %s", fallback_exc)
-                    raise HTTPException(502, "analysis failed") from fallback_exc
+                    raise HTTPException(502, _llm_error_detail(fallback_exc, "analysis failed")) from fallback_exc
             else:
                 logger.exception("result analysis failed: %s", exc)
-                raise HTTPException(502, "analysis failed") from exc
+                raise HTTPException(502, _llm_error_detail(exc, "analysis failed")) from exc
         else:
             logger.exception("result analysis failed: %s", exc)
-            raise HTTPException(502, "analysis failed") from exc
+            raise HTTPException(502, _llm_error_detail(exc, "analysis failed")) from exc
     return {"analysis": out}
 
 
@@ -1559,7 +1598,7 @@ async def branch_answer(req: BranchAnswerRequest):
         )
     except Exception as exc:
         logger.warning("branch_answer LLM call failed: %s", exc)
-        raise HTTPException(502, f"branch answer failed: {exc}")
+        raise HTTPException(502, _llm_error_detail(exc, f"branch answer failed: {exc}"))
 
     return {"answer": answer}
 
@@ -1592,14 +1631,14 @@ async def visualize(req: VisualizationRequest):
                 },
                 {"role": "user", "content": "\n".join(user_parts)},
             ],
-            None,
+            req.model,
             0.1,
-            512,
+            1024,
         )
         spec = json.loads(raw) if raw else {}
     except Exception as exc:
         logger.warning("visualization suggestion failed: %s", exc)
-        raise HTTPException(502, "visualization suggestion failed")
+        raise HTTPException(502, _llm_error_detail(exc, "visualization suggestion failed"))
     return {"spec": spec}
 
 

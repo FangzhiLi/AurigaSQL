@@ -7,6 +7,25 @@ describe("bff api contract", () => {
     vi.resetModules();
   });
 
+  it("keeps the raw provider error next to the readable connection-test message", async () => {
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ ok: false, message: "OpenAI rejected the API key.", detail: "AuthenticationError: Incorrect API key provided" }),
+      { status: 200, statusText: "OK" },
+    )));
+    const { bff } = await import("./bff");
+
+    await expect(bff.testLlmDraft({ provider: "openai", model: "openai/gpt-5.4", api_key: "sk-bad" })).resolves.toEqual({
+      ok: false,
+      message: "OpenAI rejected the API key.",
+      detail: "AuthenticationError: Incorrect API key provided",
+    });
+  });
+
   it("parses freechat start responses without a legacy budget field", async () => {
     vi.stubGlobal("window", {
       aurigaDesktop: { backendBase: "http://bff.test" },
