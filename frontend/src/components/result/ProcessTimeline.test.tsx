@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildCheckpoints } from "./ProcessTimeline";
+import { buildCheckpoints, ProcessTimeline } from "./ProcessTimeline";
 import { buildTimeline, type TimelineEvent } from "../../lib/buildTimeline";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentResultPage } from "./AgentResultPage";
@@ -30,6 +30,29 @@ function conv(timeline: TimelineEvent[]): Conversation {
 }
 
 describe("buildCheckpoints", () => {
+  it.each([
+    ["bird", "demo", "BIRD", "California Schools"],
+    ["bird_interact_a", "demo", "BIRD-Interact", "Formula 1"],
+    ["user_connection", "user_connection", "My Connections", "Analytics"],
+  ])("shows the actual source group and connection above schema tables for %s", (source_group, source_type, group, name) => {
+    const conversation = conv([
+      { kind: "tool_call", name: "get_schema", args: {} },
+      { kind: "tool_response", name: "get_schema", response: "Table: schools\nSchema: CREATE TABLE schools (Zip TEXT)" },
+    ]);
+    conversation.database = name;
+    conversation.source = {
+      id: `${source_group}:test`, source_group, source_type, engine: "sqlite", display_name: name,
+      ready: true, database: "test", db_path: null, schema_path: null, connection_id: null, description: "", reason: "",
+    };
+    const checkpoint = buildCheckpoints(conversation)[0];
+    const html = renderToStaticMarkup(<ProcessTimeline conversation={conversation} openTabIds={[checkpoint.nodeId]} onCloseTab={() => {}} />);
+    expect(html).toContain('aria-label="Schema data source"');
+    expect(html).toContain(group);
+    expect(html).toContain(name);
+    expect(html).toContain("schools");
+    expect(html.indexOf(group)).toBeLessThan(html.indexOf(name));
+  });
+
   it("keeps the actual prompt schema inspection ahead of SQL calls in completed Steps", () => {
     const timeline = buildTimeline([
       { type: "schema_inspection", id: "schema", status: "started" },

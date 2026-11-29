@@ -1533,8 +1533,14 @@ export function DetailBlock({
   );
 }
 
-function TraceDetail({ n }: { n: ThreadNode }) {
+function TraceDetail({ n, conversation }: { n: ThreadNode; conversation: Conversation }) {
   const palette = nodePalette(n);
+  const sourceGroup = {
+    bird: "BIRD",
+    bird_interact_a: "BIRD-Interact",
+    user_connection: "My Connections",
+  }[conversation.source?.source_group ?? ""];
+  const sourceName = conversation.source?.display_name || conversation.database;
   const result = "result" in n ? n.result : undefined;
   const isKnowledgeNamesTool = n.kind === "tool" && n.title === "get_all_external_knowledge_names";
   const isKnowledgeDefinitionTool = n.kind === "tool" && n.title === "get_knowledge_definition";
@@ -1557,6 +1563,12 @@ function TraceDetail({ n }: { n: ThreadNode }) {
           <div className={cn("truncate text-[13px] font-medium", n.kind === "thinking" ? "text-muted" : "text-ink")}>
             {nodeLabel(n)}
           </div>
+          {n.kind === "tool" && isSchemaToolName(n.title) && sourceName && (
+            <div aria-label="Schema data source" className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-muted">
+              {sourceGroup && <><span className="shrink-0">{sourceGroup}</span><span aria-hidden="true">›</span></>}
+              <span className="truncate" title={sourceName}>{sourceName}</span>
+            </div>
+          )}
           {(n.kind === "tool" || n.kind === "answer" || n.kind === "agent_question") && (
             <div className="mt-0.5 truncate text-[12px] text-muted">{checkpointSummary(n)}</div>
           )}
@@ -1680,7 +1692,7 @@ export function ProcessTimeline({
 
       <div className={cn("flex-1 overflow-y-auto bg-transparent", hideTabs ? "px-4 py-4" : "px-4 py-4")}>
         {activeTab ? (
-          <TraceDetail n={activeTab.node} />
+          <TraceDetail n={activeTab.node} conversation={conversation} />
         ) : (
           <div className="rounded-2xl border border-dashed border-line bg-card px-4 py-6 text-[13px] text-muted">
             Pick a step to open its output here.
