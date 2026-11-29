@@ -198,6 +198,7 @@ class TransportBaseTests(unittest.TestCase):
 
     def test_preload_url_for_a_remote_proxy_path(self):
         from unittest.mock import patch
+        from shared import ollama as shared_ollama
         from shared.ollama import preload_ollama_model
         seen = []
 
@@ -215,7 +216,7 @@ class TransportBaseTests(unittest.TestCase):
             seen.append(request.full_url)
             return _Resp()
 
-        with patch("shared.ollama.urllib.request.urlopen", fake_urlopen):
+        with patch.object(shared_ollama._OPENER, "open", fake_urlopen):
             preload_ollama_model("ollama_chat/qwen3:8b", "https://gpu.example/Ollama")
         self.assertEqual(seen, ["https://gpu.example/Ollama/api/generate"])
 
@@ -630,3 +631,88 @@ class ResolveCredentialsBaseTests(unittest.TestCase):
         for provider, model in (("other", "openai/foo"), ("openai", "openai/gpt-5.4")):
             spec = self._spec(provider, model, "http://gpu-box:11434/api")
             self.assertEqual(resolve_credentials(spec)["api_base"], "http://gpu-box:11434/api", provider)
+
+
+class RedirectTests(unittest.TestCase):
+    """A 3xx must never be followed: urllib would re-send the Authorization header to the new host."""
+
+    def _servers(self):
+        import http.server, threading
+        seen = []
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def _record(self):
+                seen.append((self.command, self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            do_GET = do_POST = _record
+
+            def log_message(self, *_):
+                pass
+
+        target = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Target)
+        target_url = f"http://127.0.0.1:{target.server_port}"
+
+        class Redirector(http.server.BaseHTTPRequestHandler):
+            def _redirect(self):
+                if self.command == "POST":
+                    self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(302)
+                self.send_header("Location", f"{target_url}{self.path}?k=secret")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST = _redirect
+
+            def log_message(self, *_):
+                pass
+
+        front = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+        for server in (target, front):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{front.server_port}", seen
+
+    def test_probe_does_not_follow_and_says_so(self):
+        from shared.ollama import probe_ollama
+        base, seen = self._servers()
+        result = probe_ollama(base, "secret")
+        self.assertEqual(seen, [])
+        self.assertFalse(result["reachable"])
+        self.assertEqual(
+            result["message"],
+            f"Ollama at {base[len('http://'):]} redirected the request. Enter the final address instead.",
+        )
+        self.assertIn("302", result["detail"])
+        self.assertNotIn("secret", result["message"] + result["detail"])
+
+    def test_preload_does_not_follow_and_raises_a_redirect_error(self):
+        from shared.ollama import OllamaRedirectError, preload_ollama_model
+        base, seen = self._servers()
+        with self.assertRaises(OllamaRedirectError) as ctx:
+            preload_ollama_model("ollama_chat/qwen3:8b", base, "secret")
+        self.assertEqual(seen, [])
+        self.assertEqual(
+            ctx.exception.message,
+            f"Ollama at {base[len('http://'):]} redirected the request. Enter the final address instead.",
+        )
+        self.assertIn("302", ctx.exception.detail)
+        self.assertNotIn("secret", ctx.exception.message + ctx.exception.detail)
+
+    def test_connection_test_shows_the_redirect_not_a_missing_model(self):
+        from api import handlers
+        from unittest.mock import patch
+        base, seen = self._servers()
+        with patch("litellm.completion") as completion:
+            ok, message, detail, timed_out = handlers._test_profile_connection(
+                "ollama", "ollama_chat/qwen3:8b", "secret", base
+            )
+        completion.assert_not_called()
+        self.assertEqual(seen, [])
+        self.assertFalse(ok)
+        self.assertIn("redirected the request", message)
+        self.assertNotIn("not downloaded", message)
+        self.assertNotIn("secret", message + detail)

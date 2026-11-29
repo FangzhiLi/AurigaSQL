@@ -146,11 +146,38 @@ class OllamaLoadError(Exception):
         self.reason = reason
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Declines every redirect, so the 3xx surfaces as an HTTPError and headers (the key) are never re-sent."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+class OllamaRedirectError(Exception):
+    """Ollama answered with a 3xx. The redirect was not followed. Not an OSError."""
+
+    def __init__(self, base: str, status: int, location: str, secret: str = ""):
+        self.status = status
+        self.message = f"Ollama at {_display_address(base)} redirected the request. Enter the final address instead."
+        self.detail = f"HTTP {status}, Location: {location}"
+        if secret:
+            self.detail = self.detail.replace(secret, "[redacted]")
+        super().__init__(self.detail)
+
+
+def _redirect_error(exc: urllib.error.HTTPError, url: str, secret: str) -> OllamaRedirectError:
+    base = url.split("/api/", 1)[0]
+    return OllamaRedirectError(base, exc.code, exc.headers.get("Location", "") if exc.headers else "", secret)
+
+
 def preload_ollama_model(model: str, api_base: str, api_key: str = "", timeout: float = 120) -> None:
     """Load a model into Ollama's memory with the same options chat uses.
 
     Raises TimeoutError if loading takes longer than `timeout`, OSError if Ollama is unreachable,
-    OllamaLoadError if Ollama answers with an HTTP error.
+    OllamaRedirectError if it answers with a 3xx (never followed), OllamaLoadError for any other HTTP error.
     """
     name = model[len(_PREFIX):] if model.startswith(_PREFIX) else model
     body = json.dumps(
@@ -163,9 +190,11 @@ def preload_ollama_model(model: str, api_base: str, api_key: str = "", timeout: 
         f"{ollama_transport_base(api_base)}/api/generate", data=body, headers=headers, method="POST"
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as resp:
+        with _OPENER.open(request, timeout=timeout) as resp:
             resp.read()
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise _redirect_error(exc, request.full_url, api_key) from exc
         raw = ""
         try:
             raw = exc.read().decode("utf-8", "replace").strip()
@@ -190,7 +219,8 @@ def preload_ollama_model(model: str, api_base: str, api_key: str = "", timeout: 
 def _http_json(method: str, url: str, body: dict | None, headers: dict, timeout: float) -> tuple[int, Any]:
     """Single urllib seam for the probe. Returns (status, parsed_json_or_None).
 
-    HTTP error statuses are returned, not raised. Raises TimeoutError or OSError otherwise.
+    HTTP error statuses are returned, not raised. Raises OllamaRedirectError for a 3xx (never followed),
+    TimeoutError or OSError otherwise.
     """
     data = json.dumps(body).encode() if body is not None else None
     request_headers = dict(headers)
@@ -205,9 +235,12 @@ def _http_json(method: str, url: str, body: dict | None, headers: dict, timeout:
             return None
 
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as resp:
+        with _OPENER.open(request, timeout=timeout) as resp:
             return resp.status, parse(resp.read())
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            secret = request_headers.get("Authorization", "").removeprefix("Bearer ")
+            raise _redirect_error(exc, url, secret) from exc
         raw = b""
         try:
             raw = exc.read()
@@ -261,6 +294,9 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
         cloud_base = base if base.lower().startswith("https://") else OLLAMA_CLOUD_BASE
         try:
             status, payload = _http_json("GET", f"{cloud_base}/api/tags", None, headers, min(3, remaining()))
+        except OllamaRedirectError as exc:
+            result["message"], result["detail"] = exc.message, exc.detail
+            return result
         except (TimeoutError, OSError) as exc:
             result["message"] = "Could not reach ollama.com. Check your network connection."
             result["detail"] = scrub(exc)
@@ -279,6 +315,9 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
     unreachable = f"Ollama isn't running at {_display_address(base)}. Start Ollama, then check again."
     try:
         status, payload = _http_json("GET", f"{base}/api/version", None, headers, min(2, remaining()))
+    except OllamaRedirectError as exc:
+        result["message"], result["detail"] = exc.message, exc.detail
+        return result
     except (TimeoutError, OSError) as exc:
         result["message"] = unreachable
         result["detail"] = scrub(exc)
@@ -295,6 +334,11 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
         status, payload = _http_json("GET", f"{base}/api/tags", None, headers, min(3, remaining()))
         if status != 200:
             raise OSError(f"HTTP {status}")
+    except OllamaRedirectError as exc:
+        result["reachable"] = False
+        result["version"] = ""
+        result["message"], result["detail"] = exc.message, exc.detail
+        return result
     except (TimeoutError, OSError) as exc:
         result["message"] = "Ollama is running, but its model list could not be read. Check again in a moment."
         result["detail"] = scrub(exc)
@@ -309,7 +353,7 @@ def probe_ollama(api_base: str, api_key: str = "", deadline_s: float = 6.0) -> d
             status, info = _http_json(
                 "POST", f"{base}/api/show", {"model": name, "name": name}, headers, min(3, remaining())
             )
-        except (TimeoutError, OSError):
+        except (TimeoutError, OSError, OllamaRedirectError):
             return None
         caps = info.get("capabilities") if status == 200 and isinstance(info, dict) else None
         if not isinstance(caps, list):

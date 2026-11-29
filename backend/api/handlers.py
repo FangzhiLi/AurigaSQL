@@ -941,6 +941,9 @@ def _test_profile_connection(
                 str(exc),
                 True,
             )
+        except ollama_mod.OllamaRedirectError as exc:
+            logger.warning("ollama preload redirected model=%s status=%s", model, exc.status)
+            return False, exc.message, exc.detail, False
         except ollama_mod.OllamaLoadError as exc:
             logger.warning("ollama preload refused model=%s status=%s", model, exc.status)
             name = model[len("ollama_chat/"):]
