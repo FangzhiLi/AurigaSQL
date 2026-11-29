@@ -34,4 +34,11 @@ describe("connection errors", () => {
     );
     expect(text).toBe('Ollama is running, but qwen3:1.7b is not downloaded yet. Run "ollama pull qwen3:1.7b" in Terminal, then try again.');
   });
+
+  it("Ollama hints only for the local default base", () => {
+    const msg = "Could not reach the model.";
+    expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "https://ollama.com")).toBe(msg);
+    expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "http://192.168.1.5:11434")).toBe(msg);
+    expect(formatConnectionError("ollama", "ollama_chat/qwen3:8b", msg, "connection refused", "http://127.0.0.1:11434/")).toContain("Start Ollama");
+  });
 });

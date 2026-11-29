@@ -1,6 +1,8 @@
 // Model presets and connection-error wording for the LLM config form.
 // Kept free of React and icon imports so it can be unit tested.
 
+import { DEFAULT_OLLAMA_BASE, normalizeOllamaBase } from "./ollama";
+
 export const CUSTOM_MODEL_VALUE = "__custom_model__";
 export const LOCAL_DEMO_MODEL = {
   label: "Local Model · Qwen3 1.7B",
@@ -430,97 +432,6 @@ export const MODEL_OPTIONS: Record<ProviderId, ModelOption[]> = {
   ],
   ollama: [
     {
-      value: "ollama_chat/qwen3:1.7b",
-      label: "Local Model · Qwen3 1.7B",
-      endpoint: "http://127.0.0.1:11434",
-      showEndpoint: true,
-      displayName: "Local Model · Qwen3 1.7B",
-    },
-    {
-      value: "ollama_chat/codellama:latest",
-      label: "Code Llama",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Code Llama",
-    },
-    {
-      value: "ollama_chat/deepseek-r1:latest",
-      label: "DeepSeek R1",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "DeepSeek R1",
-    },
-    {
-      value: "ollama_chat/gemma3:latest",
-      label: "Gemma 3",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Gemma 3",
-    },
-    {
-      value: "ollama_chat/glm-5.2:cloud",
-      label: "GLM-5.2 Cloud",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "GLM-5.2 Cloud",
-    },
-    {
-      value: "ollama_chat/gpt-oss:20b",
-      label: "GPT-OSS 20B",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "GPT-OSS 20B",
-    },
-    {
-      value: "ollama_chat/llama3.1:latest",
-      label: "Llama 3.1",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Llama 3.1",
-    },
-    {
-      value: "ollama_chat/llama3.2:latest",
-      label: "Llama 3.2",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Llama 3.2",
-    },
-    {
-      value: "ollama_chat/mistral:latest",
-      label: "Mistral",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Mistral",
-    },
-    {
-      value: "ollama_chat/phi4:latest",
-      label: "Phi-4",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Phi-4",
-    },
-    {
-      value: "ollama_chat/qwen2.5-coder:latest",
-      label: "Qwen2.5 Coder",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Qwen2.5 Coder",
-    },
-    {
-      value: "ollama_chat/qwen3:latest",
-      label: "Qwen3",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Qwen3",
-    },
-    {
-      value: "ollama_chat/qwen3-coder:latest",
-      label: "Qwen3 Coder",
-      endpoint: "http://localhost:11434",
-      showEndpoint: true,
-      displayName: "Qwen3 Coder",
-    },
-    {
       value: CUSTOM_MODEL_VALUE,
       label: "Custom model",
       endpoint: "http://localhost:11434",
@@ -552,11 +463,13 @@ export const MODEL_OPTIONS: Record<ProviderId, ModelOption[]> = {
  * `message` is the backend's readable sentence; `detail` is the raw provider error, used
  * only to recognise local setups (demo model, Ollama) that need specific instructions.
  */
-export function formatConnectionError(provider: ProviderId, model: string, message: string, detail = ""): string {
+export function formatConnectionError(provider: ProviderId, model: string, message: string, detail = "", apiBase = ""): string {
   if (model === LOCAL_DEMO_MODEL.model) {
     return `Local demo model is not ready yet. Use Demo to download ${LOCAL_DEMO_MODEL.label} and start the bundled llama-server.`;
   }
   if (provider !== "ollama") return message;
+  // The hints below describe a stopped local Ollama; they are wrong for Cloud or another machine.
+  if (apiBase.trim() && normalizeOllamaBase(apiBase) !== DEFAULT_OLLAMA_BASE) return message;
   const lower = `${detail} ${message}`.toLowerCase();
   const modelName = model.replace(/^ollama_chat\//, "");
   if (lower.includes("model") && lower.includes("not found")) {
