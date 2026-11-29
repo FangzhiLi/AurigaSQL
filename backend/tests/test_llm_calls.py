@@ -282,6 +282,103 @@ class SideCallTests(ProfileStoreMixin, unittest.TestCase):
         self.assertGreaterEqual(fake.calls[0]["max_tokens"], 1024)
 
 
+# Recorded from Ollama 0.30.11 qwen3:4b through LiteLLM with reasoning_effort="none" (trimmed).
+# Ollama ignores think=false for this model: the reasoning lands in content, ending in </think>.
+QWEN3_RESOLVE_REPLY = (
+    "Okay, let's see. The user is asking which customers placed the most orders. I need to figure out "
+    "which data source to use here.\n\n"
+    "The response should be a JSON with source_id and reason.\n\n"
+    'So the JSON would be {"source_id": "ds_sales", "reason": "The Sales DB contains orders and customers data."}\n\n'
+    "Wait, the reason should be concise. Let me make sure the JSON is compact and only has those two keys.\n"
+    "</think>\n\n"
+    '{"source_id": "ds_sales", "reason": "The Sales DB contains orders and customers data needed to determine '
+    'which customers placed the most orders."}'
+)
+QWEN3_TITLE_REPLY = (
+    "Hmm, the user wants me to create a very short title that summarizes a database question in 3 to 6 words. "
+    "They specified it should be in Title Case with no quotes or punctuation.\n\n"
+    "I think this is the best fit. No need to overcomplicate it.\n"
+    "</think>\n\nCustomer Orders Last Month Count"
+)
+QWEN3_TITLE_TRUNCATED = (
+    "We are to write a very short title (3 to 6 words) in Title Case, no punctuation, no quotes.\n"
+    ' The question: "How many orders did each customer place last month?"\n\n'
+    '   Option 1: "Customer Orders Last Month Count" -> 4 words'
+)
+
+
+class ExtractJsonObjectTests(unittest.TestCase):
+    def test_clean_and_fenced_json_parse_as_before(self):
+        self.assertEqual(handlers._extract_json_object('{"source_id": "a", "reason": "x"}'), {"source_id": "a", "reason": "x"})
+        self.assertEqual(handlers._extract_json_object('```json\n{"source_id": "a"}\n```'), {"source_id": "a"})
+        self.assertEqual(handlers._extract_json_object('Here: {"a": {"b": [1, 2]}} done'), {"a": {"b": [1, 2]}})
+        self.assertEqual(handlers._extract_json_object("[1, 2]"), {})
+
+    def test_text_without_json_still_raises(self):
+        with self.assertRaises(ValueError):
+            handlers._extract_json_object("I could not decide.")
+
+    def test_reasoning_with_a_draft_object_and_the_answer(self):
+        self.assertEqual(handlers._extract_json_object(QWEN3_RESOLVE_REPLY)["source_id"], "ds_sales")
+
+    def test_braces_that_are_not_json_are_skipped(self):
+        text = 'Keys are {source_id, reason}. {"source_id": "b", "reason": "debit"} and {not json}'
+        self.assertEqual(handlers._extract_json_object(text), {"source_id": "b", "reason": "debit"})
+
+    def test_two_objects_in_a_row_take_the_first(self):
+        text = '{"source_id": "a", "reason": "x"}\n{"source_id": "b", "reason": "y"}'
+        self.assertEqual(handlers._extract_json_object(text), {"source_id": "a", "reason": "x"})
+
+
+class ReasoningLeakSideCallTests(ProfileStoreMixin, unittest.TestCase):
+    def setUp(self):
+        self.use_temp_profile_store()
+
+    def _ollama_profile(self):
+        profile = llm_profile_store.create_profile(
+            label="qwen3:4b", provider="ollama", model="ollama_chat/qwen3:4b", api_key="",
+            api_base="http://localhost:11434", enabled=True,
+        )
+        llm_profile_store.set_default_profile(profile.id)
+        return profile
+
+    def _title(self, content, profile):
+        with patch("litellm.completion", RecordingCompletion(content=content)):
+            return asyncio.run(handlers.title(TitleRequest(text="How many orders did each customer place last month?", model=profile.id)))["title"]
+
+    def test_title_from_qwen3_reasoning_is_the_answer(self):
+        self.assertEqual(self._title(QWEN3_TITLE_REPLY, self._ollama_profile()), "Customer Orders Last Month Count")
+
+    def test_title_from_truncated_reasoning_is_empty_so_the_sidebar_keeps_the_query(self):
+        self.assertEqual(self._title(QWEN3_TITLE_TRUNCATED, self._ollama_profile()), "")
+
+    def test_clean_short_titles_are_unchanged(self):
+        profile = self.add_profile()
+        for reply, expected in (
+            ("County SAT Leaders", "County SAT Leaders"),
+            ('"Top Debit Card Spenders"\n', "Top Debit Card Spenders"),
+            ("\nSchool Enrollment By County\nExtra line", "School Enrollment By County"),
+        ):
+            self.assertEqual(self._title(reply, profile), expected, reply)
+
+    def test_resolve_reads_the_answer_after_qwen3_reasoning(self):
+        profile = self._ollama_profile()
+        sources = [
+            DataSource("ds_hr", "hr", "mysql", "HR", True, database="hr", description="employees, payroll"),
+            DataSource("ds_sales", "sales", "postgres", "Sales DB", True, database="sales", description="orders, customers, invoices"),
+        ]
+        with (
+            patch("litellm.completion", RecordingCompletion(content=QWEN3_RESOLVE_REPLY)),
+            patch.object(handlers, "list_data_sources", lambda **_: sources),
+            self.assertNoLogs(handlers.logger, level="WARNING"),
+        ):
+            body = asyncio.run(handlers.resolve_data_source_for_query(
+                DataSourceResolveRequest(query="Which customers placed the most orders?", model=profile.id)
+            ))
+        self.assertEqual(body["source"]["id"], "ds_sales")
+        self.assertTrue(body["reason"].startswith("The Sales DB contains orders"), body["reason"])
+
+
 class ResolveTimeoutTests(unittest.TestCase):
     def test_resolve_timeout_local_ollama_vs_others(self):
         specs = {

@@ -7,7 +7,8 @@ Every call site that talks to a user-configured model goes through these helpers
   calls (connection test, title, data-source routing...) also ask reasoning models to think
   less, so a small ``max_tokens`` is not spent entirely on reasoning.
 - ``completion_text`` reads the reply text; thinking models return ``None`` content when
-  they run out of tokens before writing any.
+  they run out of tokens before writing any, and some leave their reasoning in front of a
+  ``</think>`` tag, which is dropped.
 - ``friendly_llm_error`` turns a LiteLLM exception into a sentence a user can act on.
 """
 
@@ -43,9 +44,28 @@ class UserFacingLLMError(RuntimeError):
         self.user_message = user_message
 
 
+_OPEN_THINK = "<think>"
+_CLOSE_THINK = "</think>"
+
+
+def _strip_reasoning(text: str) -> str:
+    """Drop chain of thought that a model left in the reply text.
+
+    Two shapes reach us: a leading ``<think>...</think>`` block, and reasoning that ends in a bare
+    ``</think>`` because the chat template already opened the block in the prompt (Ollama qwen3
+    ignores ``think: false`` and returns it this way). A tag elsewhere in an answer is left alone.
+    """
+    close = text.find(_CLOSE_THINK)
+    if close == -1:
+        return text
+    if text.find(_OPEN_THINK, 0, close) not in (-1, 0):
+        return text
+    return text[close + len(_CLOSE_THINK):]
+
+
 def completion_text(response: Any) -> str:
-    content = response.choices[0].message.content
-    return (content or "").strip()
+    content = (response.choices[0].message.content or "").strip()
+    return _strip_reasoning(content).strip()
 
 
 def _is_anthropic(model: str) -> bool:

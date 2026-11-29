@@ -12,6 +12,22 @@ def _response(content):
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
 
 
+QWEN3_TITLE_THINK_FALSE = (
+    "Hmm, the user wants me to create a very short title that summarizes a database question in 3 to 6 words. "
+    "They specified it should be in Title Case with no quotes or punctuation. The question they gave is: "
+    '"How many orders did each customer place last month?"\n\n'
+    "I need to distill this down to the essence.\n\n"
+    'I think this is the best fit. No need to overcomplicate it. The user said "very short," so I\'ll stick with this.\n'
+    "</think>\n\nCustomer Orders Last Month Count"
+)
+QWEN3_TITLE_TRUNCATED = (
+    "We are to write a very short title (3 to 6 words) in Title Case, no punctuation, no quotes.\n"
+    ' The question: "How many orders did each customer place last month?"\n\n'
+    " Possible titles:\n"
+    '   Option 1: "Customer Orders Last Month Count" -> 4 words'
+)
+
+
 def _http(status):
     return httpx.Response(status, request=httpx.Request("POST", "https://example.test/v1/chat/completions"))
 
@@ -22,6 +38,33 @@ class CompletionTextTests(unittest.TestCase):
 
     def test_text_is_stripped(self):
         self.assertEqual(completion_text(_response("  OK\n")), "OK")
+
+    def test_reasoning_before_an_orphan_closing_think_tag_is_dropped(self):
+        # Recorded from Ollama 0.30.11 qwen3:4b with think=false (trimmed): the template opens
+        # <think> in the prompt, so the reply has only the closing tag and Ollama does not split it.
+        self.assertEqual(completion_text(_response(QWEN3_TITLE_THINK_FALSE)), "Customer Orders Last Month Count")
+
+    def test_a_leading_think_block_is_dropped(self):
+        reply = "<think>\nThe user asks about orders {per customer}.\n</think>\n\nCustomer Order Counts"
+        self.assertEqual(completion_text(_response(reply)), "Customer Order Counts")
+
+    def test_only_reasoning_leaves_no_text(self):
+        self.assertEqual(completion_text(_response("<think>\nhmm\n</think>\n")), "")
+
+    def test_clean_replies_from_other_providers_are_unchanged(self):
+        for reply in (
+            "County SAT Leaders",
+            '{"source_id": "a", "reason": "schools"}',
+            '```json\n{"source_id": "a"}\n```',
+            "Connection succeeded",
+            # A tag mentioned mid-answer is content, not a reasoning block.
+            "Wrap the chain of thought in <think> and </think> tags.",
+        ):
+            self.assertEqual(completion_text(_response(reply)), reply, reply)
+
+    def test_truncated_reasoning_without_a_closing_tag_is_left_alone(self):
+        # Nothing marks where reasoning ends, so the text is returned as is; callers guard it.
+        self.assertEqual(completion_text(_response(QWEN3_TITLE_TRUNCATED)), QWEN3_TITLE_TRUNCATED)
 
 
 class LlmCallKwargsTests(unittest.TestCase):

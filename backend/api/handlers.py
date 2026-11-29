@@ -693,6 +693,18 @@ def _extract_json_object(text: str) -> dict[str, Any]:
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s*```$", "", cleaned)
+    # The first complete object wins, so braces in leaked reasoning or a second object after the
+    # answer do not break parsing ("Extra data").
+    decoder = json.JSONDecoder()
+    at = cleaned.find("{")
+    while at != -1:
+        try:
+            parsed, _ = decoder.raw_decode(cleaned, at)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+        at = cleaned.find("{", at + 1)
     start = cleaned.find("{")
     end = cleaned.rfind("}")
     if start >= 0 and end > start:
@@ -1545,6 +1557,19 @@ async def cancel_turn(req: CancelRequest):
     return {"status": "ok" if hit else "no_active_turn", "task_id": req.task_id}
 
 
+_TITLE_MAX_WORDS = 10
+
+
+def _short_title(out: str) -> str:
+    """The first line of the reply, or "" when it is too long to be a title.
+
+    A long first line is reasoning the model ran out of tokens inside (qwen3 on Ollama can spend
+    over 2,000 tokens thinking about a title); "" lets the sidebar keep the question instead.
+    """
+    line = out.splitlines()[0].strip().strip("\"'").strip() if out else ""
+    return "" if len(line.split()) > _TITLE_MAX_WORDS else line
+
+
 async def title(req: TitleRequest):
     """Generate a short conversation title."""
     text = (req.text or "").strip()
@@ -1568,7 +1593,7 @@ async def title(req: TitleRequest):
             0.0,
             512,
         )
-        title_text = out.splitlines()[0].strip().strip("\"'").strip() if out else ""
+        title_text = _short_title(out)
     except Exception as exc:
         logger.warning("title generation failed: %s", exc)
         title_text = ""
