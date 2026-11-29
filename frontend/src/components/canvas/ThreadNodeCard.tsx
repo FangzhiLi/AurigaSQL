@@ -15,7 +15,6 @@ import {
   Sparkles,
   Terminal,
   Wrench,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -47,12 +46,12 @@ export type CardData = {
   footer: ThreadFooter; // "— ended —" under the LAST node of a finished thread
   onHeightChange?: (height: number) => void;
   onBranch?: (prompt: string) => void | Promise<void>;
-  onBranchTool?: (tool: ThreadNode, prompt: string) => void | Promise<void>;
-  onCreateBranchDraft?: (kind: "follow_up" | "fork") => void;
+  onCreateToolBranchDraft?: (tool: ThreadNode) => void;
+  onCreateBranchDraft?: () => void;
   onRevert?: () => void;
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
-  branchOrigin?: { label: string; kind?: "follow_up" | "fork" };
+  branchOrigin?: { label: string };
   expandAllToken?: number;
   expandAllOpen?: boolean;
   compact?: boolean;
@@ -62,19 +61,7 @@ export type CardData = {
 export type CardNode = Node<CardData, "card">;
 
 function branchOriginText(branchOrigin: NonNullable<CardData["branchOrigin"]>): string {
-  if (branchOrigin.kind === "fork") {
-    return `Parallel path from ${branchOrigin.label}`;
-  }
   return `Continues from ${branchOrigin.label}`;
-}
-
-function withBranchStartTimeout(work: void | Promise<void>, timeoutMs = 15000): Promise<void> {
-  return Promise.race([
-    Promise.resolve(work),
-    new Promise<void>((_, reject) => {
-      window.setTimeout(() => reject(new Error("Branch start timed out. Check that the backend services are running.")), timeoutMs);
-    }),
-  ]);
 }
 
 function ExpandableClamp(props: { children: ReactNode; collapsedHeight?: number }) {
@@ -137,8 +124,6 @@ function ScrollableTextBlock(props: { children: ReactNode; className?: string })
 
 const scrollSurfaceClass =
   "nopan nowheel overflow-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(95,109,101,0.42)_transparent] [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[rgba(95,109,101,0.32)]";
-const inputScrollClass =
-  "nodrag nopan nowheel overflow-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(95,109,101,0.42)_transparent] [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[rgba(95,109,101,0.32)]";
 
 /** Tabular results render as a real table; anything else falls back to plain text. */
 function ResultBlock({ result }: { result: string }) {
@@ -380,13 +365,22 @@ function toolGroupIcon(toolName?: string | null): LucideIcon {
   }
 }
 
+/** Source handle id for one tool row inside a tool-group card. Follow-ups
+ *  from a sub-tool draw their edge from this handle. */
+export function toolHandleId(toolId: string): string {
+  return `tool:${toolId}`;
+}
+
+const subtleHandleClass = "!h-1 !w-1 !border-0 !bg-transparent";
+
 function ToolGroupCard(props: {
   title: string;
   tools: ThreadNode[];
   open: boolean;
+  selected: boolean;
   onToggle: () => void;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
-  onBranchTool?: (tool: ThreadNode, prompt: string) => void;
+  onFollowUpTool?: (tool: ThreadNode) => void;
 }) {
   const itemHeight = 44;
   const itemGap = 8;
@@ -395,10 +389,8 @@ function ToolGroupCard(props: {
   const buttonCenterY = buttonHeight / 2;
   const connectorWidth = 44;
   const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
-  const [branchToolId, setBranchToolId] = useState<string | null>(null);
-  const [branchSubmittingToolId, setBranchSubmittingToolId] = useState<string | null>(null);
-  const [branchDraft, setBranchDraft] = useState("");
-  const [branchError, setBranchError] = useState<string | null>(null);
+  const [activeToolId, setActiveToolId] = useState<string | null>(null);
+  const followUpToolId = props.selected && props.onFollowUpTool ? activeToolId : null;
   const listRef = useRef<HTMLDivElement | null>(null);
   const [connectorLayout, setConnectorLayout] = useState<{ height: number; centers: Record<string, number> }>(() => ({
     height: props.tools.length * itemHeight + Math.max(0, props.tools.length - 1) * itemGap,
@@ -406,6 +398,10 @@ function ToolGroupCard(props: {
   }));
   const buttonLabel = toolGroupButtonLabel(props.tools[0]?.title);
   const ButtonIcon = toolGroupIcon(props.tools[0]?.title);
+
+  useEffect(() => {
+    if (!props.selected) setActiveToolId(null);
+  }, [props.selected]);
 
   useLayoutEffect(() => {
     if (!props.open || !listRef.current) return;
@@ -438,23 +434,7 @@ function ToolGroupCard(props: {
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [branchToolId, expandedToolId, itemGap, itemHeight, props.open, props.tools]);
-
-  async function submitToolBranch(tool: ThreadNode) {
-    const text = branchDraft.trim();
-    if (!text || !props.onBranchTool) return;
-    setBranchSubmittingToolId(tool.id);
-    setBranchError(null);
-    try {
-      await withBranchStartTimeout(props.onBranchTool(tool, text));
-      setBranchDraft("");
-      setBranchToolId(null);
-    } catch (error) {
-      setBranchError(error instanceof Error ? error.message : "Could not start branch.");
-    } finally {
-      setBranchSubmittingToolId(null);
-    }
-  }
+  }, [expandedToolId, followUpToolId, itemGap, itemHeight, props.open, props.tools]);
 
   return (
     <div className="relative flex items-start">
@@ -468,6 +448,19 @@ function ToolGroupCard(props: {
         <span className="min-w-0 flex-1 truncate text-left text-[12px] font-semibold leading-none">{buttonLabel}</span>
         <ChevronRight className={cn("h-3 w-3 shrink-0 transition-transform", props.open && "rotate-180")} />
       </button>
+
+      {/* Collapsed: follow-ups from any sub-tool leave from the group button. */}
+      {!props.open &&
+        props.tools.map((tool) => (
+          <Handle
+            key={tool.id}
+            type="source"
+            id={toolHandleId(tool.id)}
+            position={Position.Right}
+            style={{ top: buttonCenterY }}
+            className={subtleHandleClass}
+          />
+        ))}
 
       {props.open && (
         <>
@@ -499,7 +492,11 @@ function ToolGroupCard(props: {
                 <div
                   key={tool.id}
                   data-tool-card-id={tool.id}
-                  className="nodrag nopan group/tool relative z-10 overflow-visible rounded-2xl border border-dashed border-accent/30 bg-card/40 transition-colors hover:border-accent/50 hover:bg-card/70"
+                  className={cn(
+                    "nodrag nopan group/tool relative z-10 overflow-visible rounded-2xl border border-dashed bg-card/40 transition-colors hover:border-accent/50 hover:bg-card/70",
+                    followUpToolId === tool.id ? "border-accent/60" : "border-accent/30",
+                  )}
+                  style={{ marginBottom: followUpToolId === tool.id ? 44 : 0 }}
                 >
                   <div className="flex items-center pl-3">
                   <CardCopyButton card={tool} />
@@ -507,6 +504,7 @@ function ToolGroupCard(props: {
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation();
+                      setActiveToolId(tool.id);
                       setExpandedToolId((current) =>
                         hasInlineToolDetails(tool) ? (current === tool.id ? null : tool.id) : null,
                       );
@@ -514,6 +512,7 @@ function ToolGroupCard(props: {
                     }}
                     onDoubleClick={(event) => {
                       event.stopPropagation();
+                      setActiveToolId(tool.id);
                       setExpandedToolId(hasInlineToolDetails(tool) ? tool.id : null);
                       props.onInspectTool?.(tool, true);
                     }}
@@ -529,85 +528,26 @@ function ToolGroupCard(props: {
                   </button>
                   </div>
                   {expandedToolId === tool.id && <ToolInlineDetails tool={tool} />}
-                  {props.onBranchTool && (
+                  <Handle
+                    type="source"
+                    id={toolHandleId(tool.id)}
+                    position={Position.Right}
+                    style={{ top: itemHeight / 2 }}
+                    className={subtleHandleClass}
+                  />
+                  {followUpToolId === tool.id && (
                     <button
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation();
-                        if (branchToolId === tool.id) {
-                        setBranchToolId(null);
-                        setBranchDraft("");
-                        setBranchError(null);
-                        return;
-                      }
-                      setBranchToolId(tool.id);
-                      setBranchDraft("");
-                      setBranchError(null);
+                        props.onFollowUpTool?.(tool);
                       }}
-                      className={cn(
-                        "absolute -right-4 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-card text-muted shadow-md transition-all",
-                        branchToolId === tool.id ? "opacity-100 text-accent" : "opacity-0 group-hover/tool:opacity-100 hover:text-ink",
-                      )}
-                      aria-label="Branch from this tool"
-                      title="Branch from this tool"
+                      className="nodrag nopan absolute left-1/2 top-[calc(100%+6px)] z-20 flex -translate-x-1/2 items-center gap-2 rounded-[15px] border border-line bg-card/95 px-3 py-1.5 text-[13px] font-semibold text-ink shadow-[0_14px_34px_rgba(15,23,42,0.12)] transition hover:bg-card"
+                      aria-label="Follow up from this tool"
                     >
                       <GitBranch className="h-3.5 w-3.5" />
+                      Follow Up
                     </button>
-                  )}
-                  {branchToolId === tool.id && (
-                    <div
-                      className="absolute left-[calc(100%+16px)] top-1/2 z-30 w-[280px] -translate-y-1/2 rounded-2xl border border-line bg-card p-3 shadow-[0_18px_40px_rgba(15,23,42,0.12)]"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-accent">
-                        <GitBranch className="h-3.5 w-3.5" />
-                        New branch
-                        <button
-                          onClick={() => {
-                            setBranchToolId(null);
-                            setBranchDraft("");
-                            setBranchError(null);
-                          }}
-                          className="ml-auto rounded p-0.5 text-faint hover:bg-hover hover:text-ink"
-                          aria-label="Close branch prompt"
-                          title="Close branch prompt"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <textarea
-                        rows={3}
-                        value={branchDraft}
-                        onChange={(event) => setBranchDraft(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" && !event.shiftKey) {
-                            event.preventDefault();
-                            submitToolBranch(tool);
-                          }
-                        }}
-                        placeholder="Ask a follow-up from this tool..."
-                        className={cn(inputScrollClass, "w-full resize-none rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] leading-relaxed text-ink placeholder:text-faint focus:border-accent focus:outline-none")}
-                      />
-                      <div className="mt-2 flex items-center justify-end">
-                        {branchError && (
-                          <div className="mr-auto max-w-[205px] text-[11px] leading-snug text-danger">
-                            {branchError}
-                          </div>
-                        )}
-                        <button
-                          onClick={() => submitToolBranch(tool)}
-                          disabled={!branchDraft.trim() || branchSubmittingToolId === tool.id}
-                          className="flex h-8 w-8 items-center justify-center rounded-full bg-invert text-invert-ink hover:opacity-90 disabled:opacity-40"
-                          aria-label="Send branch prompt"
-                        >
-                          {branchSubmittingToolId === tool.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <ArrowUp className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
                   )}
                 </div>
               ))}
@@ -620,7 +560,7 @@ function ToolGroupCard(props: {
 }
 
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
-  const { tn, pulse, footer, onHeightChange, onBranchTool, onAnswer, onInspectTool, onCreateBranchDraft, onRevert, branchOrigin, compact } = data;
+  const { tn, pulse, footer, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, onRevert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
   const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
   const [answerDraft, setAnswerDraft] = useState("");
@@ -805,8 +745,16 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         style={groupTargetHandleStyle}
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
+      {/* Keep this before any per-tool handle: React Flow uses the first source
+          handle in the DOM for edges that name no handle. */}
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        style={groupSourceHandleStyle}
+        className="!h-1 !w-1 !border-0 !bg-transparent"
+      />
 
-      {selected && ((branchable && onCreateBranchDraft) || onRevert) && (
+      {selected && onRevert && (
         <div
           className={cn(
             "nodrag nopan absolute left-1/2 top-0 z-30 flex -translate-x-1/2 items-center border border-line/80 bg-card/95 font-semibold text-ink shadow-[0_12px_30px_rgba(15,23,42,0.12)] backdrop-blur",
@@ -816,34 +764,18 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           )}
           onClick={(e) => e.stopPropagation()}
         >
-          {branchable && onCreateBranchDraft && (
-            <button
-              type="button"
-              onClick={() => onCreateBranchDraft("fork")}
-              className={cn(
-                "flex items-center rounded-full transition-colors hover:bg-hover",
+          <button
+            type="button"
+            onClick={onRevert}
+            className={cn(
+              "flex items-center rounded-full transition-colors hover:bg-hover",
               compact ? "h-6 gap-1 px-1" : "h-[28px] gap-1 px-1.5",
-              )}
-              aria-label="Fork from this card"
-            >
-              <GitBranch className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
-              <span>Fork</span>
-            </button>
-          )}
-          {onRevert && (
-            <button
-              type="button"
-              onClick={onRevert}
-              className={cn(
-                "flex items-center rounded-full transition-colors hover:bg-hover",
-                compact ? "h-6 gap-1 px-1" : "h-[28px] gap-1 px-1.5",
-              )}
-              aria-label="Revert to previous step"
-            >
-              <RotateCcw className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
-              <span>Revert</span>
-            </button>
-          )}
+            )}
+            aria-label="Revert to previous step"
+          >
+            <RotateCcw className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
+            <span>Revert</span>
+          </button>
         </div>
       )}
 
@@ -852,7 +784,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onCreateBranchDraft("follow_up");
+            onCreateBranchDraft();
           }}
           className={cn(
             "nodrag nopan absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 border border-line bg-card/95 font-semibold text-ink shadow-[0_14px_34px_rgba(15,23,42,0.12)] transition hover:bg-card",
@@ -888,9 +820,10 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             title={cardLabel(tn)}
             tools={tn.tools}
             open={detailsOpen}
+            selected={Boolean(selected)}
             onToggle={() => setDetailsOpen(!detailsOpen)}
             onInspectTool={onInspectTool}
-            onBranchTool={onBranchTool}
+            onFollowUpTool={onCreateToolBranchDraft}
           />
         ) : foldable ? (
           <>
@@ -954,7 +887,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
                 <div className="flex items-center gap-1">
                   <CardCopyButton card={tn} compact={compact} />
                   <span className="text-[11px] font-medium text-accent">
-                    {branchOrigin ? (branchOrigin.kind === "fork" ? "Fork" : "Follow-up") : "You asked"}
+                    {branchOrigin ? "Follow-up" : "You asked"}
                   </span>
                 </div>
                 {branchOrigin && (
@@ -1035,13 +968,6 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       </div>
 
       {footer && <div className="mt-2 text-center text-[12px] text-faint">— ended —</div>}
-
-      <Handle
-        type="source"
-        position={Position.Bottom}
-        style={groupSourceHandleStyle}
-        className="!h-1 !w-1 !border-0 !bg-transparent"
-      />
     </div>
   );
 }
