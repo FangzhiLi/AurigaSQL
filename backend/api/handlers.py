@@ -1146,6 +1146,19 @@ async def demo_data_sources():
     return {"sources": sources}
 
 
+def _resolve_timeout_seconds(model_id: Optional[str]) -> float:
+    """A local Ollama model may need to reload into memory, which takes far longer than a hosted call."""
+    from shared import ollama as ollama_mod
+
+    try:
+        spec = get_spec(model_id)
+    except ValueError:
+        return 20.0
+    if ollama_mod.is_local_ollama_model(spec.litellm_model, spec.api_base):
+        return 120.0
+    return 20.0
+
+
 async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     """Pick the most relevant connected data source for a free-form question."""
     if req.temporary and not settings.temporary_chat_enabled:
@@ -1191,7 +1204,7 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
                 1024,
                 temporary=req.temporary,
             ),
-            timeout=20,
+            timeout=_resolve_timeout_seconds(req.model),
         )
         parsed = _extract_json_object(raw)
         source_id = str(parsed.get("source_id") or "").strip()

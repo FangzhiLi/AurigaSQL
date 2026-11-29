@@ -234,10 +234,7 @@ function parseModelInfo(value: unknown, index: number): ModelInfo {
   const label = expectString(record.label, `models[${index}].label`);
   return {
     id: expectString(record.id, `models[${index}].id`),
-    label:
-      model === "ollama_chat/qwen3:1.7b" || model === "openai/Qwen3-1.7B-Q4_K_M"
-        ? "Local Model · Qwen3 1.7B"
-        : label,
+    label: model === "openai/Qwen3-1.7B-Q4_K_M" ? "Local Model · Qwen3 1.7B" : label,
     model,
     provider: expectString(record.provider, `models[${index}].provider`),
     available: expectBoolean(record.available, `models[${index}].available`),
@@ -525,6 +522,8 @@ const SHORT_REQUEST_TIMEOUT_MS = 20000;
 const ROUTE_REQUEST_TIMEOUT_MS = 30000;
 const MODEL_REQUEST_TIMEOUT_MS = 240000;
 const LOCAL_MODEL_SETUP_TIMEOUT_MS = 120000;
+// The backend waits up to 120 s for a local model to reload; leave headroom on top.
+export const RESOLVE_REQUEST_TIMEOUT_MS = 130000;
 
 export const bff = {
   base: BFF_BASE,
@@ -634,7 +633,7 @@ export const bff = {
   tasks: (limit = 200) =>
     jsonFetch(`/tasks?limit=${limit}`, { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseTasksResponse),
   resolveDataSource: (query: string, model?: string | null, signal?: AbortSignal, temporary?: boolean) =>
-    jsonFetch("/data-sources/resolve", { json: { query, model, ...(temporary ? { temporary: true } : {}) }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseResolveDataSourceResponse),
+    jsonFetch("/data-sources/resolve", { json: { query, model, ...(temporary ? { temporary: true } : {}) }, signal, timeoutMs: RESOLVE_REQUEST_TIMEOUT_MS }, parseResolveDataSourceResponse),
   startFreechat: (
     source_id: string,
     query: string,

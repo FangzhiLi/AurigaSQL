@@ -116,4 +116,60 @@ describe("bff api contract", () => {
     const { bff } = await import("./bff");
     await expect(bff.temporaryChatEnabled()).resolves.toBe(enabled);
   });
+
+  it("resolveDataSource uses the long timeout and parses the response", async () => {
+    const delays: number[] = [];
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: ((fn: () => void, ms?: number) => {
+        delays.push(ms ?? 0);
+        return globalThis.setTimeout(fn, ms);
+      }) as typeof globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      source: {
+        id: "demo_sqlite",
+        source_group: "bird",
+        engine: "sqlite",
+        display_name: "Demo SQLite",
+        ready: true,
+        source_type: "demo",
+        database: "demo",
+        db_path: "/tmp/demo.sqlite",
+        schema_path: null,
+        connection_id: null,
+        description: "",
+      },
+      reason: "matches",
+    }), { status: 200, statusText: "OK" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { bff, RESOLVE_REQUEST_TIMEOUT_MS } = await import("./bff");
+
+    expect(RESOLVE_REQUEST_TIMEOUT_MS).toBe(130000);
+    const resolved = await bff.resolveDataSource("q");
+
+    expect(resolved.source.id).toBe("demo_sqlite");
+    expect(resolved.reason).toBe("matches");
+    expect(fetchMock).toHaveBeenCalledWith("http://bff.test/data-sources/resolve", expect.objectContaining({ method: "POST" }));
+    expect(delays).toContain(130000);
+  });
+
+  it.each([
+    ["ollama_chat/qwen3:1.7b", "Qwen3 1.7B (Ollama)"],
+    ["openai/Qwen3-1.7B-Q4_K_M", "Local Model · Qwen3 1.7B"],
+  ])("labels %s as %s", async (model, expected) => {
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      default: "m1",
+      models: [{ id: "m1", label: "Qwen3 1.7B (Ollama)", model, provider: "ollama", available: true }],
+    }))));
+    const { bff } = await import("./bff");
+    const { models } = await bff.models();
+    expect(models[0].label).toBe(expected);
+  });
 });

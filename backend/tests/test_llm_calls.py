@@ -282,6 +282,49 @@ class SideCallTests(ProfileStoreMixin, unittest.TestCase):
         self.assertGreaterEqual(fake.calls[0]["max_tokens"], 1024)
 
 
+class ResolveTimeoutTests(unittest.TestCase):
+    def test_resolve_timeout_local_ollama_vs_others(self):
+        specs = {
+            "local": SimpleNamespace(litellm_model="ollama_chat/qwen3:8b", api_base="http://localhost:11434"),
+            "cloud": SimpleNamespace(litellm_model="ollama_chat/gpt-oss:120b", api_base="https://ollama.com"),
+            "openai": SimpleNamespace(litellm_model="openai/gpt-5.4", api_base=""),
+        }
+        with patch.object(handlers, "get_spec", lambda model_id: specs[model_id]):
+            self.assertEqual(handlers._resolve_timeout_seconds("local"), 120.0)
+            self.assertEqual(handlers._resolve_timeout_seconds("cloud"), 20.0)
+            self.assertEqual(handlers._resolve_timeout_seconds("openai"), 20.0)
+
+    def test_resolve_timeout_without_a_spec_stays_short(self):
+        def no_models(_):
+            raise ValueError("no models configured")
+
+        with patch.object(handlers, "get_spec", no_models):
+            self.assertEqual(handlers._resolve_timeout_seconds(None), 20.0)
+            self.assertEqual(handlers._resolve_timeout_seconds("missing"), 20.0)
+
+    def test_resolve_handler_passes_the_timeout_to_wait_for(self):
+        sources = [
+            DataSource("a", "Schools", "sqlite", "schools", True),
+            DataSource("b", "Debit Card", "sqlite", "debit", True),
+        ]
+        seen = {}
+        real_wait_for = asyncio.wait_for
+
+        async def spy(awaitable, timeout):
+            seen["timeout"] = timeout
+            return await real_wait_for(awaitable, timeout)
+
+        with (
+            patch.object(handlers, "list_data_sources", lambda **_: sources),
+            patch.object(handlers, "_resolve_timeout_seconds", lambda _: 120.0),
+            patch.object(handlers, "_call_llm_for_selected_model", lambda *a, **k: '{"source_id": "a", "reason": "x"}'),
+            patch.object(handlers.asyncio, "wait_for", spy),
+        ):
+            body = asyncio.run(handlers.resolve_data_source_for_query(DataSourceResolveRequest(query="schools?", model="m")))
+        self.assertEqual(body["source"]["id"], "a")
+        self.assertEqual(seen["timeout"], 120.0)
+
+
 class AgentConnectorTests(ProfileStoreMixin, unittest.TestCase):
     def setUp(self):
         self.use_temp_profile_store()
