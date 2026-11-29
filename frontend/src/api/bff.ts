@@ -9,6 +9,7 @@ import {
   jsonFetch,
   httpError,
 } from "./client";
+import type { OllamaModel } from "../components/settings/ollama";
 
 export type TaskItem = {
   instance_id: string;
@@ -266,6 +267,14 @@ function parseLlmProfile(value: unknown, index: number): LlmProfile {
   };
 }
 
+function parseCreateLlmConfigResponse(value: unknown): LlmConfigsResponse & { created_id: string } {
+  const record = expectRecord(value, "llm config create response");
+  return {
+    ...parseLlmConfigsResponse(value),
+    created_id: typeof record.created_id === "string" ? record.created_id : "",
+  };
+}
+
 function parseLlmConfigsResponse(value: unknown): LlmConfigsResponse {
   const record = expectRecord(value, "llm configs response");
   return {
@@ -361,7 +370,36 @@ function parseStatusResponse(value: unknown): { status: string } {
   return { status: expectString(record.status, "status") };
 }
 
-function parseConnectionTestResponse(value: unknown): { ok: boolean; message: string; detail: string } {
+export type OllamaModelsResponse = {
+  reachable: boolean;
+  version: string;
+  models: OllamaModel[];
+  message: string;
+  detail: string;
+};
+
+function parseOllamaModel(value: unknown, index: number): OllamaModel {
+  const record = expectRecord(value, `models[${index}]`);
+  return {
+    name: expectString(record.name, `models[${index}].name`),
+    size_bytes: typeof record.size_bytes === "number" ? record.size_bytes : 0,
+    tools: typeof record.tools === "boolean" ? record.tools : null,
+    remote: record.remote === true,
+  };
+}
+
+function parseOllamaModelsResponse(value: unknown): OllamaModelsResponse {
+  const record = expectRecord(value, "ollama models response");
+  return {
+    reachable: expectBoolean(record.reachable, "reachable"),
+    version: typeof record.version === "string" ? record.version : "",
+    models: expectArray(record.models, "models", parseOllamaModel),
+    message: typeof record.message === "string" ? record.message : "",
+    detail: typeof record.detail === "string" ? record.detail : "",
+  };
+}
+
+function parseConnectionTestResponse(value: unknown): { ok: boolean; message: string; detail: string; timed_out: boolean } {
   const record = expectRecord(value, "connection test response");
   return {
     ok: expectBoolean(record.ok, "ok"),
@@ -369,6 +407,7 @@ function parseConnectionTestResponse(value: unknown): { ok: boolean; message: st
     message: typeof record.message === "string" ? record.message : "",
     // Raw provider error, kept for matching local-setup hints and for debugging.
     detail: typeof record.detail === "string" ? record.detail : "",
+    timed_out: record.timed_out === true,
   };
 }
 
@@ -605,7 +644,11 @@ export const bff = {
     api_base: string;
     enabled: boolean;
     set_default?: boolean;
-  }) => jsonFetch("/llm/configs", { json: payload, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseLlmConfigsResponse),
+  }) => jsonFetch("/llm/configs", { json: payload, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseCreateLlmConfigResponse),
+  ollamaModels: (
+    payload: { api_base?: string; api_key?: string; profile_id?: string },
+    signal?: AbortSignal,
+  ) => jsonFetch("/llm/ollama/models", { json: payload, signal, timeoutMs: 10000 }, parseOllamaModelsResponse),
   updateLlmConfig: (
     id: string,
     payload: {
@@ -629,7 +672,8 @@ export const bff = {
     model?: string;
     api_key?: string;
     api_base?: string;
-  }) => jsonFetch("/llm/configs/test", { json: payload, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseConnectionTestResponse),
+  }, options?: { timeoutMs?: number }) =>
+    jsonFetch("/llm/configs/test", { json: payload, timeoutMs: options?.timeoutMs ?? ROUTE_REQUEST_TIMEOUT_MS }, parseConnectionTestResponse),
   tasks: (limit = 200) =>
     jsonFetch(`/tasks?limit=${limit}`, { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseTasksResponse),
   resolveDataSource: (query: string, model?: string | null, signal?: AbortSignal, temporary?: boolean) =>

@@ -23,7 +23,82 @@ describe("bff api contract", () => {
       ok: false,
       message: "OpenAI rejected the API key.",
       detail: "AuthenticationError: Incorrect API key provided",
+      timed_out: false,
     });
+  });
+
+  const stubBff = (body: unknown, delays?: number[]) => {
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: ((fn: () => void, ms?: number) => {
+        delays?.push(ms ?? 0);
+        return globalThis.setTimeout(fn, ms);
+      }) as typeof globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    const fetchMock = vi.fn(async (..._args: unknown[]) => new Response(JSON.stringify(body), { status: 200, statusText: "OK" }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  it("parses the Ollama probe", async () => {
+    stubBff({
+      reachable: true,
+      version: "0.9.0",
+      models: [
+        { name: "a", size_bytes: 5, tools: true, remote: false },
+        { name: "b", size_bytes: 6, tools: false, remote: false },
+        { name: "c", tools: null, remote: true, extra: 1 },
+        { name: "d", size_bytes: 1, tools: "yes", remote: false },
+      ],
+      message: "ok",
+      detail: "",
+    });
+    const { bff } = await import("./bff");
+    const res = await bff.ollamaModels({ api_base: "http://localhost:11434" });
+    expect(res.reachable).toBe(true);
+    expect(res.version).toBe("0.9.0");
+    expect(res.models.map((m) => m.tools)).toEqual([true, false, null, null]);
+    expect(res.models.map((m) => m.size_bytes)).toEqual([5, 6, 0, 1]);
+    expect(res.models[2].remote).toBe(true);
+  });
+
+  it("ollamaModels sends POST without the key in the URL", async () => {
+    const delays: number[] = [];
+    const fetchMock = stubBff({ reachable: false, version: "", models: [], message: "", detail: "" }, delays);
+    const { bff } = await import("./bff");
+    await bff.ollamaModels({ api_base: "https://ollama.com", api_key: "secret-key-123" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://bff.test/llm/ollama/models");
+    expect(url).not.toContain("secret-key-123");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ api_base: "https://ollama.com", api_key: "secret-key-123" });
+    expect(delays).toContain(10000);
+  });
+
+  it("connection test reports timed_out", async () => {
+    stubBff({ ok: false, message: "slow", detail: "d", timed_out: true });
+    const { bff } = await import("./bff");
+    await expect(bff.testLlmDraft({ provider: "ollama" })).resolves.toMatchObject({ timed_out: true });
+    await expect(bff.testLlmConfig("p1")).resolves.toMatchObject({ timed_out: true });
+  });
+
+  it("testLlmDraft uses a passed timeoutMs", async () => {
+    const delays: number[] = [];
+    stubBff({ ok: true, message: "", detail: "" }, delays);
+    const { bff } = await import("./bff");
+    await bff.testLlmDraft({ provider: "ollama" }, { timeoutMs: 140000 });
+    expect(delays).toContain(140000);
+    expect(delays).not.toContain(30000);
+  });
+
+  it("create returns created_id", async () => {
+    stubBff({ default_model_id: "m", profiles: [], created_id: "p9" });
+    const { bff } = await import("./bff");
+    const payload = { label: "L", provider: "ollama" as const, model: "m", api_key: "", api_base: "", enabled: true };
+    await expect(bff.createLlmConfig(payload)).resolves.toMatchObject({ created_id: "p9" });
+    stubBff({ default_model_id: "m", profiles: [] });
+    await expect(bff.createLlmConfig(payload)).resolves.toMatchObject({ created_id: "" });
   });
 
   it("parses freechat start responses without a legacy budget field", async () => {
