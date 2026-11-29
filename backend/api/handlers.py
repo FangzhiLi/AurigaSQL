@@ -43,6 +43,7 @@ from shared.llm_profile_store import (
     set_default_profile,
     update_profile,
 )
+from shared.ollama import probe_ollama
 from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
 from data.connections.user import (
     IMPORTED_DATABASES_DIR,
@@ -68,6 +69,7 @@ from api.schemas import (
     LlmConfigCreateRequest,
     LlmConfigDraftTestRequest,
     LlmConfigUpdateRequest,
+    OllamaModelsRequest,
     ProviderInput,
     SetDefaultRequest,
     TitleRequest,
@@ -1042,6 +1044,10 @@ async def set_llm_default(req: SetDefaultRequest):
     except KeyError:
         raise HTTPException(404, "Profile not found") from None
     return _serialize_llm_configs()
+
+
+async def ollama_models(req: OllamaModelsRequest) -> dict:
+    return await asyncio.to_thread(probe_ollama, req.api_base, req.api_key or "")
 
 
 async def test_llm_config(profile_id: str):

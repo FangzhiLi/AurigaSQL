@@ -135,3 +135,9 @@ class LlmConfigDraftTestRequest(BaseModel):
 
 class SetDefaultRequest(BaseModel):
     model_id: str
+
+
+class OllamaModelsRequest(BaseModel):
+    api_base: str = ""
+    api_key: Optional[str] = None
+    profile_id: Optional[str] = None

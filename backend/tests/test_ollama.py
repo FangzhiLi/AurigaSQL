@@ -1,4 +1,5 @@
 """Run with PYTHONPATH=backend:src python -m unittest discover -s backend/tests."""
+import logging
 import unittest
 
 from shared.ollama import normalize_ollama_base, is_ollama_cloud, ollama_call_options
@@ -100,6 +101,177 @@ class PreloadTests(unittest.TestCase):
         with self.assertRaises(OSError) as ctx:
             preload_ollama_model("ollama_chat/qwen3:8b", "http://127.0.0.1:1")
         self.assertNotIsInstance(ctx.exception, TimeoutError)
+
+
+class NormalizeNeverRaisesTests(unittest.TestCase):
+    def test_normalize_never_raises(self):
+        for url in ("http://[bad", "http://localhost:abc"):
+            self.assertIsInstance(normalize_ollama_base(url), str, url)
+
+
+def _fake_http(routes, calls=None):
+    """routes: {(method, path): value or exception or callable(body)}."""
+    from urllib.parse import urlsplit as _us
+
+    def fake(method, url, body, headers, timeout):
+        path = _us(url).path
+        if calls is not None:
+            calls.append({"method": method, "url": url, "body": body, "headers": headers, "timeout": timeout})
+        value = routes[(method, path)]
+        if callable(value):
+            value = value(body)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    return fake
+
+
+def _tags(*names):
+    return (200, {"models": [{"name": n, "size": 1000} for n in names]})
+
+
+class ProbeTests(unittest.TestCase):
+    def _probe(self, routes, calls=None, **kw):
+        from unittest.mock import patch
+        from shared.ollama import probe_ollama
+        with patch("shared.ollama._http_json", _fake_http(routes, calls)):
+            return probe_ollama(kw.pop("api_base", "http://localhost:11434"), **kw)
+
+    def test_not_running(self):
+        out = self._probe({("GET", "/api/version"): OSError("refused")})
+        self.assertFalse(out["reachable"])
+        self.assertIn("localhost:11434", out["message"])
+        self.assertEqual(out["models"], [])
+
+    def test_running_without_models(self):
+        out = self._probe({("GET", "/api/version"): (200, {"version": "0.9.0"}), ("GET", "/api/tags"): _tags()})
+        self.assertTrue(out["reachable"])
+        self.assertEqual(out["version"], "0.9.0")
+        self.assertEqual(out["models"], [])
+
+    def test_tags_failure_on_reachable_ollama(self):
+        out = self._probe({
+            ("GET", "/api/version"): (200, {"version": "0.9.0"}),
+            ("GET", "/api/tags"): TimeoutError("slow"),
+        })
+        self.assertTrue(out["reachable"])
+        self.assertEqual(out["models"], [])
+        self.assertTrue(out["message"])
+        self.assertIn("slow", out["detail"])
+
+    def test_tools_true_false_unknown_and_embedding_filtered(self):
+        shows = {
+            "a": (200, {"capabilities": ["completion", "tools"]}),
+            "b": (200, {"capabilities": ["completion"]}),
+            "c": TimeoutError("slow"),
+            "d": (200, {"capabilities": ["embedding"]}),
+        }
+        out = self._probe({
+            ("GET", "/api/version"): (200, {"version": "1"}),
+            ("GET", "/api/tags"): _tags("a", "b", "c", "d"),
+            ("POST", "/api/show"): lambda body: shows[body["model"]],
+        })
+        self.assertEqual({m["name"]: m["tools"] for m in out["models"]}, {"a": True, "b": False, "c": None})
+        self.assertEqual(out["models"][0]["size_bytes"], 1000)
+
+    def test_old_ollama_without_capabilities(self):
+        calls = []
+        out = self._probe({
+            ("GET", "/api/version"): (200, {"version": "0.1"}),
+            ("GET", "/api/tags"): _tags("old"),
+            ("POST", "/api/show"): (200, {"details": {}}),
+        }, calls)
+        self.assertIsNone(out["models"][0]["tools"])
+        show = [c for c in calls if c["url"].endswith("/api/show")][0]
+        self.assertEqual(show["body"], {"model": "old", "name": "old"})
+
+    def test_remote_names_flagged(self):
+        out = self._probe({
+            ("GET", "/api/version"): (200, {"version": "1"}),
+            ("GET", "/api/tags"): _tags("glm-5.2:cloud", "qwen3:8b"),
+            ("POST", "/api/show"): (200, {"capabilities": ["completion"]}),
+        })
+        self.assertEqual({m["name"]: m["remote"] for m in out["models"]}, {"glm-5.2:cloud": True, "qwen3:8b": False})
+
+    def test_probe_is_capped_at_six_seconds(self):
+        import time
+
+        def slow(body):
+            time.sleep(1)
+            return (200, {"capabilities": ["completion", "tools"]})
+
+        start = time.monotonic()
+        out = self._probe({
+            ("GET", "/api/version"): (200, {"version": "1"}),
+            ("GET", "/api/tags"): _tags(*[f"m{i}" for i in range(30)]),
+            ("POST", "/api/show"): slow,
+        }, deadline_s=1.5)
+        self.assertLess(time.monotonic() - start, 2.5)
+        self.assertEqual(len(out["models"]), 30)
+        self.assertTrue(any(m["tools"] is None for m in out["models"]))
+
+    def test_cloud_401_message(self):
+        out = self._probe({("GET", "/api/tags"): (401, None)}, api_base="https://ollama.com", api_key="bad")
+        self.assertFalse(out["reachable"])
+        self.assertEqual(out["message"], "Ollama rejected the API key. Check that it is copied in full and still active.")
+
+    def test_cloud_without_key_makes_no_request(self):
+        calls = []
+        out = self._probe({}, calls, api_base="https://ollama.com")
+        self.assertEqual(calls, [])
+        self.assertFalse(out["reachable"])
+        self.assertEqual(out["message"], "Enter your Ollama API key to see models.")
+
+    def test_cloud_network_failure(self):
+        out = self._probe({("GET", "/api/tags"): OSError("dns")}, api_base="https://ollama.com", api_key="k")
+        self.assertFalse(out["reachable"])
+        self.assertEqual(out["message"], "Could not reach ollama.com. Check your network connection.")
+
+    def test_cloud_success_lists_models(self):
+        calls = []
+        out = self._probe({("GET", "/api/tags"): _tags("gpt-oss:120b")}, calls, api_base="https://ollama.com", api_key="k")
+        self.assertEqual(calls[0]["url"], "https://ollama.com/api/tags")
+        self.assertEqual(calls[0]["headers"]["Authorization"], "Bearer k")
+        self.assertTrue(out["reachable"])
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(out["models"][0]["tools"])
+
+    def test_cloud_key_is_stripped_and_not_logged(self):
+        calls = []
+        with self.assertLogs("shared.ollama", level="DEBUG") as logs:
+            logging.getLogger("shared.ollama").debug("start")
+            self._probe({("GET", "/api/tags"): OSError("boom")}, calls, api_base="https://ollama.com", api_key="  k-123\n")
+            self._probe({("GET", "/api/tags"): _tags("m")}, calls, api_base="https://ollama.com", api_key="  k-123\n")
+        self.assertEqual(calls[0]["headers"]["Authorization"], "Bearer k-123")
+        for record in logs.records:
+            self.assertNotIn("k-123", record.getMessage())
+
+    def test_local_key_sent_as_bearer(self):
+        calls = []
+        self._probe({("GET", "/api/version"): OSError("x")}, calls, api_key=" tok ")
+        self.assertEqual(calls[0]["headers"]["Authorization"], "Bearer tok")
+
+
+class HandlerTests(unittest.TestCase):
+    def test_handler_runs_in_thread(self):
+        import asyncio
+        import threading
+        from unittest.mock import patch
+        from api import handlers
+        from api.schemas import OllamaModelsRequest
+        seen = {}
+
+        def fake(api_base, api_key="", **kw):
+            seen["thread"] = threading.current_thread()
+            seen["args"] = (api_base, api_key)
+            return {"reachable": True, "models": []}
+
+        with patch("api.handlers.probe_ollama", fake):
+            out = asyncio.run(handlers.ollama_models(OllamaModelsRequest()))
+        self.assertEqual(out, {"reachable": True, "models": []})
+        self.assertIsNot(seen["thread"], threading.main_thread())
+        self.assertEqual(seen["args"], ("", ""))
 
 
 if __name__ == "__main__":
