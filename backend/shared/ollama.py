@@ -1,0 +1,58 @@
+"""Ollama address rules and per-call options. Pure functions, no I/O."""
+from urllib.parse import urlsplit
+
+DEFAULT_OLLAMA_BASE = "http://localhost:11434"
+OLLAMA_CLOUD_BASE = "https://ollama.com"
+OLLAMA_NUM_CTX = 16384
+OLLAMA_KEEP_ALIVE = "30m"
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_CLOUD_HOSTS = {"ollama.com", "www.ollama.com"}
+_PREFIX = "ollama_chat/"
+
+
+def _clean(url: str) -> str:
+    url = (url or "").strip().lower().rstrip("/")
+    if url.endswith("/api"):
+        url = url[: -len("/api")]
+    return url.rstrip("/")
+
+
+def _hostname(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+
+
+def normalize_ollama_base(url: str) -> str:
+    url = _clean(url)
+    if not url:
+        return DEFAULT_OLLAMA_BASE
+    parts = urlsplit(url)
+    if parts.hostname in _LOCAL_HOSTS:
+        return f"{parts.scheme or 'http'}://localhost" + (f":{parts.port}" if parts.port else "")
+    return url
+
+
+def is_ollama_cloud(url: str) -> bool:
+    return _hostname(_clean(url)) in _CLOUD_HOSTS
+
+
+def is_remote_ollama_name(model: str) -> bool:
+    name = model[len(_PREFIX):] if model.startswith(_PREFIX) else model
+    return name.endswith(":cloud") or name.endswith("-cloud")
+
+
+def is_local_ollama_model(model: str, api_base: str) -> bool:
+    return (
+        model.startswith(_PREFIX)
+        and not is_ollama_cloud(api_base)
+        and not is_remote_ollama_name(model)
+    )
+
+
+def ollama_call_options(model: str, api_base: str) -> dict:
+    if is_local_ollama_model(model, api_base):
+        return {"num_ctx": OLLAMA_NUM_CTX, "keep_alive": OLLAMA_KEEP_ALIVE}
+    return {}
