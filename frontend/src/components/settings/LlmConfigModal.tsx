@@ -9,6 +9,7 @@ import {
   LOCAL_DEMO_MODEL,
   MODEL_OPTIONS,
   displayLabelForProfile,
+  endpointAfterModelChange,
   formatConnectionError,
   profileListSubtitle,
   type ModelOption,
@@ -323,7 +324,8 @@ export function LlmConfigModal(props: {
         provider: form.provider,
         model: resolvedModel,
         api_key: form.apiKey || undefined,
-        api_base: form.apiBase || undefined,
+        // As typed, even when empty: the test must check the same endpoint the save stores.
+        api_base: form.apiBase,
       });
       if (!draftTest.ok) {
         const failure = formatConnectionError(form.provider, resolvedModel, draftTest.message || "Connection failed", draftTest.detail);
@@ -833,7 +835,7 @@ export function LlmConfigModal(props: {
                             ...current,
                             model: next.value,
                             customModel: next.custom ? current.customModel : "",
-                            apiBase: next.endpoint || current.apiBase,
+                            apiBase: endpointAfterModelChange(current.apiBase, activeOption.endpoint, next.endpoint),
                           }));
                         }}
                         disabled={readOnly}

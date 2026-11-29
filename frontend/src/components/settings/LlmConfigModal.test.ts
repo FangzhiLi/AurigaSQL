@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { LlmProfile } from "../../api/bff";
-import { MODEL_OPTIONS, displayLabelForProfile, formatConnectionError, profileListSubtitle } from "./llmModelOptions";
+import {
+  MODEL_OPTIONS,
+  displayLabelForProfile,
+  endpointAfterModelChange,
+  formatConnectionError,
+  profileListSubtitle,
+} from "./llmModelOptions";
 
 describe("xAI presets", () => {
   it("point at the versioned API path", () => {
@@ -105,5 +111,22 @@ describe("profileListSubtitle", () => {
     expect(profileListSubtitle(openai, "OpenAI")).toBe(`OpenAI · ${MODEL_OPTIONS.openai[0].label}`);
     const other = { ...base, provider: "other", model: "openai/custom-x", api_base: "https://ollama.com" };
     expect(profileListSubtitle(other, "Other")).toBe("Other · openai/custom-x");
+  });
+});
+
+describe("endpointAfterModelChange", () => {
+  const official = "https://api.moonshot.ai/v1";
+
+  it("keeps an endpoint the user typed when they only switch models", () => {
+    expect(endpointAfterModelChange("https://relay.example/v1", official, official)).toBe("https://relay.example/v1");
+  });
+
+  it("follows the preset when the field was empty or still on the previous preset", () => {
+    expect(endpointAfterModelChange("", "", official)).toBe(official);
+    expect(endpointAfterModelChange("https://old.example/v1", "https://old.example/v1", official)).toBe(official);
+  });
+
+  it("leaves the field alone when the next model has no preset endpoint", () => {
+    expect(endpointAfterModelChange("https://relay.example/v1", official, "")).toBe("https://relay.example/v1");
   });
 });

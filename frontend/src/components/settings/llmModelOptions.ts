@@ -464,6 +464,16 @@ export const MODEL_OPTIONS: Record<ProviderId, ModelOption[]> = {
  * `message` is the backend's readable sentence; `detail` is the raw provider error, used
  * only to recognise local setups (demo model, Ollama) that need specific instructions.
  */
+/**
+ * The endpoint after picking another model. A preset endpoint replaces the field only when the field was empty or
+ * still held the previous preset, so a relay the user typed survives a model switch.
+ */
+export function endpointAfterModelChange(currentBase: string, previousPreset: string, nextPreset: string): string {
+  if (!nextPreset) return currentBase;
+  const current = currentBase.trim();
+  return !current || current === previousPreset ? nextPreset : currentBase;
+}
+
 export function optionLabelByValue(model: string): string {
   for (const provider of Object.values(MODEL_OPTIONS)) {
     const match = provider.find((option) => option.value === model);

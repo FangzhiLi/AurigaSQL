@@ -5,7 +5,10 @@
 export const REENTER_KEY_MESSAGE =
   "The endpoint changed, so enter the API key again. A saved key is only sent to the endpoint it was saved for.";
 
-/** The same comparison key as the backend's _address_key for non-Ollama providers. */
+/**
+ * The same comparison key as the backend's _address_key for non-Ollama providers. They agree on ASCII; exotic
+ * Unicode whitespace or case can differ, which only changes the hint. The backend decides.
+ */
 function endpointKey(base: string | undefined): string {
   return (base ?? "").trim().replace(/\/+$/, "").toLowerCase();
 }

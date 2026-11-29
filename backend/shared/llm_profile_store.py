@@ -29,15 +29,28 @@ def _address_key(provider: str, api_base: str) -> str:
     return (api_base or "").strip().rstrip("/").lower()
 
 
-def reusable_saved_key(profile: Optional[StoredProfile], provider: str, api_base: str) -> str:
-    """The profile's saved key, but only for the provider and address it was saved with.
+def _model_route(model: str) -> str:
+    """The LiteLLM route a model string picks ("openai", "replicate", ...; "" when it has no prefix).
 
-    Any other address gets "", so a saved key never goes to an endpoint the user didn't save it for.
+    Some routes send to a fixed host and ignore api_base, so the route matters as much as the endpoint.
+    """
+    model = (model or "").strip()
+    return model.split("/", 1)[0].lower() if "/" in model else ""
+
+
+def reusable_saved_key(
+    profile: Optional[StoredProfile], provider: str, api_base: str, *, model: Optional[str] = None
+) -> str:
+    """The profile's saved key, but only for the provider, address and model route it was saved with.
+
+    Anything else gets "", so a saved key never goes to an endpoint the user didn't save it for.
+    `model=None` skips the route check; only for callers that send straight to api_base (the Ollama probe).
     """
     if (
         profile is not None
         and profile.provider == provider
         and _address_key(provider, profile.api_base) == _address_key(provider, api_base)
+        and (model is None or _model_route(profile.model) == _model_route(model))
     ):
         return profile.api_key
     return ""

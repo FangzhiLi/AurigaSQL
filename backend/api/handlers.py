@@ -1024,7 +1024,7 @@ async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
     store_key = req.api_key
     if req.api_key is None or req.api_key in MASK_SENTINELS:
         # A saved key stays only with the address it was saved with; a new address drops it.
-        api_key = reusable_saved_key(existing, existing.provider, api_base)
+        api_key = reusable_saved_key(existing, existing.provider, api_base, model=model)
         if not api_key:
             store_key = ""
     else:
@@ -1109,7 +1109,7 @@ async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     if req.api_key not in (None, "", *MASK_SENTINELS):
         api_key = req.api_key
     else:
-        api_key = reusable_saved_key(profile, req.provider, api_base)
+        api_key = reusable_saved_key(profile, req.provider, api_base, model=model)
     _validate_profile_payload(req.provider, model, api_key, api_base)
     ok, message, detail, timed_out = await asyncio.to_thread(
         _test_profile_connection,

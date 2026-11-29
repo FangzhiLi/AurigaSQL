@@ -82,6 +82,18 @@ class SavedKeyAddressTests(unittest.TestCase):
         self.assertEqual(reusable_saved_key(p, "ollama", "http://localhost:11434/api/"), "saved-key")
         self.assertEqual(reusable_saved_key(p, "ollama", "http://gpu-box:11434"), "")
 
+    def test_model_routed_to_another_service_gets_no_key(self):
+        # LiteLLM picks the host from the model prefix for some routes (replicate/, anthropic/, ...),
+        # ignoring api_base, so the same endpoint is not enough.
+        from shared.llm_profile_store import reusable_saved_key
+        p = self._profile()
+        self.assertEqual(reusable_saved_key(p, "other", "https://relay.example/v1", model="openai/other-model"), "saved-key")
+        self.assertEqual(reusable_saved_key(p, "other", "https://relay.example/v1", model="replicate/x"), "")
+        self.assertEqual(reusable_saved_key(p, "other", "https://relay.example/v1", model="OPENAI/m"), "saved-key")
+        a = self._profile(provider="anthropic", model="claude-opus-5-5", base="")
+        self.assertEqual(reusable_saved_key(a, "anthropic", "", model="claude-sonnet-5-5"), "saved-key")
+        self.assertEqual(reusable_saved_key(a, "anthropic", "", model="gemini/x"), "")
+
     # --- connection test (draft) -----------------------------------------
 
     def test_draft_test_does_not_send_saved_key_to_new_endpoint(self):
@@ -113,6 +125,11 @@ class SavedKeyAddressTests(unittest.TestCase):
         self.assertEqual(self._draft_key(provider="other", profile_id=p.id, model="openai/m",
                                          api_base="https://new.example/v1", api_key="typed"), "typed")
 
+    def test_draft_test_with_model_routed_elsewhere_gets_no_key(self):
+        p = self._profile()
+        self.assertEqual(self._draft_key(provider="other", profile_id=p.id, model="replicate/x"), "")
+        self.assertEqual(self._draft_key(provider="other", profile_id=p.id, model="openai/m2"), "saved-key")
+
     # --- saving an edit ----------------------------------------------------
 
     def test_update_new_endpoint_without_key_clears_saved_key(self):
@@ -143,6 +160,12 @@ class SavedKeyAddressTests(unittest.TestCase):
         asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(label="again", api_key="****")))
         got = self.store.get_user_profile(p.id)
         self.assertEqual((got.label, got.model, got.api_key), ("again", "openai/glm-2", "saved-key"))
+
+    def test_update_model_routed_elsewhere_drops_key(self):
+        p = self._profile()
+        asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(model="replicate/x")))
+        got = self.store.get_user_profile(p.id)
+        self.assertEqual((got.api_key, got.model), ("", "replicate/x"))
 
 
 if __name__ == "__main__":
