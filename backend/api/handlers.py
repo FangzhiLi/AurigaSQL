@@ -30,7 +30,7 @@ from data.connections.demo import (
     disconnect_demo_group,
     list_connected_demo_groups,
 )
-from shared.config import CONFIG_DIR, RESOURCE_ROOT, RUNTIME_ROOT, settings
+from shared.config import RESOURCE_ROOT, RUNTIME_ROOT, settings
 from shared.llm import call_llm
 from shared.llm_profile_store import (
     MASK_SENTINELS,
@@ -44,6 +44,7 @@ from shared.llm_profile_store import (
 )
 from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
 from data.connections.user import (
+    IMPORTED_DATABASES_DIR,
     connection_public_dict,
     create_connection,
     delete_connection,
@@ -77,7 +78,7 @@ AGENT_RUNTIME = DbAgentRuntime()
 _STARTING_FREECHAT_IDS: set[str] = set()
 
 
-LOCAL_FILE_IMPORT_DIR = CONFIG_DIR / "imported_databases"
+LOCAL_FILE_IMPORT_DIR = IMPORTED_DATABASES_DIR
 
 DEMO_MODEL_LABEL = "GLM-5.2"
 DEMO_MODEL_PROVIDER = "zai"
