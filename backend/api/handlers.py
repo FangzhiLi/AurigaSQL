@@ -1090,7 +1090,7 @@ async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     api_base = req.api_base if req.api_base is not None else (profile.api_base if profile else "")
     if req.api_key not in (None, "", *MASK_SENTINELS):
         api_key = req.api_key
-    elif req.provider == "ollama":
+    elif req.provider == "ollama" or (profile and profile.provider == "ollama"):
         api_key = reusable_saved_key(profile, "ollama", api_base)
     else:
         api_key = profile.api_key if profile else ""
