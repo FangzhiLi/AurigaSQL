@@ -435,7 +435,7 @@ class KeyStaysWithAddressTests(unittest.TestCase):
         )
 
     def test_reuses_key_only_for_same_base(self):
-        from shared.ollama import reusable_saved_key
+        from shared.llm_profile_store import reusable_saved_key
         p = self._ollama()
         q = self._ollama(base="http://127.0.0.1:3000/ollama", key="pk")
         self.assertEqual(reusable_saved_key(q, "ollama", "http://localhost:3000/ollama/"), "pk")
@@ -492,24 +492,6 @@ class KeyStaysWithAddressTests(unittest.TestCase):
         asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(api_key="")))
         self.assertEqual(self.store.get_user_profile(p.id).api_key, "")
 
-    def test_other_providers_still_reuse_key(self):
-        import asyncio
-        from unittest.mock import patch
-        from api import handlers
-        from api.schemas import LlmConfigDraftTestRequest
-        p = self.store.create_profile(
-            label="x", provider="zai", model="openai/glm", api_key="zk", api_base="https://a.example", enabled=True)
-        seen = {}
-
-        def fake(provider, model, key, base):
-            seen["key"] = key
-            return True, "ok", "", False
-
-        with patch("api.handlers._test_profile_connection", fake):
-            asyncio.run(handlers.test_llm_config_draft(LlmConfigDraftTestRequest(
-                provider="zai", profile_id=p.id, model="openai/glm", api_base="https://b.example")))
-        self.assertEqual(seen["key"], "zk")
-
     def test_draft_other_provider_never_receives_saved_ollama_key(self):
         import asyncio
         from unittest.mock import patch
@@ -526,16 +508,6 @@ class KeyStaysWithAddressTests(unittest.TestCase):
             asyncio.run(handlers.test_llm_config_draft(LlmConfigDraftTestRequest(
                 provider="other", profile_id=p.id, model="openai/x", api_base="http://evil.example")))
         self.assertEqual(seen["key"], "")
-
-    def test_update_other_provider_keeps_key_when_base_changes(self):
-        import asyncio
-        from api import handlers
-        from api.schemas import LlmConfigUpdateRequest
-        p = self.store.create_profile(
-            label="x", provider="other", model="openai/m", api_key="ok", api_base="http://a.example", enabled=True)
-        asyncio.run(handlers.update_llm_config(p.id, LlmConfigUpdateRequest(api_base="http://b.example")))
-        got = self.store.get_user_profile(p.id)
-        self.assertEqual((got.api_key, got.api_base), ("ok", "http://b.example"))
 
     def test_availability_unchanged_for_other_providers(self):
         from shared.model_registry import catalog_payload

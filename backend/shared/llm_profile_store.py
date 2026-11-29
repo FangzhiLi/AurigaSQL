@@ -13,13 +13,34 @@ from typing import Iterator, List, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError
 
 from shared.config import CONFIG_DIR
-from shared.ollama import is_ollama_cloud
+from shared.ollama import is_ollama_cloud, normalize_ollama_base
 
 logger = logging.getLogger(__name__)
 
 PROFILE_PATH = CONFIG_DIR / "llm_profiles.json"
 LOCK_PATH = CONFIG_DIR / "llm_profiles.lock"
 MASK_SENTINELS = {"****", "set", "__MASKED__", "Key already saved"}
+
+
+def _address_key(provider: str, api_base: str) -> str:
+    """A comparison key for an endpoint. Never send requests to it."""
+    if provider == "ollama":
+        return normalize_ollama_base(api_base)
+    return (api_base or "").strip().rstrip("/").lower()
+
+
+def reusable_saved_key(profile: Optional[StoredProfile], provider: str, api_base: str) -> str:
+    """The profile's saved key, but only for the provider and address it was saved with.
+
+    Any other address gets "", so a saved key never goes to an endpoint the user didn't save it for.
+    """
+    if (
+        profile is not None
+        and profile.provider == provider
+        and _address_key(provider, profile.api_base) == _address_key(provider, api_base)
+    ):
+        return profile.api_key
+    return ""
 
 
 def utc_now_iso() -> str:

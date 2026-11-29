@@ -16,6 +16,7 @@ import {
 } from "./llmModelOptions";
 import { OllamaModelPanel, initialOllamaValue, saveOllamaProfile, type OllamaPanelValue } from "./OllamaModelPanel";
 import { initialOllamaLabelInput, modeForBase, ollamaModelName, ollamaProfileLabel } from "./ollama";
+import { apiKeyPlaceholder, keyNeededBeforeConnect, withSavedKeyNote } from "./savedKey";
 
 const NEW_ID = "__new__";
 const SCROLLBAR =
@@ -312,6 +313,11 @@ export function LlmConfigModal(props: {
         setError("Custom model name is required");
         return;
       }
+      const keyNeeded = keyNeededBeforeConnect({ ...savedKeyContext, typedKey: form.apiKey, keyOptional });
+      if (keyNeeded) {
+        setError(keyNeeded);
+        return;
+      }
       const draftTest = await bff.testLlmDraft({
         profile_id: selectedProfile?.read_only ? undefined : selectedProfile?.id,
         provider: form.provider,
@@ -320,7 +326,8 @@ export function LlmConfigModal(props: {
         api_base: form.apiBase || undefined,
       });
       if (!draftTest.ok) {
-        setError(formatConnectionError(form.provider, resolvedModel, draftTest.message || "Connection failed", draftTest.detail));
+        const failure = formatConnectionError(form.provider, resolvedModel, draftTest.message || "Connection failed", draftTest.detail);
+        setError(withSavedKeyNote(failure, { ...savedKeyContext, typedKey: form.apiKey }));
         return;
       }
 
@@ -524,6 +531,12 @@ export function LlmConfigModal(props: {
   const profiles = data?.profiles ?? [];
   const canGoBack = view === "form" && profiles.length > 0;
   const keyOptional = ["ollama", "other"].includes(form.provider);
+  // A saved key is only reused for the endpoint it was saved with.
+  const savedKeyContext = {
+    hasSavedKey: Boolean(selectedProfile?.api_key_masked),
+    savedApiBase: selectedProfile?.api_base,
+    apiBase: form.apiBase,
+  };
   const inputClass =
     "h-11 w-full rounded-xl border border-line bg-card px-3.5 text-[14px] text-ink outline-none transition focus:border-accent disabled:bg-surface disabled:text-muted";
   const labelClass = "text-[12.5px] font-medium text-muted";
@@ -792,7 +805,7 @@ export function LlmConfigModal(props: {
                       onChange={(e) => setForm((current) => ({ ...current, apiKey: e.target.value }))}
                       disabled={readOnly}
                       className={inputClass}
-                      placeholder={selectedProfile?.api_key_masked ? "Saved — leave blank to keep it" : "Paste API key"}
+                      placeholder={apiKeyPlaceholder(savedKeyContext)}
                     />
                   </label>
 
