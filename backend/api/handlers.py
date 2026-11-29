@@ -903,7 +903,7 @@ def _test_profile_connection(
         "max_tokens": 256,
         # A local model may need a long first load; retrying would only restart it.
         "num_retries": 0 if local_ollama else 1,
-        "timeout": 120 if local_ollama else 45,
+        "timeout": 45,
         **llm_call_kwargs(model, side_call=True, api_base=api_base),
     }
     if model.startswith("ollama_chat/"):
@@ -916,8 +916,10 @@ def _test_profile_connection(
     elif api_base and model.startswith("openai/"):
         kwargs["api_key"] = "not-needed"
     if local_ollama:
+        # One 120 s budget covers preload and the call, so the timeout fires before the browser gives up.
+        started = time.monotonic()
         try:
-            ollama_mod.preload_ollama_model(model, api_base, api_key)
+            ollama_mod.preload_ollama_model(model, api_base, api_key, timeout=120)
         except TimeoutError as exc:
             logger.warning("ollama preload timed out model=%s", model)
             return (
@@ -926,6 +928,14 @@ def _test_profile_connection(
                 str(exc),
                 True,
             )
+        except ollama_mod.OllamaLoadError as exc:
+            logger.warning("ollama preload refused model=%s status=%s", model, exc.status)
+            name = model[len("ollama_chat/"):]
+            if exc.status == 404:
+                message = f'Ollama is running, but {name} is not downloaded yet. Run "ollama pull {name}", then try again.'
+            else:
+                message = f"Ollama could not load {name}: {exc.reason}"
+            return False, message, str(exc), False
         except OSError as exc:
             logger.warning("ollama preload failed model=%s: %s", model, exc)
             return (
@@ -934,6 +944,7 @@ def _test_profile_connection(
                 str(exc),
                 False,
             )
+        kwargs["timeout"] = max(10, 120 - (time.monotonic() - started))
     try:
         resp = litellm.completion(**kwargs)
     except Exception as exc:

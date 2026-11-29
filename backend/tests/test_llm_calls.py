@@ -115,7 +115,8 @@ class ConnectionTestTests(unittest.TestCase):
         self.assertEqual(preload.call_args.args[:2], ("ollama_chat/qwen3:8b", "http://localhost:11434"))
         call = fake.calls[0]
         self.assertEqual(call["tools"], [OLLAMA_TOOL_PROBE])
-        self.assertEqual(call["timeout"], 120)
+        self.assertLessEqual(call["timeout"], 120)
+        self.assertGreater(call["timeout"], 100)
         self.assertEqual(call["num_retries"], 0)
         self.assertEqual(call["num_ctx"], 16384)
         self.assertEqual((result[0], result[2], result[3]), (True, "", False))
@@ -158,6 +159,58 @@ class ConnectionTestTests(unittest.TestCase):
         self.assertFalse(timed_out)
         self.assertEqual(message, "Could not reach Ollama at http://localhost:11434. Start Ollama, then try again.")
         self.assertIn("refused", detail)
+
+    def _http_error_server(self, status, body):
+        import http.server, threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def test_model_not_downloaded_says_to_pull_it(self):
+        base = self._http_error_server(404, b'{"error":"model \'qwen3:8b\' not found"}')
+        fake = RecordingCompletion()
+        with patch("litellm.completion", fake):
+            ok, message, detail, timed_out = handlers._test_profile_connection("ollama", "ollama_chat/qwen3:8b", "", base)
+        self.assertFalse(ok)
+        self.assertFalse(timed_out)
+        self.assertEqual(message, 'Ollama is running, but qwen3:8b is not downloaded yet. Run "ollama pull qwen3:8b", then try again.')
+        self.assertIn("not found", detail)
+        self.assertEqual(fake.calls, [])
+
+    def test_load_failure_shows_ollamas_reason(self):
+        base = self._http_error_server(500, b'{"error":"model requires more system memory"}')
+        with patch("litellm.completion", RecordingCompletion()):
+            ok, message, _detail, timed_out = handlers._test_profile_connection("ollama", "ollama_chat/qwen3:8b", "", base)
+        self.assertFalse(ok)
+        self.assertFalse(timed_out)
+        self.assertEqual(message, "Ollama could not load qwen3:8b: model requires more system memory")
+
+    def test_completion_timeout_is_the_time_left_after_preload(self):
+        for elapsed, expected in ((30, 90), (115, 10)):
+            clock = [1000.0]
+            fake = RecordingCompletion()
+
+            def slow_preload(*_a, **_k):
+                clock[0] += elapsed
+
+            with patch("litellm.completion", fake), patch(
+                "shared.ollama.preload_ollama_model", slow_preload
+            ), patch.object(handlers.time, "monotonic", lambda: clock[0]):
+                handlers._test_profile_connection("ollama", "ollama_chat/qwen3:8b", "", "http://localhost:11434")
+            self.assertEqual(fake.calls[0]["timeout"], expected)
 
     def test_completion_timeout_reports_timed_out(self):
         def slow(**_):

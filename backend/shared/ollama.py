@@ -87,10 +87,20 @@ def warn_if_near_context_limit(model: str, api_base: str, response: Any) -> None
         )
 
 
+class OllamaLoadError(Exception):
+    """Ollama is reachable but refused to load the model (HTTP error). Not an OSError."""
+
+    def __init__(self, status: int, reason: str):
+        super().__init__(f"HTTP {status}: {reason}")
+        self.status = status
+        self.reason = reason
+
+
 def preload_ollama_model(model: str, api_base: str, api_key: str = "", timeout: float = 120) -> None:
     """Load a model into Ollama's memory with the same options chat uses.
 
-    Raises TimeoutError if loading takes longer than `timeout`, OSError if Ollama is unreachable.
+    Raises TimeoutError if loading takes longer than `timeout`, OSError if Ollama is unreachable,
+    OllamaLoadError if Ollama answers with an HTTP error.
     """
     name = model[len(_PREFIX):] if model.startswith(_PREFIX) else model
     body = json.dumps(
@@ -106,7 +116,19 @@ def preload_ollama_model(model: str, api_base: str, api_key: str = "", timeout: 
         with urllib.request.urlopen(request, timeout=timeout) as resp:
             resp.read()
     except urllib.error.HTTPError as exc:
-        raise OSError(f"Ollama returned HTTP {exc.code} while loading {name}") from exc
+        raw = ""
+        try:
+            raw = exc.read().decode("utf-8", "replace").strip()
+        except Exception:
+            pass
+        reason = raw
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+                reason = parsed["error"]
+        except ValueError:
+            pass
+        raise OllamaLoadError(exc.code, reason[:200]) from exc
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, (socket.timeout, TimeoutError)):
             raise TimeoutError(str(exc.reason)) from exc
