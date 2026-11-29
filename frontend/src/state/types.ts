@@ -21,6 +21,7 @@ export type SourceMismatch = {
 
 export type Conversation = {
   id: string; // backend task_id
+  historyAvatar?: number; // assigned once per History work; reduced modulo the selected icon set
   temporary?: boolean;
   provisional?: boolean;
   sourceMismatch?: SourceMismatch;

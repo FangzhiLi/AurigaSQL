@@ -94,6 +94,8 @@ function readConversation(value: unknown): Conversation | null {
   const rawEvents = record.rawEvents as RawAgentEvent[];
   return {
     id: record.id,
+    historyAvatar: typeof record.historyAvatar === "number" && Number.isSafeInteger(record.historyAvatar) && record.historyAvatar >= 0
+      ? record.historyAvatar : undefined,
     source: readSource(record.source, record.database),
     database: record.database,
     databases: record.databases as string[],
