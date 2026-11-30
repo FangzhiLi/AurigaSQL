@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowUp, Maximize2, Pause } from "lucide-react";
 import { cn } from "../../lib/cn";
 import type { QueryMode } from "../../state/types";
@@ -20,6 +20,9 @@ export function HomeComposer(props: {
   busy: boolean;
   onOpenLlmConfig: () => void;
   hint: string | null; // e.g. "Please select a database first" or backend-down message
+  /** Shown at the left of the bottom row, e.g. the data source pill. */
+  footerStart?: ReactNode;
+  placeholder?: string;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const workspaceMode = props.mode === "workspace";
@@ -75,7 +78,7 @@ export function HomeComposer(props: {
             props.onSend();
           }
         }}
-        placeholder={workspaceMode ? "Ask a new question here..." : "Ask anything about your data..."}
+        placeholder={props.placeholder ?? (workspaceMode ? "Ask a new question here..." : "Ask anything about your data...")}
         className={cn(
           "w-full resize-none border-0 bg-transparent text-ink placeholder:text-faint focus:outline-none",
           "transition-[height,min-height,max-height,font-size,line-height] duration-300 ease-out",
@@ -84,7 +87,9 @@ export function HomeComposer(props: {
             : "min-h-[72px] max-h-[220px] text-[17px] leading-8",
         )}
       />
-      <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-[13px] text-muted">
+      <div className={cn("mt-1 flex flex-wrap items-center gap-2 text-[13px] text-muted", props.footerStart ? "justify-between" : "justify-end")}>
+        {props.footerStart}
+        <div className="ml-auto flex items-center gap-2">
           <ModelPicker
             onOpenConfig={props.onOpenLlmConfig}
             showConfigButton={false}
@@ -108,6 +113,7 @@ export function HomeComposer(props: {
           >
             {props.busy ? <Pause className="h-4 w-4" /> : <ArrowUp className="h-4 w-4" />}
           </button>
+        </div>
       </div>
       {props.hint && <p className="mt-2 text-[12px] text-danger">{props.hint}</p>}
     </div>

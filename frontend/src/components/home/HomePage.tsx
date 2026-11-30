@@ -6,7 +6,10 @@ import type { Conversation, QueryMode } from "../../state/types";
 import { HomeSidebar } from "./HomeSidebar";
 import { HomeHero } from "./HomeHero";
 import { HomeComposer } from "./HomeComposer";
-import { DataSourceTabs } from "./DatabaseTabs";
+import { DataSourcePill } from "./DataSourcePill";
+import { SourceMismatchBar } from "./SourceMismatchBar";
+import { deleteConnectionMessage, disconnectDemoGroupMessage, resolveSelectedSource } from "../../lib/dataSourceActions";
+import { revealSidebarTab } from "../../lib/sidebarTab";
 import { filterSampleTasks, QuestionCards } from "./QuestionCards";
 import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
@@ -60,14 +63,12 @@ export function HomePage(props: {
   const [draft, setDraft] = useState("");
   const [hint, setHint] = useState<string | null>(null);
   const [sourceMismatch, setSourceMismatch] = useState<SourceMismatch | null>(null);
-  const [highlight, setHighlight] = useState(false);
   const [pendingChat, setPendingChat] = useState<PendingChat | null>(null);
   const [pendingMode, setPendingMode] = useState<QueryMode>("agent");
   const startControllerRef = useRef<{ controller: AbortController; mode: QueryMode } | null>(null);
   const appliedSelectionTokenRef = useRef<number | undefined>(undefined);
   const busy = pendingChat !== null;
-  const selectedSource = sources.find((source) => source.id === selectedSourceId && source.ready) ?? null;
-  const activeConversation = props.conversations.find((conversation) => conversation.id === props.activeId) ?? null;
+  const selectedSource = resolveSelectedSource(sources, selectedSourceId);
   const connectedSourceIds = new Set(sources.filter((source) => source.ready).map((source) => source.id));
   const visibleTasks = tasks.filter((task) => connectedSourceIds.has(task.source_id));
   const sampleFilterSource = selectedSource && selectedSource.id !== samplePickedSourceId ? selectedSource : null;
@@ -86,6 +87,11 @@ export function HomePage(props: {
 
   function selectSource(source: DataSource) {
     if (!source.ready) return;
+    // Picking the suggested source in the sidebar is the same as "Use suggested".
+    if (sourceMismatch && source.id === sourceMismatch.suggestedSource.id) {
+      void startPendingMismatch(source);
+      return;
+    }
     setSelectedSourceId(source.id);
     setSamplePickedSourceId(null);
     setSourceMismatch(null);
@@ -209,10 +215,8 @@ export function HomePage(props: {
           ? { label: "Connect data", onClick: props.onOpenConnections }
           : undefined,
       });
-      if (sources.length > 0) {
-        setHighlight(true);
-        setTimeout(() => setHighlight(false), 1500);
-      }
+      // Sources exist but none is ready: show them, with their reasons and Reconnect.
+      if (sources.length > 0) revealSidebarTab("data");
       return;
     }
 
@@ -248,7 +252,7 @@ export function HomePage(props: {
 
   async function handleDeleteConnection(source: DataSource) {
     if (!source.connection_id) return;
-    const confirmed = window.confirm(`Delete connection "${source.display_name}"?`);
+    const confirmed = window.confirm(deleteConnectionMessage(source, false));
     if (!confirmed) return;
     try {
       await bff.deleteDatabaseConnection(source.connection_id);
@@ -259,7 +263,7 @@ export function HomePage(props: {
   }
 
   async function handleDisconnectDemoGroup(groupId: DemoGroupId) {
-    const confirmed = window.confirm(`Disconnect ${groupId.replaceAll("_", "-")} data sources?`);
+    const confirmed = window.confirm(disconnectDemoGroupMessage(groupId));
     if (!confirmed) return;
     try {
       await props.onDisconnectDemoGroup(groupId);
@@ -304,8 +308,12 @@ export function HomePage(props: {
         onOpen={props.onOpen}
         onDeleteConversation={props.onDeleteConversation}
         dataSources={sources}
-        selectedDataSourceId={selectedSourceId ?? activeConversation?.source?.id ?? null}
+        selectedDataSourceId={selectedSource?.id ?? null}
+        suggestedDataSourceId={sourceMismatch?.suggestedSource.id ?? null}
         onSelectDataSource={selectSource}
+        onSelectAutoDataSource={selectAutoSource}
+        onDeleteDataSource={handleDeleteConnection}
+        onDisconnectDemoGroup={handleDisconnectDemoGroup}
         onOpenLlmConfig={props.onOpenLlmConfig}
       />
       {pendingChat?.showChatPreview ? (
@@ -337,7 +345,11 @@ export function HomePage(props: {
                 <div className="relative w-full">
                   <HomeComposer
                     value={draft}
-                    onChange={setDraft}
+                    onChange={(value) => {
+                      setDraft(value);
+                      // The suggestion was about the question as sent; editing it drops the prompt.
+                      if (sourceMismatch && value.trim() !== sourceMismatch.query) setSourceMismatch(null);
+                    }}
                     onSend={handleSend}
                     onStop={handlePauseStart}
                     mode="agent"
@@ -345,28 +357,22 @@ export function HomePage(props: {
                     busy={busy}
                     hint={hint}
                     onOpenLlmConfig={props.onOpenLlmConfig}
+                    placeholder={selectedSource ? `Ask anything about ${selectedSource.display_name}...` : undefined}
+                    footerStart={
+                      <DataSourcePill
+                        source={selectedSource}
+                        onClear={selectAutoSource}
+                        onReveal={() => revealSidebarTab("data")}
+                      />
+                    }
                   />
                 </div>
-                {sources.length > 0 && (
-                  <DataSourceTabs
-                    sources={sources}
-                    selectedSourceId={selectedSource?.id ?? null}
-                    onSelectSource={selectSource}
-                    onSelectAutoSource={selectAutoSource}
-                    sourceMismatch={
-                      sourceMismatch
-                        ? {
-                            selectedName: sourceMismatch.selectedSource.display_name,
-                            suggestedName: sourceMismatch.suggestedSource.display_name,
-                            reason: sourceMismatch.reason,
-                          }
-                        : null
-                    }
-                    onUseSuggestedSource={() => void startPendingMismatch(sourceMismatch!.suggestedSource)}
-                    onConfirmSelectedSource={() => void startPendingMismatch(sourceMismatch!.selectedSource)}
-                    onDeleteConnection={handleDeleteConnection}
-                    onDisconnectDemoGroup={handleDisconnectDemoGroup}
-                    highlight={highlight}
+                {sourceMismatch && (
+                  <SourceMismatchBar
+                    selectedName={sourceMismatch.selectedSource.display_name}
+                    suggestedName={sourceMismatch.suggestedSource.display_name}
+                    onUseSuggested={() => void startPendingMismatch(sourceMismatch.suggestedSource)}
+                    onKeepSelected={() => void startPendingMismatch(sourceMismatch.selectedSource)}
                   />
                 )}
               </div>
