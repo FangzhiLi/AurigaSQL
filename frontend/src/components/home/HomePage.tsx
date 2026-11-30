@@ -381,7 +381,6 @@ export function HomePage(props: {
                   filteredBySourceName={filteredBySourceName}
                   noDataConnected={connectedSourceIds.size === 0}
                   onConnectData={props.onOpenConnections}
-                  onSelectAuto={selectAutoSource}
                   onPick={(t) => {
                     setDraft(t.amb_user_query);
                     const matched = sources.find((source) => source.id === t.source_id && source.ready);
