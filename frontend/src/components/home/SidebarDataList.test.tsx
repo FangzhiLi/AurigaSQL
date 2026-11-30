@@ -73,8 +73,10 @@ describe("DataListView", () => {
     expect(html).not.toContain("pick per question");
   });
 
-  it("explains Auto when a source is picked instead", () => {
-    expect(view([pg, mysql], { selectedSourceId: "u1" })).toContain("pick per question");
+  it("explains Auto in a hover tooltip, not inline text", () => {
+    const html = view([pg, mysql], { selectedSourceId: "u1" });
+    expect(html).toContain('title="AurigaSQL picks the best database for each question"');
+    expect(html).not.toContain("pick per question");
   });
 
   it("omits Auto when no source is ready", () => {

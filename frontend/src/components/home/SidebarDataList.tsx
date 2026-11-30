@@ -85,21 +85,13 @@ function AutoRow(props: DataListProps) {
       type="button"
       onClick={props.onSelectAuto}
       aria-current={selected ? "true" : undefined}
-      title={chat ? "New chat with Auto" : undefined}
+      // On the chat page this row starts a new chat; on home the tooltip explains what Auto does.
+      title={chat ? "New chat with Auto" : "AurigaSQL picks the best database for each question"}
       className={cn("group", ROW, selected ? "bg-accent-soft font-medium text-accent" : "text-ink hover:bg-hover")}
     >
       <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
       <span className="truncate">Auto</span>
-      {selected ? (
-        <Check className="ml-auto h-3.5 w-3.5 shrink-0" />
-      ) : chat ? (
-        <>
-          <span className="ml-auto text-[11px] text-faint group-hover:hidden">pick per question</span>
-          <NewChatHint />
-        </>
-      ) : (
-        <span className="ml-auto text-[11px] text-faint">pick per question</span>
-      )}
+      {selected ? <Check className="ml-auto h-3.5 w-3.5 shrink-0" /> : chat ? <NewChatHint /> : null}
     </button>
   );
 }
