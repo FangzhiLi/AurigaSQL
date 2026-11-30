@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Plus, Search, Sparkles, Trash2, Unplug, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Search, Sparkles, Trash2, Unplug, X } from "lucide-react";
 import type { DataSource, DemoGroupId } from "../../api/bff";
 import { cn } from "../../lib/cn";
 import {
@@ -27,6 +27,10 @@ type DataListProps = {
   onSelectAuto: () => void;
   onDeleteConnection?: (source: DataSource) => void;
   onDisconnectDemoGroup?: (groupId: DemoGroupId) => void;
+  /** Show the filter field. The sidebar toggles it from the section header; defaults to shown. */
+  showFilter?: boolean;
+  /** Changing this scrolls the picked row (or the chat's source) into view. */
+  scrollToSelectedToken?: number;
 };
 
 type ViewState = {
@@ -142,7 +146,7 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
 
   if (chat && isCurrent) {
     return (
-      <div data-source-id={source.id} className="group flex items-center gap-1 rounded-r-[9px] shadow-[inset_2px_0_0_var(--accent)]">
+      <div data-source-id={source.id} data-this-chat="true" className="group flex items-center gap-1 rounded-r-[9px] shadow-[inset_2px_0_0_var(--accent)]">
         <span className={cn(ROW, "font-medium text-accent")}>
           <DialectIcon dialect={source.engine} decorative className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{name}</span>
@@ -266,6 +270,7 @@ export function DataListView(props: DataListProps & ViewState) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {props.showFilter !== false && (
       <label className="mx-0.5 mb-1.5 flex items-center gap-2 rounded-[10px] border border-line bg-card px-2.5 py-[7px] text-[13px] text-muted focus-within:border-accent/50">
         <Search className="h-3.5 w-3.5 shrink-0" />
         <input
@@ -276,6 +281,7 @@ export function DataListView(props: DataListProps & ViewState) {
           }}
           placeholder="Filter data sources"
           aria-label="Filter data sources"
+          autoFocus={props.showFilter === true}
           className="min-w-0 flex-1 border-0 bg-transparent text-ink placeholder:text-faint focus:outline-none"
         />
         {filtering && (
@@ -284,6 +290,7 @@ export function DataListView(props: DataListProps & ViewState) {
           </button>
         )}
       </label>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
         {!filtering && hasReady && <AutoRow {...props} />}
@@ -336,16 +343,6 @@ export function DataListView(props: DataListProps & ViewState) {
         })}
       </div>
 
-      {openConnections && (
-        <button
-          type="button"
-          onClick={openConnections}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-[9px] border border-dashed border-line py-[7px] text-[13px] text-accent transition hover:bg-hover"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add connection
-        </button>
-      )}
     </div>
   );
 }
@@ -353,6 +350,20 @@ export function DataListView(props: DataListProps & ViewState) {
 /** The Data tab: filter, groups and "Show N more" are local; selection comes from the page. */
 export function SidebarDataList(props: DataListProps) {
   const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // Hiding the filter clears it, so a forgotten query never hides sources.
+  useEffect(() => {
+    if (props.showFilter === false) setQuery("");
+  }, [props.showFilter]);
+
+  useEffect(() => {
+    if (props.scrollToSelectedToken === undefined) return;
+    const frame = window.requestAnimationFrame(() => {
+      rootRef.current?.querySelector('[aria-current="true"], [data-this-chat="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [props.scrollToSelectedToken]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
@@ -373,6 +384,7 @@ export function SidebarDataList(props: DataListProps) {
   }, [props.suggestedSourceId, props.sources]);
 
   return (
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
     <DataListView
       {...props}
       query={query}
@@ -388,5 +400,6 @@ export function SidebarDataList(props: DataListProps) {
       }
       onShowMore={(groupId) => setExpandedGroups((current) => ({ ...current, [groupId]: true }))}
     />
+    </div>
   );
 }

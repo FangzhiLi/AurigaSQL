@@ -2,7 +2,7 @@ import type { DataSource, DemoGroupId } from "../api/bff";
 import { dialectLabel } from "../components/home/DialectIcon";
 
 /** How many sources a group lists before "Show N more". */
-export const GROUP_PREVIEW_COUNT = 6;
+export const GROUP_PREVIEW_COUNT = 4;
 
 const GROUP_ORDER = ["user_connection", "bird", "bird_interact_a"];
 

@@ -34,6 +34,7 @@ function view(
     suggestedSourceId: string | null;
     query: string;
     expandedGroups: Record<string, boolean>;
+    showFilter: boolean;
   }> = {},
   withSettings = false,
 ) {
@@ -47,6 +48,7 @@ function view(
       onSelectAuto={() => {}}
       onDeleteConnection={() => {}}
       onDisconnectDemoGroup={() => {}}
+      showFilter={overrides.showFilter ?? true}
       query={overrides.query ?? ""}
       openGroups={initialOpenGroups(groupDataSources(sources))}
       expandedGroups={overrides.expandedGroups ?? {}}
@@ -103,23 +105,23 @@ describe("DataListView", () => {
     expect(html).toContain('title="New chat with PG superhero"');
   });
 
-  it("collapses demo groups and caps groups at six", () => {
-    const many = Array.from({ length: 8 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
+  it("collapses demo groups and caps groups at four", () => {
+    const many = Array.from({ length: 6 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
     const html = view([...many, ...bird]);
-    expect(html).toContain("conn_5");
-    expect(html).not.toContain("conn_6");
+    expect(html).toContain("conn_3");
+    expect(html).not.toContain("conn_4");
     expect(html).toContain("Show 2 more");
     expect(html).toContain("BIRD");
     expect(html).not.toContain("bird_db_1");
   });
 
   it("keeps unready sources visible past the cap", () => {
-    const many = Array.from({ length: 7 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
+    const many = Array.from({ length: 5 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
     const broken = source("u9", "user_connection", "staging mysql", "mysql", false);
     const html = view([...many, broken]);
     expect(html).toContain("staging mysql");
     expect(html).toContain("password authentication failed");
-    expect(html).not.toContain("conn_6");
+    expect(html).not.toContain("conn_4");
     expect(html).toContain("Show 1 more");
   });
 
@@ -159,9 +161,17 @@ describe("DataListView", () => {
     expect(html).not.toContain("Filter data sources");
   });
 
-  it("offers connection actions only with settings available", () => {
-    expect(view([pg])).not.toContain("Add connection");
-    expect(view([pg], {}, true)).toContain("Add connection");
+  it("leaves Add connection to the section header", () => {
+    expect(view([pg], {}, true)).not.toContain("Add connection");
+  });
+
+  it("hides the filter unless asked", () => {
+    expect(view([pg, mysql], { showFilter: false })).not.toContain("Filter data sources");
+    expect(view([pg, mysql], { showFilter: true })).toContain("Filter data sources");
+  });
+
+  it("offers the empty-state actions only with settings available", () => {
+    expect(view([])).not.toContain("Connect a database");
     expect(view([], {}, true)).toContain("Connect a database");
     expect(view([], {}, true)).toContain("Use demo data");
   });
