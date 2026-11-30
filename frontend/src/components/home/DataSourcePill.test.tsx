@@ -26,6 +26,11 @@ describe("DataSourcePill", () => {
     expect(html).not.toContain("Clear, use Auto");
   });
 
+  it("has no dropdown arrow, since it opens the sidebar rather than a menu", () => {
+    const html = renderToStaticMarkup(<DataSourcePill source={null} onReveal={() => {}} />);
+    expect(html).not.toContain("lucide-chevron-down");
+  });
+
   it("shows the source with a clear button", () => {
     const html = renderToStaticMarkup(<DataSourcePill source={pg} onReveal={() => {}} onClear={() => {}} />);
     expect(html).toContain("PG superhero");

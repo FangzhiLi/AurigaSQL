@@ -1,4 +1,4 @@
-import { ChevronDown, Lock, Sparkles, X } from "lucide-react";
+import { Lock, Sparkles, X } from "lucide-react";
 import type { DataSource } from "../../api/bff";
 import { DialectIcon } from "./DialectIcon";
 
@@ -36,7 +36,6 @@ export function DataSourcePill(props: {
       >
         <Sparkles className="h-3.5 w-3.5" />
         <span>Auto</span>
-        <ChevronDown className="h-3.5 w-3.5" />
       </button>
     );
   }
