@@ -54,7 +54,15 @@ const STEP_LABELS: Record<string, string> = {
 
 function describeStep(node: ThreadNode): string {
   if (node.kind === "thinking") return "Thinking";
-  if (node.kind === "tool") return STEP_LABELS[node.title ?? ""] ?? humanizeToolName(node.title);
+  if (node.kind === "tool") {
+    const label = STEP_LABELS[node.title ?? ""] ?? humanizeToolName(node.title);
+    if (node.result !== undefined) {
+      if (label === "Reading the schema" || label === "Sampling rows") return "Writing SQL";
+      if (label === "Running SQL") return "Reviewing query results";
+      if (label === "Validating SQL") return "Preparing the answer";
+    }
+    return label;
+  }
   return "Working";
 }
 
@@ -93,13 +101,25 @@ export function extractAgentResult(conv: Conversation): AgentResult {
   const rawResult = answerNode?.result ?? (allowToolFallback ? lastExecutedResult(nodes) : null);
   const result = rawResult ? stripSystemNote(rawResult) : null;
   const processNodes = nodes.filter((n) => n.kind === "thinking" || n.kind === "tool");
-  const lastProcess = processNodes[processNodes.length - 1] ?? null;
+  const currentNodes = nodes.slice(nodes.findLastIndex((node) => node.kind === "question") + 1);
+  const lastProcess = currentNodes.filter((node) => node.kind === "thinking" || node.kind === "tool").at(-1) ?? null;
+  const latestActivity = [...conv.rawEvents].reverse().find((event) =>
+    event.type === "runtime_status" || event.type === "user_message" || event.type === "tool_call" ||
+    event.type === "tool_result" || event.type === "assistant_text" || event.type === "adk_event" || event.type === "schema_inspection");
+  const phase = latestActivity?.type === "runtime_status" ? latestActivity.phase : undefined;
+  const previousStep = lastProcess ? describeStep(lastProcess) : null;
+  const phaseLabels = {
+    reading_schema: "Reading the schema",
+    waiting_for_model: previousStep === "Reviewing query results" || previousStep === "Preparing the answer"
+      ? previousStep : "Planning your query",
+    preparing_result: "Preparing results",
+  };
 
   return {
     answerText: lastText?.body ?? null,
     sql: sql && sql.trim() ? sql : null,
     result: result && result.trim() ? result : null,
     steps: processNodes.length,
-    currentStep: lastProcess ? describeStep(lastProcess) : null,
+    currentStep: phase ? phaseLabels[phase] : previousStep,
   };
 }

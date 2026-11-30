@@ -27,7 +27,8 @@ function countJsonRows(result: string): number | null {
 
 export function summarizeTool(toolName: string, rawResult: string): string {
   const result = stripSystemNote(rawResult);
-  if (result.startsWith("Error")) return "⚠ Error — review details";
+  if (result.startsWith("Error")) return toolName === "get_schema"
+    ? "Schema inspection failed" : "⚠ Error — review details";
 
   switch (toolName) {
     case "list_postgres_tables":
