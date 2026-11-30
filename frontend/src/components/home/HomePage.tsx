@@ -9,7 +9,7 @@ import { HomeComposer } from "./HomeComposer";
 import { DataSourcePill } from "./DataSourcePill";
 import { SourceMismatchBar } from "./SourceMismatchBar";
 import { disconnectDemoGroupMessage, resolveSelectedSource } from "../../lib/dataSourceActions";
-import { revealSidebarTab } from "../../lib/sidebarTab";
+import { revealDataSources } from "../../lib/sidebarLayout";
 import { filterSampleTasks, QuestionCards } from "./QuestionCards";
 import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
@@ -218,7 +218,7 @@ export function HomePage(props: {
           : undefined,
       });
       // Sources exist but none is ready: show them, with their reasons and Reconnect.
-      if (sources.length > 0) revealSidebarTab("data");
+      if (sources.length > 0) revealDataSources();
       return;
     }
 
@@ -360,7 +360,7 @@ export function HomePage(props: {
                       <DataSourcePill
                         source={selectedSource}
                         onClear={selectAutoSource}
-                        onReveal={() => revealSidebarTab("data")}
+                        onReveal={() => revealDataSources()}
                       />
                     }
                   />
