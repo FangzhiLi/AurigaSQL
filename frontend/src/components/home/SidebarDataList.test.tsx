@@ -113,6 +113,16 @@ describe("DataListView", () => {
     expect(html).not.toContain("bird_db_1");
   });
 
+  it("keeps unready sources visible past the cap", () => {
+    const many = Array.from({ length: 7 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
+    const broken = source("u9", "user_connection", "staging mysql", "mysql", false);
+    const html = view([...many, broken]);
+    expect(html).toContain("staging mysql");
+    expect(html).toContain("password authentication failed");
+    expect(html).not.toContain("conn_6");
+    expect(html).toContain("Show 1 more");
+  });
+
   it("shows every source of a group once expanded", () => {
     const many = Array.from({ length: 8 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
     const html = view(many, { expandedGroups: { user_connection: true } });

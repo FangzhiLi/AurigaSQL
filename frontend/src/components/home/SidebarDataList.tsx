@@ -301,7 +301,10 @@ export function DataListView(props: DataListProps & ViewState) {
         {visibleGroups.map((group) => {
           const open = filtering || (props.openGroups[group.id] ?? !group.demo);
           const showAll = filtering || props.expandedGroups[group.id];
-          const shown = showAll ? group.sources : group.sources.slice(0, GROUP_PREVIEW_COUNT);
+          // Sources that need attention (failed connections) are never tucked behind "Show N more".
+          const ready = group.sources.filter((source) => source.ready);
+          const unready = group.sources.filter((source) => !source.ready);
+          const shown = showAll ? [...ready, ...unready] : [...ready.slice(0, GROUP_PREVIEW_COUNT), ...unready];
           const hidden = group.sources.length - shown.length;
           return (
             <div key={group.id}>
@@ -360,7 +363,7 @@ export function SidebarDataList(props: DataListProps) {
     const group = groupDataSources(props.sources).find((candidate) => candidate.sources.some((source) => source.id === id));
     if (!group) return;
     setOpenGroups((current) => ({ ...current, [group.id]: true }));
-    if (group.sources.findIndex((source) => source.id === id) >= GROUP_PREVIEW_COUNT) {
+    if (group.sources.filter((source) => source.ready).findIndex((source) => source.id === id) >= GROUP_PREVIEW_COUNT) {
       setExpandedGroups((current) => ({ ...current, [group.id]: true }));
     }
     const frame = window.requestAnimationFrame(() => {
