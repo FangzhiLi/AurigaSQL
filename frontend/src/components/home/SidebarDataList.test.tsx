@@ -154,6 +154,13 @@ describe("DataListView", () => {
     expect(html).not.toContain(">Auto<");
   });
 
+  it("puts the no-data state in a scroll container", () => {
+    const html = view([], {}, true);
+    const scroller = html.indexOf("overflow-y-auto");
+    expect(scroller).toBeGreaterThan(-1);
+    expect(scroller).toBeLessThan(html.indexOf("No data connected yet"));
+  });
+
   it("shows the no-data state", () => {
     const html = view([]);
     expect(html).toContain("No data connected yet");

@@ -186,6 +186,23 @@ describe("Split sidebar", () => {
     expect(html).not.toContain('placeholder="Filter data sources"');
   });
 
+  it("keeps the Recents header and search out from under the data section", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    const recents = html.match(/<section aria-label="Recents" class="([^"]*)"/)?.[1] ?? "";
+    const data = html.match(/<section aria-label="Data source" class="([^"]*)"/)?.[1] ?? "";
+    expect(recents).toMatch(/min-h-\[/);
+    expect(data).toContain("min-h-0");
+    expect(data).not.toContain("flex-none");
+  });
+
+  it("gives the no-data guide its full height, with no divider", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={[]} />);
+    const data = html.match(/<section aria-label="Data source"[^>]*>/)?.[0] ?? "";
+    expect(data).not.toContain("max-height");
+    expect(html).not.toContain('aria-label="Resize data source section"');
+    expect(html).toContain("No data connected yet");
+  });
+
   it("groups recent chats by time", () => {
     const today = { ...conversation("today-chat", "done"), createdAt: Date.now() };
     const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={[today, conversation("old-chat", "done")]} />);

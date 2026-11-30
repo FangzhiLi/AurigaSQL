@@ -80,6 +80,8 @@ export function HomeSidebar(props: {
   }, [revealCount]);
 
   const picked = sources.find((source) => source.id === props.selectedDataSourceId) ?? null;
+  // With nothing connected the section is a short "connect data" guide: no cap, nothing to resize.
+  const resizable = dataOpen && sources.length > 0;
 
   function splitFromPointer(clientY: number): number | null {
     const rect = splitAreaRef.current?.getBoundingClientRect();
@@ -201,7 +203,7 @@ export function HomeSidebar(props: {
 
       <div ref={splitAreaRef} className="flex min-h-0 flex-1 flex-col">
         {/* Recents: every chat, searchable, grouped by day */}
-        <section aria-label="Recents" className="flex min-h-0 flex-1 flex-col">
+        <section aria-label="Recents" className="flex min-h-[5.5rem] flex-1 flex-col overflow-hidden">
           <div className="flex items-center gap-1.5 px-2 pb-1.5">
             <h2 className={SECTION_LABEL}>Recents</h2>
             <span className="text-[11px] text-faint">{recentItems.length}</span>
@@ -239,7 +241,7 @@ export function HomeSidebar(props: {
 
         {hasData && (
           <>
-            {dataOpen ? (
+            {resizable ? (
               <div
                 role="separator"
                 aria-orientation="horizontal"
@@ -267,8 +269,9 @@ export function HomeSidebar(props: {
             {/* Data source: the full picker, also where sources are managed */}
             <section
               aria-label="Data source"
-              className={cn("flex min-h-0 flex-col", dataOpen ? "flex-none" : "shrink-0")}
-              style={dataOpen ? { maxHeight: `${split * 100}%` } : undefined}
+              // Shrinks before Recents' header and search would be covered (Recents keeps a minimum height).
+              className={cn("flex min-h-0 flex-col overflow-hidden", dataOpen ? "flex-initial" : "shrink-0")}
+              style={resizable ? { maxHeight: `${split * 100}%` } : undefined}
             >
               <div className="flex shrink-0 items-center gap-1 pb-1 pl-1 pr-0.5">
                 <button

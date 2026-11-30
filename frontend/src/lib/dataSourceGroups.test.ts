@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DataEngine, DataSource } from "../api/bff";
-import { dataSourceGroupLabel, filterDataSourceGroups, groupDataSources, matchRange } from "./dataSourceGroups";
+import { dataSourceGroupLabel, filterDataSourceGroups, groupDataSources, matchRange, revealTargetFor } from "./dataSourceGroups";
 
 function source(id: string, group: string, name: string, engine: DataEngine, ready = true): DataSource {
   return {
@@ -78,5 +78,25 @@ describe("matchRange", () => {
   it("returns null without a match or query", () => {
     expect(matchRange("PG superhero", "xyz")).toBeNull();
     expect(matchRange("PG superhero", " ")).toBeNull();
+  });
+});
+
+describe("revealTargetFor", () => {
+  const many = [
+    source("u1", "user_connection", "PG superhero", "postgres"),
+    ...Array.from({ length: 6 }, (_, i) => source(`d${i}`, "bird", `demo_${i}`, "sqlite")),
+  ];
+
+  it("opens the group and expands past the preview for a hidden source", () => {
+    expect(revealTargetFor(many, "d5")).toEqual({ groupId: "bird", expand: true });
+  });
+
+  it("opens the group without expanding for a source in the preview", () => {
+    expect(revealTargetFor(many, "d1")).toEqual({ groupId: "bird", expand: false });
+  });
+
+  it("returns null for Auto or an unknown source", () => {
+    expect(revealTargetFor(many, null)).toBeNull();
+    expect(revealTargetFor(many, "nope")).toBeNull();
   });
 });

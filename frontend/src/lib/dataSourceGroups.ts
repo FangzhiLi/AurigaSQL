@@ -70,3 +70,13 @@ export function matchRange(text: string, query: string): [number, number] | null
   const start = text.toLowerCase().indexOf(needle);
   return start === -1 ? null : [start, start + needle.length];
 }
+
+/** What to open so a source's row is rendered: its group, and "Show N more" when it sits past
+ *  the preview (failed sources are always shown, so only ready ones count). */
+export function revealTargetFor(sources: DataSource[], sourceId: string | null): { groupId: string; expand: boolean } | null {
+  if (!sourceId) return null;
+  const group = groupDataSources(sources).find((candidate) => candidate.sources.some((source) => source.id === sourceId));
+  if (!group) return null;
+  const readyIndex = group.sources.filter((source) => source.ready).findIndex((source) => source.id === sourceId);
+  return { groupId: group.id, expand: readyIndex >= GROUP_PREVIEW_COUNT };
+}

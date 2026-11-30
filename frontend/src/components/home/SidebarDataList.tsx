@@ -8,6 +8,7 @@ import {
   groupDataSources,
   isDemoGroupId,
   matchRange,
+  revealTargetFor,
   type DataSourceGroup,
 } from "../../lib/dataSourceGroups";
 import { useOpenSettings } from "../../state/settingsContext";
@@ -222,7 +223,7 @@ function GroupHeader(props: {
 
 function EmptyState(props: { icon: ReactNode; title: string; body?: string; children?: ReactNode }) {
   return (
-    <div className="mx-1 mt-6 flex flex-col items-center rounded-2xl px-3 py-4 text-center text-[12.5px] leading-5 text-muted">
+    <div className="mx-1 mt-2 flex flex-col items-center rounded-2xl px-3 py-3 text-center text-[12.5px] leading-5 text-muted">
       <div className="mb-2.5 flex h-9 w-9 items-center justify-center rounded-[10px] bg-accent-soft text-accent">{props.icon}</div>
       <div className="text-[13.5px] font-medium text-ink">{props.title}</div>
       {props.body && <div className="mt-1">{props.body}</div>}
@@ -240,7 +241,9 @@ export function DataListView(props: DataListProps & ViewState) {
   const openConnections = openSettings ? () => openSettings("connections") : null;
 
   if (props.sources.length === 0) {
+    // Its own scroll box: in a short sidebar the buttons must not spill over what follows.
     return (
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <EmptyState
         icon={<Database className="h-4 w-4" />}
         title="No data connected yet"
@@ -265,6 +268,7 @@ export function DataListView(props: DataListProps & ViewState) {
           </>
         )}
       </EmptyState>
+      </div>
     );
   }
 
@@ -359,27 +363,28 @@ export function SidebarDataList(props: DataListProps) {
 
   useEffect(() => {
     if (props.scrollToSelectedToken === undefined) return;
-    const frame = window.requestAnimationFrame(() => {
-      rootRef.current?.querySelector('[aria-current="true"], [data-this-chat="true"]')?.scrollIntoView({ block: "nearest" });
-    });
+    const frame = revealRow(props.selectedSourceId, '[aria-current="true"], [data-this-chat="true"]');
     return () => window.cancelAnimationFrame(frame);
   }, [props.scrollToSelectedToken]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
-  // Bring a suggested source into view: open its group, past "Show N more" if needed.
+  // Open whatever hides a row (a folded group, "Show N more"), then scroll it into view.
+  function revealRow(sourceId: string | null, selector: string) {
+    const target = revealTargetFor(props.sources, sourceId);
+    if (target) {
+      setOpenGroups((current) => ({ ...current, [target.groupId]: true }));
+      if (target.expand) setExpandedGroups((current) => ({ ...current, [target.groupId]: true }));
+    }
+    return window.requestAnimationFrame(() => {
+      rootRef.current?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   useEffect(() => {
     const id = props.suggestedSourceId;
     if (!id) return;
-    const group = groupDataSources(props.sources).find((candidate) => candidate.sources.some((source) => source.id === id));
-    if (!group) return;
-    setOpenGroups((current) => ({ ...current, [group.id]: true }));
-    if (group.sources.filter((source) => source.ready).findIndex((source) => source.id === id) >= GROUP_PREVIEW_COUNT) {
-      setExpandedGroups((current) => ({ ...current, [group.id]: true }));
-    }
-    const frame = window.requestAnimationFrame(() => {
-      document.querySelector(`[data-source-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
-    });
+    const frame = revealRow(id, `[data-source-id="${CSS.escape(id)}"]`);
     return () => window.cancelAnimationFrame(frame);
   }, [props.suggestedSourceId, props.sources]);
 
