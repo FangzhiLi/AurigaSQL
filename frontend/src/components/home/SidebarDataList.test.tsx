@@ -1,0 +1,169 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { DataEngine, DataSource } from "../../api/bff";
+import { groupDataSources } from "../../lib/dataSourceGroups";
+import { SettingsContext } from "../../state/settingsContext";
+import { DataListView, initialOpenGroups, type DataListMode } from "./SidebarDataList";
+
+function source(id: string, group: string, name: string, engine: DataEngine = "sqlite", ready = true): DataSource {
+  return {
+    id,
+    source_group: group,
+    engine,
+    display_name: name,
+    ready,
+    source_type: group === "user_connection" ? "user_connection" : "demo",
+    database: name,
+    db_path: null,
+    schema_path: null,
+    connection_id: group === "user_connection" ? `conn-${id}` : null,
+    description: "",
+    reason: ready ? "" : "password authentication failed",
+  };
+}
+
+const pg = source("u1", "user_connection", "PG superhero", "postgres");
+const mysql = source("u2", "user_connection", "test mysql", "mysql");
+const bird = Array.from({ length: 6 }, (_, i) => source(`b${i}`, "bird", i === 0 ? "superhero" : `bird_db_${i}`));
+
+function view(
+  sources: DataSource[],
+  overrides: Partial<{
+    mode: DataListMode;
+    selectedSourceId: string | null;
+    suggestedSourceId: string | null;
+    query: string;
+    expandedGroups: Record<string, boolean>;
+  }> = {},
+  withSettings = false,
+) {
+  const node = (
+    <DataListView
+      sources={sources}
+      mode={overrides.mode ?? "home"}
+      selectedSourceId={overrides.selectedSourceId ?? null}
+      suggestedSourceId={overrides.suggestedSourceId ?? null}
+      onSelect={() => {}}
+      onSelectAuto={() => {}}
+      onDeleteConnection={() => {}}
+      onDisconnectDemoGroup={() => {}}
+      query={overrides.query ?? ""}
+      openGroups={initialOpenGroups(groupDataSources(sources))}
+      expandedGroups={overrides.expandedGroups ?? {}}
+      onQueryChange={() => {}}
+      onToggleGroup={() => {}}
+      onShowMore={() => {}}
+    />
+  );
+  return renderToStaticMarkup(
+    withSettings ? <SettingsContext.Provider value={() => {}}>{node}</SettingsContext.Provider> : node,
+  );
+}
+
+describe("DataListView", () => {
+  it("shows Auto first and checks it when nothing is selected", () => {
+    const html = view([pg, mysql]);
+    expect(html.indexOf(">Auto<")).toBeGreaterThan(-1);
+    expect(html.indexOf(">Auto<")).toBeLessThan(html.indexOf("PG superhero"));
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(html.indexOf('aria-current="true"')).toBeLessThan(html.indexOf(">Auto<"));
+    expect(html).toContain("lucide-check");
+    expect(html).not.toContain("pick per question");
+  });
+
+  it("explains Auto when a source is picked instead", () => {
+    expect(view([pg, mysql], { selectedSourceId: "u1" })).toContain("pick per question");
+  });
+
+  it("omits Auto when no source is ready", () => {
+    const html = view([source("u9", "user_connection", "staging mysql", "mysql", false)]);
+    expect(html).not.toContain(">Auto<");
+  });
+
+  it("marks the selected source in home mode", () => {
+    const html = view([pg, mysql], { selectedSourceId: "u2" });
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(html.indexOf('aria-current="true"')).toBeGreaterThan(html.indexOf("PG superhero"));
+    expect(html).not.toContain("This chat");
+  });
+
+  it("labels the current chat's source in chat mode", () => {
+    const html = view([pg, mysql], { mode: "chat", selectedSourceId: "u1" });
+    expect(html).toContain("This chat");
+    expect(html).not.toContain('aria-current="true"');
+    expect(html).toContain('title="New chat with test mysql"');
+    expect(html).toContain('title="New chat with Auto"');
+    // Clicking the chat's own source does nothing, so it is not a button.
+    expect(html).not.toContain('title="New chat with PG superhero"');
+  });
+
+  it("marks nothing in chat mode while the chat is still choosing", () => {
+    const html = view([pg, mysql], { mode: "chat", selectedSourceId: null });
+    expect(html).not.toContain("This chat");
+    expect(html).toContain('title="New chat with PG superhero"');
+  });
+
+  it("collapses demo groups and caps groups at six", () => {
+    const many = Array.from({ length: 8 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
+    const html = view([...many, ...bird]);
+    expect(html).toContain("conn_5");
+    expect(html).not.toContain("conn_6");
+    expect(html).toContain("Show 2 more");
+    expect(html).toContain("BIRD");
+    expect(html).not.toContain("bird_db_1");
+  });
+
+  it("shows every source of a group once expanded", () => {
+    const many = Array.from({ length: 8 }, (_, i) => source(`c${i}`, "user_connection", `conn_${i}`));
+    const html = view(many, { expandedGroups: { user_connection: true } });
+    expect(html).toContain("conn_7");
+    expect(html).not.toContain("Show 2 more");
+  });
+
+  it("lists unready sources with their reason", () => {
+    const broken = source("u9", "user_connection", "staging mysql", "mysql", false);
+    expect(view([pg, broken])).toContain("password authentication failed");
+    expect(view([pg, broken])).not.toContain("Reconnect");
+    expect(view([pg, broken], {}, true)).toContain("Reconnect");
+  });
+
+  it("shows the filter empty state", () => {
+    const html = view([pg, mysql], { query: "snowflake" });
+    expect(html).toContain("No data sources match &quot;snowflake&quot;");
+    expect(html).toContain("Clear filter");
+    expect(html).not.toContain(">Auto<");
+  });
+
+  it("opens matching groups while filtering", () => {
+    const html = view([pg, ...bird], { query: "sup" });
+    expect(html).toContain("PG ");
+    expect(html).toContain("1 of 6");
+    expect(html).not.toContain("bird_db_1");
+    expect(html).not.toContain(">Auto<");
+  });
+
+  it("shows the no-data state", () => {
+    const html = view([]);
+    expect(html).toContain("No data connected yet");
+    expect(html).toContain("Connect PostgreSQL, MySQL, DuckDB or SQLite, or try the demo databases.");
+    expect(html).not.toContain("Filter data sources");
+  });
+
+  it("offers connection actions only with settings available", () => {
+    expect(view([pg])).not.toContain("Add connection");
+    expect(view([pg], {}, true)).toContain("Add connection");
+    expect(view([], {}, true)).toContain("Connect a database");
+    expect(view([], {}, true)).toContain("Use demo data");
+  });
+
+  it("tags the suggested source", () => {
+    const html = view([pg, mysql], { selectedSourceId: "u2", suggestedSourceId: "u1" });
+    expect(html).toContain("Suggested");
+  });
+
+  it("offers delete for connections and disconnect for demo groups", () => {
+    const html = view([pg, ...bird]);
+    expect(html).toContain('aria-label="Delete PG superhero"');
+    expect(html).toContain('title="Disconnect BIRD"');
+  });
+});
