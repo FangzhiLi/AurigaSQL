@@ -18,3 +18,27 @@ export function resolveSelectedSource(sources: DataSource[], selectedId: string 
   if (!selectedId) return null;
   return sources.find((source) => source.id === selectedId && source.ready) ?? null;
 }
+
+/** Sources for the chat page's Data tab. The app's list wins even when empty (everything was
+ *  disconnected); the page's own fallback is only for callers that pass no list at all. */
+export function chatSidebarSources(appSources: DataSource[] | undefined, fallback: DataSource[]): DataSource[] {
+  return appSources ?? fallback;
+}
+
+/** The one delete path for saved connections, used by the home and chat pages alike:
+ *  confirm, delete, then refresh the app-wide source list. Errors reach the caller. */
+export async function confirmAndDeleteConnection(
+  source: DataSource,
+  inUseByCurrentChat: boolean,
+  deps: {
+    confirm: (message: string) => boolean;
+    remove: (connectionId: string) => Promise<unknown>;
+    refresh: () => Promise<unknown>;
+  },
+): Promise<boolean> {
+  if (!source.connection_id) return false;
+  if (!deps.confirm(deleteConnectionMessage(source, inUseByCurrentChat))) return false;
+  await deps.remove(source.connection_id);
+  await deps.refresh();
+  return true;
+}

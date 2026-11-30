@@ -29,6 +29,7 @@ import { splitQuestions } from "../../lib/splitQuestions";
 import { DialectIcon } from "../home/DialectIcon";
 import { HomeSidebar } from "../home/HomeSidebar";
 import { DataSourcePill } from "../home/DataSourcePill";
+import { chatSidebarSources } from "../../lib/dataSourceActions";
 import { ResizeHandle } from "../ResizeHandle";
 import { useResizable } from "../../lib/useResizable";
 import { ResultArtifact } from "./ResultArtifact";
@@ -574,7 +575,7 @@ export function AgentResultPage(props: {
     toolsCardOpen || (showVisualizationCard && visualizationInlineOpen)
       ? "xl:w-[356px]"
       : "xl:w-[84px]";
-  const sidebarSources = props.dataSources?.length ? props.dataSources : fallbackSidebarSources;
+  const sidebarSources = chatSidebarSources(props.dataSources, fallbackSidebarSources);
 
   return (
     <div className="app-shell-bg flex h-screen w-screen overflow-hidden text-ink">

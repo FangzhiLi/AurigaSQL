@@ -19,7 +19,7 @@ import type { Conversation } from "./state/types";
 import type { BranchTarget } from "./components/canvas/CanvasComposer";
 import type { CanvasToneId } from "./lib/canvasTones";
 import { SidebarWidthContext } from "./state/sidebarWidthContext";
-import { deleteConnectionMessage, disconnectDemoGroupMessage } from "./lib/dataSourceActions";
+import { confirmAndDeleteConnection, disconnectDemoGroupMessage } from "./lib/dataSourceActions";
 
 const CANVAS_TRANSITION_MS = 520;
 const AUTO_MATCH_MANUAL_SELECT_HINT =
@@ -411,14 +411,22 @@ export default function App() {
     newFlow();
   }
 
+  /** One delete path for both pages; refreshing here keeps the home and chat lists in step. */
+  async function deleteDataSource(source: DataSource) {
+    const inUse = state.view === "result" && activeConversation?.source?.id === source.id;
+    await confirmAndDeleteConnection(source, inUse, {
+      confirm: (message) => window.confirm(message),
+      remove: (connectionId) => bff.deleteDatabaseConnection(connectionId),
+      refresh: async () => {
+        await refreshWorkspaceSources();
+        setDataConnectionVersion((version) => version + 1);
+      },
+    });
+  }
+
   async function deleteDataSourceFromChat(source: DataSource) {
-    if (!source.connection_id) return;
-    const inUse = activeConversation?.source?.id === source.id;
-    if (!window.confirm(deleteConnectionMessage(source, inUse))) return;
     try {
-      await bff.deleteDatabaseConnection(source.connection_id);
-      await refreshWorkspaceSources();
-      setDataConnectionVersion((version) => version + 1);
+      await deleteDataSource(source);
     } catch (error) {
       toast.error(`Failed to delete connection: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -581,6 +589,7 @@ export default function App() {
         selectedSourceToken={dataSelectionToken}
         onOpenCanvas={openWorkspace}
         onDisconnectDemoGroup={handleDisconnectWorkspaceDataGroup}
+        onDeleteConnection={deleteDataSource}
         onOpenConnections={() => openSettings("connections")}
         onOpenLlmConfig={() => openSettings("models")}
         dataConnectionVersion={dataConnectionVersion}

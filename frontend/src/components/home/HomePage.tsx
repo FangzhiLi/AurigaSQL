@@ -9,7 +9,7 @@ import { HomeComposer } from "./HomeComposer";
 import { DataSourcePill } from "./DataSourcePill";
 import { SourceMismatchBar } from "./SourceMismatchBar";
 import { SourceSchemaStrip } from "./SourceSchemaStrip";
-import { deleteConnectionMessage, disconnectDemoGroupMessage, resolveSelectedSource } from "../../lib/dataSourceActions";
+import { disconnectDemoGroupMessage, resolveSelectedSource } from "../../lib/dataSourceActions";
 import { revealSidebarTab } from "../../lib/sidebarTab";
 import { filterSampleTasks, QuestionCards } from "./QuestionCards";
 import { ChatHeader } from "../ChatHeader";
@@ -50,6 +50,8 @@ export function HomePage(props: {
   selectedDataSource?: DataSource | null;
   selectedSourceToken?: number;
   onDisconnectDemoGroup: (groupId: DemoGroupId) => Promise<void>;
+  /** Confirms, deletes and refreshes the app-wide source list (shared with the chat page). */
+  onDeleteConnection: (source: DataSource) => Promise<void>;
   onOpenConnections?: () => void;
   onOpenLlmConfig: () => void;
   dataConnectionVersion?: number;
@@ -252,12 +254,8 @@ export function HomePage(props: {
   }
 
   async function handleDeleteConnection(source: DataSource) {
-    if (!source.connection_id) return;
-    const confirmed = window.confirm(deleteConnectionMessage(source, false));
-    if (!confirmed) return;
     try {
-      await bff.deleteDatabaseConnection(source.connection_id);
-      await refreshSources(selectedSourceId === source.id ? null : undefined);
+      await props.onDeleteConnection(source);
     } catch (error) {
       setHint(`Failed to delete connection: ${errorMessage(error)}`);
     }
