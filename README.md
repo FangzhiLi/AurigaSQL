@@ -213,7 +213,7 @@ with the `AURIGASQL_LLAMA_SERVER_PATH` and
 
 ## License
 
-AurigaSQL is licensed under the [MIT License](LICENSE).
+AurigaSQL is licensed under the [Apache License 2.0](LICENSE).
 
 Bundled datasets and third-party components may be subject to their own
 licenses and attribution requirements.
