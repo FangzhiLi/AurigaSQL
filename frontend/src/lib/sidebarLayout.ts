@@ -86,3 +86,14 @@ export function resetSidebarLayoutForTests() {
   }
   revealCount = 0;
 }
+
+/** The Data source section is open when saved open, or while a suggestion is shown, unless the
+ *  user closed it during that same suggestion. */
+export function isDataSectionOpen(
+  stored: "open" | "collapsed",
+  suggestedId: string | null | undefined,
+  dismissedSuggestionId: string | null,
+): boolean {
+  if (stored === "open") return true;
+  return Boolean(suggestedId) && suggestedId !== dismissedSuggestionId;
+}

@@ -203,6 +203,29 @@ describe("Split sidebar", () => {
     expect(html).toContain("No data connected yet");
   });
 
+  it("puts the collapse button inside the heading and names the filter toggle apart from the field", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    expect(html).toMatch(/<h2[^>]*><button[^>]*aria-expanded="true"/);
+    expect(html).not.toMatch(/<button[^>]*aria-expanded[^>]*>(?:(?!<\/button>).)*<h2/);
+    expect(html).toContain('aria-label="Show filter"');
+  });
+
+  it("names the chat's source when collapsed even if it is no longer connected", () => {
+    dataSectionCollapsed.set("collapsed");
+    const html = renderToStaticMarkup(
+      <HomeSidebar
+        {...callbacks}
+        conversations={chats}
+        dataSources={sources}
+        dataSourceMode="chat"
+        selectedDataSourceId="deleted-source"
+        selectedDataSourceName="old warehouse"
+      />,
+    );
+    expect(html).toContain("old warehouse");
+    expect(html).not.toContain(">Auto<");
+  });
+
   it("groups recent chats by time", () => {
     const today = { ...conversation("today-chat", "done"), createdAt: Date.now() };
     const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={[today, conversation("old-chat", "done")]} />);

@@ -12,6 +12,7 @@ import {
   clampDataSplit,
   dataSectionCollapsed,
   DEFAULT_DATA_SPLIT,
+  isDataSectionOpen,
   setDataSplit,
   useDataRevealCount,
   useDataSplit,
@@ -38,6 +39,8 @@ export function HomeSidebar(props: {
   dataSources?: DataSource[];
   dataSourceMode?: DataListMode;
   selectedDataSourceId?: string | null;
+  /** Shown when the selected source is no longer in the list (e.g. a chat whose source was deleted). */
+  selectedDataSourceName?: string | null;
   suggestedDataSourceId?: string | null;
   onSelectDataSource?: (source: DataSource) => void;
   onSelectAutoDataSource?: () => void;
@@ -61,8 +64,10 @@ export function HomeSidebar(props: {
 
   const hasData = props.dataSources !== undefined;
   const sources = props.dataSources ?? [];
-  // A suggestion lives in the list, so it opens a collapsed section without changing the saved choice.
-  const dataOpen = dataSectionCollapsed.use() === "open" || Boolean(props.suggestedDataSourceId);
+  // A suggestion lives in the list, so it opens a collapsed section without changing the saved choice;
+  // closing the section during that suggestion keeps it closed.
+  const [dismissedSuggestion, setDismissedSuggestion] = useState<string | null>(null);
+  const dataOpen = isDataSectionOpen(dataSectionCollapsed.use(), props.suggestedDataSourceId, dismissedSuggestion);
   const storedSplit = useDataSplit();
   const [dragSplit, setDragSplit] = useState<number | null>(null);
   const split = dragSplit ?? storedSplit;
@@ -83,6 +88,24 @@ export function HomeSidebar(props: {
   // With nothing connected the section is a short "connect data" guide: no cap, nothing to resize.
   const resizable = dataOpen && sources.length > 0;
 
+  // A closed section takes its filter with it, so reopening never jumps focus into the field.
+  useEffect(() => {
+    if (!dataOpen) setFilterOpen(false);
+  }, [dataOpen]);
+  // If the divider disappears mid-drag, end the drag rather than leave it stuck to the pointer.
+  useEffect(() => {
+    if (!resizable) setDragSplit(null);
+  }, [resizable]);
+
+  function toggleDataSection() {
+    if (dataOpen) {
+      dataSectionCollapsed.set("collapsed");
+      setDismissedSuggestion(props.suggestedDataSourceId ?? null);
+    } else {
+      dataSectionCollapsed.set("open");
+    }
+  }
+
   function splitFromPointer(clientY: number): number | null {
     const rect = splitAreaRef.current?.getBoundingClientRect();
     if (!rect || rect.height <= 0) return null;
@@ -90,6 +113,7 @@ export function HomeSidebar(props: {
   }
 
   function onDividerPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return; // a right-click opens a menu that swallows the pointerup
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragSplit(split);
@@ -255,6 +279,7 @@ export function HomeSidebar(props: {
                 onPointerMove={onDividerPointerMove}
                 onPointerUp={onDividerPointerUp}
                 onPointerCancel={onDividerPointerUp}
+                onLostPointerCapture={onDividerPointerUp}
                 onDoubleClick={() => setDataSplit(DEFAULT_DATA_SPLIT)}
                 onKeyDown={onDividerKeyDown}
                 className="group relative my-1 flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center focus-visible:outline-none"
@@ -274,14 +299,15 @@ export function HomeSidebar(props: {
               style={resizable ? { maxHeight: `${split * 100}%` } : undefined}
             >
               <div className="flex shrink-0 items-center gap-1 pb-1 pl-1 pr-0.5">
+                <h2 className="flex min-w-0 flex-1">
                 <button
                   type="button"
                   aria-expanded={dataOpen}
-                  onClick={() => dataSectionCollapsed.set(dataOpen ? "collapsed" : "open")}
+                  onClick={toggleDataSection}
                   className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-hover"
                 >
                   {dataOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-muted" /> : <ChevronRight className="h-3 w-3 shrink-0 text-muted" />}
-                  <h2 className={SECTION_LABEL}>Data source</h2>
+                  <span className={SECTION_LABEL}>Data source</span>
                   <span className="text-[11px] text-faint">{sources.length}</span>
                   {!dataOpen && (
                     <span className="ml-1 flex min-w-0 items-center gap-1 text-[12px] font-medium text-accent">
@@ -290,6 +316,9 @@ export function HomeSidebar(props: {
                           <DialectIcon dialect={picked.engine} decorative className="h-3 w-3 shrink-0" />
                           <span className="truncate">{picked.display_name}</span>
                         </>
+                      ) : props.selectedDataSourceId ? (
+                        // Picked but no longer listed (e.g. deleted): name it, never claim Auto.
+                        props.selectedDataSourceName ? <span className="truncate">{props.selectedDataSourceName}</span> : null
                       ) : (
                         <>
                           <Sparkles className="h-3 w-3 shrink-0" />
@@ -299,12 +328,13 @@ export function HomeSidebar(props: {
                     </span>
                   )}
                 </button>
+                </h2>
                 {dataOpen && sources.length > 0 && (
                   <button
                     type="button"
-                    aria-label="Filter data sources"
+                    aria-label={filterOpen ? "Hide filter" : "Show filter"}
                     aria-pressed={filterOpen}
-                    title="Filter data sources"
+                    title={filterOpen ? "Hide filter" : "Show filter"}
                     onClick={() => setFilterOpen((open) => !open)}
                     className={cn(ICON_BUTTON, filterOpen && "bg-accent-soft text-accent")}
                   >

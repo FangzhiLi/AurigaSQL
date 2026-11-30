@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Search, Sparkles, Trash2, Unplug, X } from "lucide-react";
 import type { DataSource, DemoGroupId } from "../../api/bff";
 import { cn } from "../../lib/cn";
@@ -35,6 +35,7 @@ type DataListProps = {
 };
 
 type ViewState = {
+  filterInputRef?: Ref<HTMLInputElement>;
   query: string;
   openGroups: Record<string, boolean>;
   expandedGroups: Record<string, boolean>;
@@ -277,7 +278,7 @@ export function DataListView(props: DataListProps & ViewState) {
           }}
           placeholder="Filter data sources"
           aria-label="Filter data sources"
-          autoFocus={props.showFilter === true}
+          ref={props.filterInputRef}
           className="min-w-0 flex-1 border-0 bg-transparent text-ink placeholder:text-faint focus:outline-none"
         />
         {filtering && (
@@ -348,9 +349,15 @@ export function SidebarDataList(props: DataListProps) {
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // Hiding the filter clears it, so a forgotten query never hides sources.
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const lastShowFilterRef = useRef(props.showFilter);
+
+  // Hiding the filter clears it, so a forgotten query never hides sources. Showing it focuses the
+  // field, but only when the user just turned it on, not when the list remounts with it already on.
   useEffect(() => {
     if (props.showFilter === false) setQuery("");
+    else if (lastShowFilterRef.current === false) filterInputRef.current?.focus();
+    lastShowFilterRef.current = props.showFilter;
   }, [props.showFilter]);
 
   useEffect(() => {
@@ -385,6 +392,7 @@ export function SidebarDataList(props: DataListProps) {
     <DataListView
       {...props}
       query={query}
+      filterInputRef={filterInputRef}
       openGroups={openGroups}
       expandedGroups={expandedGroups}
       onQueryChange={setQuery}

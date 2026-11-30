@@ -5,6 +5,7 @@ import {
   dataSectionCollapsed,
   getDataRevealCount,
   getDataSplit,
+  isDataSectionOpen,
   resetSidebarLayoutForTests,
   revealDataSources,
   setDataSplit,
@@ -37,5 +38,24 @@ describe("revealDataSources", () => {
     revealDataSources();
     expect(dataSectionCollapsed.get()).toBe("open");
     expect(getDataRevealCount()).toBe(before + 1);
+  });
+});
+
+describe("isDataSectionOpen", () => {
+  it("follows the saved choice without a suggestion", () => {
+    expect(isDataSectionOpen("open", null, null)).toBe(true);
+    expect(isDataSectionOpen("collapsed", null, null)).toBe(false);
+  });
+
+  it("opens a collapsed section for a suggestion", () => {
+    expect(isDataSectionOpen("collapsed", "s1", null)).toBe(true);
+  });
+
+  it("lets the user close it again while that suggestion stands", () => {
+    expect(isDataSectionOpen("collapsed", "s1", "s1")).toBe(false);
+  });
+
+  it("opens again for a different suggestion", () => {
+    expect(isDataSectionOpen("collapsed", "s2", "s1")).toBe(true);
   });
 });

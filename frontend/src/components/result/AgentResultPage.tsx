@@ -589,6 +589,7 @@ export function AgentResultPage(props: {
         dataSources={sidebarSources}
         dataSourceMode="chat"
         selectedDataSourceId={conv.source?.id ?? null}
+        selectedDataSourceName={conv.source?.display_name ?? conv.database}
         onSelectDataSource={(source) => props.onStartChatWithSource?.(source)}
         onSelectAutoDataSource={() => props.onStartChatWithSource?.(null)}
         onDeleteDataSource={props.onDeleteDataSource}
