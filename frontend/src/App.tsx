@@ -77,9 +77,11 @@ export default function App() {
   const [modelId, setModelId] = useState<string>("");
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [settingsAddModel, setSettingsAddModel] = useState(false);
+  const [settingsConnectionId, setSettingsConnectionId] = useState<string | null>(null);
   // Every model entry point (picker, gear, "Select a model" toast) opens Settings → Models.
   const openSettings: OpenSettings = (tab, options) => {
     setSettingsAddModel(Boolean(options?.addModel));
+    setSettingsConnectionId(options?.connectionId ?? null);
     setSettingsTab(tab ?? "general");
   };
   const [dataConnectionVersion, setDataConnectionVersion] = useState(0);
@@ -554,6 +556,7 @@ export default function App() {
         open={settingsTab !== null}
         initialTab={settingsTab ?? undefined}
         addModel={settingsAddModel}
+        connectionId={settingsConnectionId}
         onClose={() => setSettingsTab(null)}
         onModelsChanged={refreshModels}
         onDataSourcesChanged={handleDataConnectionChanged}

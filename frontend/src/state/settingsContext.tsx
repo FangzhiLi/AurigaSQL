@@ -7,6 +7,8 @@ export type SettingsTab = "general" | "models" | "connections" | "data" | "about
 export type OpenSettingsOptions = {
   /** Models tab only: open straight on the "Add a model" form instead of the saved-models list. */
   addModel?: boolean;
+  /** Connections tab only: open straight on this saved connection's edit page. */
+  connectionId?: string;
 };
 
 export type OpenSettings = (tab?: SettingsTab, options?: OpenSettingsOptions) => void;
