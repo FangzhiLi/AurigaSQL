@@ -72,7 +72,6 @@ export function HomePage(props: {
   const visibleTasks = tasks.filter((task) => connectedSourceIds.has(task.source_id));
   const sampleFilterSource = selectedSource && selectedSource.id !== samplePickedSourceId ? selectedSource : null;
   const { tasks: sampleTasks, filteredBySourceName } = filterSampleTasks(visibleTasks, sampleFilterSource);
-  const taskDatabases = Array.from(new Set(visibleTasks.map((task) => task.database))).sort((a, b) => a.localeCompare(b));
 
   async function refreshSources(selectId?: string | null) {
     const response = await bff.dataSources();
@@ -305,7 +304,6 @@ export function HomePage(props: {
         onOpen={props.onOpen}
         onDeleteConversation={props.onDeleteConversation}
         dataSources={sources}
-        databases={taskDatabases}
         selectedDataSourceId={selectedSourceId ?? activeConversation?.source?.id ?? null}
         onSelectDataSource={selectSource}
         onOpenLlmConfig={props.onOpenLlmConfig}

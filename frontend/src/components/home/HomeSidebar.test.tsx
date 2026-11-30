@@ -4,6 +4,8 @@ import { reducer } from "../../state/reducer";
 import { initialState, type ConversationStatus } from "../../state/types";
 import { HomeSidebar } from "./HomeSidebar";
 import { CanvasRail } from "../canvas/CanvasRail";
+import type { DataEngine, DataSource } from "../../api/bff";
+import { resetSidebarTabForTests, setSidebarTab } from "../../lib/sidebarTab";
 
 const query = "Compare average credit utilization across customer segments.";
 
@@ -147,5 +149,64 @@ describe("History icons", () => {
     expect(chat).not.toContain("rounded-full bg-hover");
     expect(canvas).not.toContain("<svg viewBox=");
     expect(canvas.match(/h-2\.5 w-2\.5 shrink-0 rounded-full/g)).toHaveLength(2);
+  });
+});
+
+function dataSource(id: string, name: string, engine: DataEngine = "postgres"): DataSource {
+  return {
+    id,
+    source_group: "user_connection",
+    engine,
+    display_name: name,
+    ready: true,
+    source_type: "user_connection",
+    database: name,
+    db_path: null,
+    schema_path: null,
+    connection_id: `conn-${id}`,
+    description: "",
+    reason: "",
+  };
+}
+
+describe("Data tab", () => {
+  afterEach(resetSidebarTabForTests);
+  const sources = [dataSource("u1", "PG superhero"), dataSource("u2", "test mysql", "mysql"), dataSource("u3", "warehouse", "duckdb")];
+  const chats = [conversation("first-chat", "done"), conversation("second-chat", "done")];
+
+  it("hides the tabs without data sources", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} />);
+    expect(html).not.toContain('role="tablist"');
+    expect(html).toContain("first-chat");
+  });
+
+  it("shows Chats by default with counts", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    expect(html).toContain('role="tablist"');
+    expect(html).toMatch(/Chats<span[^>]*>2</);
+    expect(html).toMatch(/Data<span[^>]*>3</);
+    expect(html).toContain("first-chat");
+    expect(html).not.toContain("Filter data sources");
+  });
+
+  it("shows the data list when the Data tab is remembered", () => {
+    setSidebarTab("data");
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    expect(html).toContain("Filter data sources");
+    expect(html).toContain("PG superhero");
+    expect(html).not.toContain("first-chat");
+  });
+
+  it("no longer renders the Databases chips", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    expect(html).not.toContain(">Databases<");
+  });
+
+  it("passes chat mode through", () => {
+    setSidebarTab("data");
+    const html = renderToStaticMarkup(
+      <HomeSidebar {...callbacks} conversations={chats} dataSources={sources} dataSourceMode="chat" selectedDataSourceId="u1" />,
+    );
+    expect(html).toContain("This chat");
   });
 });

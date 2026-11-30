@@ -1,6 +1,6 @@
-import { useContext, useMemo, useState } from "react";
-import { Loader2, PanelLeft, PanelLeftClose, Settings2, SquarePen, Trash2 } from "lucide-react";
-import type { DataSource } from "../../api/bff";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Database, Loader2, MessageCircle, PanelLeft, PanelLeftClose, Settings2, SquarePen, Trash2 } from "lucide-react";
+import type { DataSource, DemoGroupId } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { buildHistoryItems } from "../../lib/conversationHistory";
 import { DialectIcon } from "./DialectIcon";
@@ -11,6 +11,8 @@ import { cn } from "../../lib/cn";
 import { useOpenSettings } from "../../state/settingsContext";
 import { inferDataEngine } from "../../lib/databaseEngine";
 import { SidebarWidthContext } from "../../state/sidebarWidthContext";
+import { setSidebarTab, useSidebarRevealCount, useSidebarTab, type SidebarTab } from "../../lib/sidebarTab";
+import { SidebarDataList, type DataListMode } from "./SidebarDataList";
 import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from "../../lib/sidebarWidth";
 
 const SIDEBAR_BG = "app-shell-bg";
@@ -39,10 +41,15 @@ export function HomeSidebar(props: {
   onDeleteConversation?: (id: string) => void;
   activeSection?: SidebarSection;
   activeConversationId?: string | null;
+  /** Leave out to show History only, without the Chats / Data tabs. */
   dataSources?: DataSource[];
-  databases?: string[];
+  dataSourceMode?: DataListMode;
   selectedDataSourceId?: string | null;
+  suggestedDataSourceId?: string | null;
   onSelectDataSource?: (source: DataSource) => void;
+  onSelectAutoDataSource?: () => void;
+  onDeleteDataSource?: (source: DataSource) => void;
+  onDisconnectDemoGroup?: (groupId: DemoGroupId) => void;
   onOpenLlmConfig?: () => void;
 }) {
   const openSettings = useOpenSettings();
@@ -55,22 +62,23 @@ export function HomeSidebar(props: {
     edge: "right",
     onResizeEnd: (width) => sidebarState?.dispatch({ type: "SET_SIDEBAR_WIDTH", width }),
   });
-  const readySources = (props.dataSources ?? []).filter((source) => source.ready);
-  const activeConversation = props.conversations.find((conversation) => conversation.id === props.activeConversationId) ?? null;
   const recentItems = useMemo(() => buildHistoryItems(props.conversations), [props.conversations]);
-  const knownDatabases =
-    readySources.length > 0
-      ? Array.from(new Set(props.databases ?? [])).filter(Boolean)
-      : [];
-  const sourceDatabaseLabels = new Set(
-    readySources.flatMap((source) => [source.display_name, source.database ?? ""]).filter(Boolean),
-  );
-  const chipItems = [
-    ...readySources.map((source) => ({ kind: "source" as const, key: source.id, label: source.display_name, source })),
-    ...knownDatabases
-      .filter((database) => !sourceDatabaseLabels.has(database))
-      .map((database) => ({ kind: "recent" as const, key: database, label: database })),
-  ];
+  const showTabs = props.dataSources !== undefined;
+  const storedTab = useSidebarTab();
+  const tab: SidebarTab = showTabs ? storedTab : "chats";
+  const revealCount = useSidebarRevealCount();
+  const lastRevealRef = useRef(revealCount);
+  useEffect(() => {
+    // Someone asked to show a tab (e.g. the composer's source pill): open the sidebar.
+    if (revealCount === lastRevealRef.current) return;
+    lastRevealRef.current = revealCount;
+    setCollapsed(false);
+  }, [revealCount]);
+
+  function openTab(next: SidebarTab) {
+    setSidebarTab(next);
+    setCollapsed(false);
+  }
 
   if (collapsed) {
     return (
@@ -98,6 +106,26 @@ export function HomeSidebar(props: {
         >
           <SquarePen className="h-4 w-4" />
         </button>
+        {showTabs && (
+          <>
+            <button
+              onClick={() => openTab("chats")}
+              title="Chats"
+              aria-label="Chats"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
+            >
+              <MessageCircle className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => openTab("data")}
+              title="Data"
+              aria-label="Data"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
+            >
+              <Database className="h-4 w-4" />
+            </button>
+          </>
+        )}
         <button
           onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
           title="Settings"
@@ -150,6 +178,44 @@ export function HomeSidebar(props: {
         </button>
       </div>
 
+      {showTabs && (
+        <div role="tablist" aria-label="Sidebar" className="mx-0.5 mb-3 flex gap-0.5 rounded-[11px] bg-hover p-[3px]">
+          {([
+            ["chats", "Chats", MessageCircle, recentItems.length],
+            ["data", "Data", Database, props.dataSources?.length ?? 0],
+          ] as const).map(([id, label, Icon, count]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setSidebarTab(id)}
+              className={cn(
+                "flex flex-1 items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-[13px] transition-colors",
+                tab === id ? "bg-card font-medium text-ink shadow-sm" : "text-muted hover:text-ink",
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}<span className="text-[11px] font-normal text-faint">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === "data" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <SidebarDataList
+            sources={props.dataSources ?? []}
+            mode={props.dataSourceMode ?? "home"}
+            selectedSourceId={props.selectedDataSourceId ?? null}
+            suggestedSourceId={props.suggestedDataSourceId}
+            onSelect={(source) => props.onSelectDataSource?.(source)}
+            onSelectAuto={() => props.onSelectAutoDataSource?.()}
+            onDeleteConnection={props.onDeleteDataSource}
+            onDisconnectDemoGroup={props.onDisconnectDemoGroup}
+          />
+        </div>
+      ) : (
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mb-2 px-2 text-[16px] font-semibold text-muted">History</div>
         {recentItems.length === 0 && (
@@ -202,50 +268,6 @@ export function HomeSidebar(props: {
           );
         })}
       </div>
-
-      {chipItems.length > 0 && (
-        <section className="mt-3 border-t border-line/60 px-2 pt-3">
-          <div className="mb-2 px-0.5 text-[10.5px] font-medium uppercase tracking-[0.14em] text-muted">Databases</div>
-          <div className={cn("flex max-h-44 flex-wrap gap-1 overflow-y-auto pr-1", chipItems.length > 8 && "pb-1")}>
-            {chipItems.map((item) => {
-              const selected =
-                item.kind === "source"
-                  ? props.selectedDataSourceId === item.source.id || activeConversation?.source?.id === item.source.id
-                  : activeConversation?.database === item.label || activeConversation?.databases.includes(item.label);
-              const dialect = item.kind === "source" ? item.source.engine : inferDataEngine(item.label);
-              const title =
-                item.kind === "source"
-                  ? item.source.db_path ?? item.source.database ?? item.source.display_name
-                  : "From recent conversations";
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    if (item.kind === "source") {
-                      props.onSelectDataSource?.(item.source);
-                      return;
-                    }
-                    const conversation = props.conversations.find((candidate) =>
-                      candidate.database === item.label || candidate.databases.includes(item.label),
-                    );
-                    if (conversation) props.onOpen(conversation.id);
-                  }}
-                  title={title}
-                  className={cn(
-                    "inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors",
-                    selected
-                      ? "border-accent bg-accent-soft text-accent shadow-[0_6px_18px_rgba(19,130,117,0.12)]"
-                      : "border-line/80 bg-card/80 text-muted hover:border-accent/35 hover:bg-hover hover:text-ink",
-                  )}
-                >
-                  <DialectIcon dialect={dialect} className="h-2.5 w-2.5 shrink-0 opacity-90" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
       )}
 
       <div className="mt-3 border-t border-line px-2 pt-2">
