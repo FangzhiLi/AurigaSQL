@@ -8,7 +8,6 @@ import { HomeHero } from "./HomeHero";
 import { HomeComposer } from "./HomeComposer";
 import { DataSourcePill } from "./DataSourcePill";
 import { SourceMismatchBar } from "./SourceMismatchBar";
-import { SourceSchemaStrip } from "./SourceSchemaStrip";
 import { disconnectDemoGroupMessage, resolveSelectedSource } from "../../lib/dataSourceActions";
 import { revealSidebarTab } from "../../lib/sidebarTab";
 import { filterSampleTasks, QuestionCards } from "./QuestionCards";
@@ -372,15 +371,6 @@ export function HomePage(props: {
                     suggestedName={sourceMismatch.suggestedSource.display_name}
                     onUseSuggested={() => void startPendingMismatch(sourceMismatch.suggestedSource)}
                     onKeepSelected={() => void startPendingMismatch(sourceMismatch.selectedSource)}
-                  />
-                )}
-                {selectedSource && (
-                  <SourceSchemaStrip
-                    source={selectedSource}
-                    onOpenInCanvas={() => {
-                      handlePauseStart();
-                      props.onOpenCanvas(selectedSource);
-                    }}
                   />
                 )}
               </div>
