@@ -5,7 +5,7 @@ import { initialState, type ConversationStatus } from "../../state/types";
 import { HomeSidebar } from "./HomeSidebar";
 import { CanvasRail } from "../canvas/CanvasRail";
 import type { DataEngine, DataSource } from "../../api/bff";
-import { resetSidebarTabForTests, setSidebarTab } from "../../lib/sidebarTab";
+import { dataSectionCollapsed, resetSidebarLayoutForTests } from "../../lib/sidebarLayout";
 
 const query = "Compare average credit utilization across customer segments.";
 
@@ -169,41 +169,68 @@ function dataSource(id: string, name: string, engine: DataEngine = "postgres"): 
   };
 }
 
-describe("Data tab", () => {
-  afterEach(resetSidebarTabForTests);
+describe("Split sidebar", () => {
+  afterEach(resetSidebarLayoutForTests);
   const sources = [dataSource("u1", "PG superhero"), dataSource("u2", "test mysql", "mysql"), dataSource("u3", "warehouse", "duckdb")];
   const chats = [conversation("first-chat", "done"), conversation("second-chat", "done")];
 
-  it("hides the tabs without data sources", () => {
-    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} />);
+  it("shows Recents and Data source together", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
     expect(html).not.toContain('role="tablist"');
-    expect(html).toContain("first-chat");
-  });
-
-  it("shows Chats by default with counts", () => {
-    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
-    expect(html).toContain('role="tablist"');
-    expect(html).toMatch(/Chats<span[^>]*>2</);
-    expect(html).toMatch(/Data<span[^>]*>3</);
-    expect(html).toContain("first-chat");
-    expect(html).not.toContain("Filter data sources");
-  });
-
-  it("shows the data list when the Data tab is remembered", () => {
-    setSidebarTab("data");
-    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
-    expect(html).toContain("Filter data sources");
+    expect(html).toContain(">Recents<");
+    expect(html).toContain('placeholder="Search chats"');
+    expect(html).toContain(">Data source<");
     expect(html).toContain("PG superhero");
-    expect(html).not.toContain("first-chat");
+    expect(html).toContain("first-chat");
+    expect(html).toContain('aria-label="Resize data source section"');
+    expect(html).not.toContain('placeholder="Filter data sources"');
   });
 
-  it("no longer renders the Databases chips", () => {
+  it("groups recent chats by time", () => {
+    const today = { ...conversation("today-chat", "done"), createdAt: Date.now() };
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={[today, conversation("old-chat", "done")]} />);
+    expect(html.indexOf(">Today<")).toBeGreaterThan(-1);
+    expect(html.indexOf(">Today<")).toBeLessThan(html.indexOf("today-chat"));
+    expect(html.indexOf(">Older<")).toBeLessThan(html.indexOf("old-chat"));
+    expect(html.indexOf("today-chat")).toBeLessThan(html.indexOf(">Older<"));
+  });
+
+  it("hides the data section without data sources", () => {
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} />);
+    expect(html).toContain(">Recents<");
+    expect(html).not.toContain(">Data source<");
+    expect(html).not.toContain('aria-label="Resize data source section"');
+  });
+
+  it("collapses the data section and shows the current pick", () => {
+    dataSectionCollapsed.set("collapsed");
+    const html = renderToStaticMarkup(
+      <HomeSidebar {...callbacks} conversations={chats} dataSources={sources} selectedDataSourceId="u2" />,
+    );
+    expect(html).toContain(">Data source<");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("test mysql");
+    expect(html).not.toContain("PG superhero");
+    expect(html).not.toContain('aria-label="Resize data source section"');
+  });
+
+  it("shows Auto as the pick when collapsed without a selection", () => {
+    dataSectionCollapsed.set("collapsed");
     const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
-    expect(html).not.toContain(">Databases<");
+    expect(html).toContain(">Auto<");
+    expect(html).not.toContain("PG superhero");
+  });
+
+  it("opens the data section for a suggestion", () => {
+    dataSectionCollapsed.set("collapsed");
+    const html = renderToStaticMarkup(
+      <HomeSidebar {...callbacks} conversations={chats} dataSources={sources} selectedDataSourceId="u2" suggestedDataSourceId="u1" />,
+    );
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("Suggested");
   });
 
   it("passes chat mode through", () => {
-    setSidebarTab("data");
     const html = renderToStaticMarkup(
       <HomeSidebar {...callbacks} conversations={chats} dataSources={sources} dataSourceMode="chat" selectedDataSourceId="u1" />,
     );

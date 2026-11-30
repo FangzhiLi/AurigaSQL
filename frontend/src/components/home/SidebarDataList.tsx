@@ -51,7 +51,7 @@ export function initialOpenGroups(groups: DataSourceGroup[]): Record<string, boo
   return Object.fromEntries(groups.map((group) => [group.id, !group.demo]));
 }
 
-function Highlighted({ text, query }: { text: string; query: string }) {
+export function Highlighted({ text, query }: { text: string; query: string }) {
   const range = matchRange(text, query);
   if (!range) return <>{text}</>;
   return (

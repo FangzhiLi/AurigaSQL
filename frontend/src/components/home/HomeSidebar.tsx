@@ -1,38 +1,31 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Database, Loader2, MessageCircle, PanelLeft, PanelLeftClose, Settings2, SquarePen, Trash2 } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { ChevronDown, ChevronRight, Database, MessageCircle, PanelLeft, PanelLeftClose, Plus, Search, Settings2, Sparkles, SquarePen, X } from "lucide-react";
 import type { DataSource, DemoGroupId } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { buildHistoryItems } from "../../lib/conversationHistory";
-import { DialectIcon } from "./DialectIcon";
-import { HistoryAvatar } from "./HistoryAvatar";
 import { useResizable } from "../../lib/useResizable";
 import { ResizeHandle } from "../ResizeHandle";
 import { cn } from "../../lib/cn";
 import { useOpenSettings } from "../../state/settingsContext";
-import { inferDataEngine } from "../../lib/databaseEngine";
 import { SidebarWidthContext } from "../../state/sidebarWidthContext";
-import { setSidebarTab, useSidebarRevealCount, useSidebarTab, type SidebarTab } from "../../lib/sidebarTab";
+import {
+  clampDataSplit,
+  dataSectionCollapsed,
+  DEFAULT_DATA_SPLIT,
+  setDataSplit,
+  useDataRevealCount,
+  useDataSplit,
+} from "../../lib/sidebarLayout";
+import { DialectIcon } from "./DialectIcon";
 import { SidebarDataList, type DataListMode } from "./SidebarDataList";
+import { SidebarRecents } from "./SidebarRecents";
 import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from "../../lib/sidebarWidth";
 
 const SIDEBAR_BG = "app-shell-bg";
 type SidebarSection = "chat" | "workspace";
-
-function HistoryTitle({ title, selected, running }: { title: string; selected: boolean; running: boolean }) {
-  return (
-    <span className="flex items-center gap-2">
-      {running && (
-        <span className="shrink-0 text-accent" title="Working">
-          <Loader2 aria-hidden="true" className="h-3.5 w-3.5 motion-safe:animate-spin" />
-          <span className="sr-only">Working</span>
-        </span>
-      )}
-      <span className={cn("min-w-0 flex-1 truncate text-[14.5px]", selected ? "text-accent" : "text-ink")}>
-        {title}
-      </span>
-    </span>
-  );
-}
+const SECTION_LABEL = "text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted";
+const ICON_BUTTON = "flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-ink";
+const RAIL_BUTTON = "flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink";
 
 export function HomeSidebar(props: {
   conversations: Conversation[];
@@ -41,7 +34,7 @@ export function HomeSidebar(props: {
   onDeleteConversation?: (id: string) => void;
   activeSection?: SidebarSection;
   activeConversationId?: string | null;
-  /** Leave out to show History only, without the Chats / Data tabs. */
+  /** Leave out to show Recents only, without the Data source section. */
   dataSources?: DataSource[];
   dataSourceMode?: DataListMode;
   selectedDataSourceId?: string | null;
@@ -63,21 +56,60 @@ export function HomeSidebar(props: {
     onResizeEnd: (width) => sidebarState?.dispatch({ type: "SET_SIDEBAR_WIDTH", width }),
   });
   const recentItems = useMemo(() => buildHistoryItems(props.conversations), [props.conversations]);
-  const showTabs = props.dataSources !== undefined;
-  const storedTab = useSidebarTab();
-  const tab: SidebarTab = showTabs ? storedTab : "chats";
-  const revealCount = useSidebarRevealCount();
+  const [chatQuery, setChatQuery] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+
+  const hasData = props.dataSources !== undefined;
+  const sources = props.dataSources ?? [];
+  // A suggestion lives in the list, so it opens a collapsed section without changing the saved choice.
+  const dataOpen = dataSectionCollapsed.use() === "open" || Boolean(props.suggestedDataSourceId);
+  const storedSplit = useDataSplit();
+  const [dragSplit, setDragSplit] = useState<number | null>(null);
+  const split = dragSplit ?? storedSplit;
+  const splitAreaRef = useRef<HTMLDivElement>(null);
+
+  // The composer's source pill asks to show the data sources: expand and scroll to the pick.
+  const revealCount = useDataRevealCount();
   const lastRevealRef = useRef(revealCount);
+  const [scrollToken, setScrollToken] = useState<number | undefined>(undefined);
   useEffect(() => {
-    // Someone asked to show a tab (e.g. the composer's source pill): open the sidebar.
     if (revealCount === lastRevealRef.current) return;
     lastRevealRef.current = revealCount;
     setCollapsed(false);
+    setScrollToken(revealCount);
   }, [revealCount]);
 
-  function openTab(next: SidebarTab) {
-    setSidebarTab(next);
-    setCollapsed(false);
+  const picked = sources.find((source) => source.id === props.selectedDataSourceId) ?? null;
+
+  function splitFromPointer(clientY: number): number | null {
+    const rect = splitAreaRef.current?.getBoundingClientRect();
+    if (!rect || rect.height <= 0) return null;
+    return clampDataSplit((rect.bottom - clientY) / rect.height);
+  }
+
+  function onDividerPointerDown(event: PointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragSplit(split);
+  }
+
+  function onDividerPointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (dragSplit === null) return;
+    const next = splitFromPointer(event.clientY);
+    if (next !== null) setDragSplit(next);
+  }
+
+  function onDividerPointerUp() {
+    if (dragSplit === null) return;
+    setDataSplit(dragSplit);
+    setDragSplit(null);
+  }
+
+  function onDividerKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "ArrowUp") setDataSplit(split + 0.05);
+    else if (event.key === "ArrowDown") setDataSplit(split - 0.05);
+    else return;
+    event.preventDefault();
   }
 
   if (collapsed) {
@@ -85,12 +117,7 @@ export function HomeSidebar(props: {
       <aside
         className={`flex w-14 shrink-0 flex-col items-center gap-3 border-r border-line/80 ${SIDEBAR_BG} px-2 py-4`}
       >
-        <button
-          onClick={() => setCollapsed(false)}
-          title="Expand sidebar"
-          aria-label="Expand sidebar"
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
-        >
+        <button onClick={() => setCollapsed(false)} title="Expand sidebar" aria-label="Expand sidebar" className={RAIL_BUTTON}>
           <PanelLeft className="h-5 w-5" />
         </button>
         <button
@@ -99,38 +126,32 @@ export function HomeSidebar(props: {
           aria-label="New chat"
           className={cn(
             "flex h-9 w-9 items-center justify-center rounded-lg transition-colors",
-            props.activeSection === "chat"
-              ? "bg-accent-soft text-accent"
-              : "text-muted hover:bg-hover hover:text-ink",
+            props.activeSection === "chat" ? "bg-accent-soft text-accent" : "text-muted hover:bg-hover hover:text-ink",
           )}
         >
           <SquarePen className="h-4 w-4" />
         </button>
-        {showTabs && (
-          <>
-            <button
-              onClick={() => openTab("chats")}
-              title="Chats"
-              aria-label="Chats"
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
-            >
-              <MessageCircle className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => openTab("data")}
-              title="Data"
-              aria-label="Data"
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
-            >
-              <Database className="h-4 w-4" />
-            </button>
-          </>
+        <button onClick={() => setCollapsed(false)} title="Recents" aria-label="Recents" className={RAIL_BUTTON}>
+          <MessageCircle className="h-4 w-4" />
+        </button>
+        {hasData && (
+          <button
+            onClick={() => {
+              dataSectionCollapsed.set("open");
+              setCollapsed(false);
+            }}
+            title="Data"
+            aria-label="Data"
+            className={RAIL_BUTTON}
+          >
+            <Database className="h-4 w-4" />
+          </button>
         )}
         <button
           onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
           title="Settings"
           aria-label="Settings"
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
+          className={RAIL_BUTTON}
         >
           <Settings2 className="h-4 w-4" />
         </button>
@@ -163,7 +184,7 @@ export function HomeSidebar(props: {
         </button>
       </div>
 
-      <div className="mb-5">
+      <div className="mb-4">
         <button
           onClick={props.onNewFlow}
           className={cn(
@@ -178,97 +199,145 @@ export function HomeSidebar(props: {
         </button>
       </div>
 
-      {showTabs && (
-        <div role="tablist" aria-label="Sidebar" className="mx-0.5 mb-3 flex gap-0.5 rounded-[11px] bg-hover p-[3px]">
-          {([
-            ["chats", "Chats", MessageCircle, recentItems.length],
-            ["data", "Data", Database, props.dataSources?.length ?? 0],
-          ] as const).map(([id, label, Icon, count]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => setSidebarTab(id)}
-              className={cn(
-                "flex flex-1 items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-[13px] transition-colors",
-                tab === id ? "bg-card font-medium text-ink shadow-sm" : "text-muted hover:text-ink",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}<span className="text-[11px] font-normal text-faint">{count}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {tab === "data" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <SidebarDataList
-            sources={props.dataSources ?? []}
-            mode={props.dataSourceMode ?? "home"}
-            selectedSourceId={props.selectedDataSourceId ?? null}
-            suggestedSourceId={props.suggestedDataSourceId}
-            onSelect={(source) => props.onSelectDataSource?.(source)}
-            onSelectAuto={() => props.onSelectAutoDataSource?.()}
-            onDeleteConnection={props.onDeleteDataSource}
-            onDisconnectDemoGroup={props.onDisconnectDemoGroup}
-          />
-        </div>
-      ) : (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mb-2 px-2 text-[16px] font-semibold text-muted">History</div>
-        {recentItems.length === 0 && (
-          <p className="px-2 text-[12px] text-faint">No conversations yet.</p>
-        )}
-        {recentItems.map((item) => {
-          const c = item.primary;
-          const selected = item.conversations.some((conversation) => conversation.id === props.activeConversationId);
-          const running = item.conversations.some(({ status }) => status === "starting" || status === "active");
-          return (
-            <div
-              key={item.key}
-              className={cn(
-                "group flex items-center gap-2 rounded-xl px-3 py-2.5 transition-colors",
-                selected ? "bg-accent-soft" : "hover:bg-hover",
-              )}
-            >
-              <button
-                aria-current={selected ? "true" : undefined}
-                onClick={() => props.onOpen(item.latest.id)}
-                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-              >
-                <HistoryAvatar seed={item.key} index={c.historyAvatar} shapes={c.historyAvatarShapes} variant={c.historyAvatarVariant} className="h-8 w-8 shrink-0 text-muted" />
-                <span className="block min-w-0 flex-1">
-                  <HistoryTitle title={c.summary ?? c.title} selected={selected} running={running} />
-                  <span className={cn("mt-1 flex items-center gap-1.5 text-[12px]", selected ? "text-accent/75" : "text-faint")}>
-                    <DialectIcon dialect={c.source?.engine ?? inferDataEngine(c.database)} className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
-                      {c.database || (c.status === "error" ? "Could not start" : "Choosing a database…")}
-                      {c.databases.length > 1 ? ` +${c.databases.length - 1}` : ""}
-                    </span>
-                  </span>
-                </span>
-              </button>
-              {props.onDeleteConversation && (
-                <button
-                  type="button"
-                  aria-label="Delete conversation"
-                  title="Delete conversation"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    item.conversations.forEach((conversation) => props.onDeleteConversation?.(conversation.id));
-                  }}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-faint opacity-0 transition hover:bg-danger-soft hover:text-danger group-hover:opacity-100"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
+      <div ref={splitAreaRef} className="flex min-h-0 flex-1 flex-col">
+        {/* Recents: every chat, searchable, grouped by day */}
+        <section aria-label="Recents" className="flex min-h-0 flex-1 flex-col">
+          <div className="flex items-center gap-1.5 px-2 pb-1.5">
+            <h2 className={SECTION_LABEL}>Recents</h2>
+            <span className="text-[11px] text-faint">{recentItems.length}</span>
+          </div>
+          {recentItems.length > 0 && (
+            <label className="mx-0.5 mb-1 flex items-center gap-2 rounded-[10px] border border-line bg-card px-2.5 py-1.5 text-[13px] text-muted focus-within:border-accent/50">
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <input
+                value={chatQuery}
+                onChange={(event) => setChatQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setChatQuery("");
+                }}
+                placeholder="Search chats"
+                aria-label="Search chats"
+                className="min-w-0 flex-1 border-0 bg-transparent text-ink placeholder:text-faint focus:outline-none"
+              />
+              {chatQuery && (
+                <button type="button" aria-label="Clear search" onClick={() => setChatQuery("")} className="shrink-0 rounded text-faint hover:text-ink">
+                  <X className="h-3.5 w-3.5" />
                 </button>
               )}
-            </div>
-          );
-        })}
+            </label>
+          )}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <SidebarRecents
+              items={recentItems}
+              query={chatQuery}
+              activeConversationId={props.activeConversationId}
+              onOpen={props.onOpen}
+              onDeleteConversation={props.onDeleteConversation}
+            />
+          </div>
+        </section>
+
+        {hasData && (
+          <>
+            {dataOpen ? (
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize data source section"
+                aria-valuemin={15}
+                aria-valuemax={85}
+                aria-valuenow={Math.round(split * 100)}
+                tabIndex={0}
+                title="Drag to resize · double-click to reset"
+                onPointerDown={onDividerPointerDown}
+                onPointerMove={onDividerPointerMove}
+                onPointerUp={onDividerPointerUp}
+                onPointerCancel={onDividerPointerUp}
+                onDoubleClick={() => setDataSplit(DEFAULT_DATA_SPLIT)}
+                onKeyDown={onDividerKeyDown}
+                className="group relative my-1 flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center focus-visible:outline-none"
+              >
+                <span className="absolute inset-x-0 top-1/2 border-t border-line" />
+                <span className="relative h-1 w-7 rounded-full bg-line transition-colors group-hover:bg-faint group-focus-visible:bg-accent" />
+              </div>
+            ) : (
+              <div className="my-1.5 shrink-0 border-t border-line" />
+            )}
+
+            {/* Data source: the full picker, also where sources are managed */}
+            <section
+              aria-label="Data source"
+              className={cn("flex min-h-0 flex-col", dataOpen ? "flex-none" : "shrink-0")}
+              style={dataOpen ? { maxHeight: `${split * 100}%` } : undefined}
+            >
+              <div className="flex shrink-0 items-center gap-1 pb-1 pl-1 pr-0.5">
+                <button
+                  type="button"
+                  aria-expanded={dataOpen}
+                  onClick={() => dataSectionCollapsed.set(dataOpen ? "collapsed" : "open")}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-hover"
+                >
+                  {dataOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-muted" /> : <ChevronRight className="h-3 w-3 shrink-0 text-muted" />}
+                  <h2 className={SECTION_LABEL}>Data source</h2>
+                  <span className="text-[11px] text-faint">{sources.length}</span>
+                  {!dataOpen && (
+                    <span className="ml-1 flex min-w-0 items-center gap-1 text-[12px] font-medium text-accent">
+                      {picked ? (
+                        <>
+                          <DialectIcon dialect={picked.engine} decorative className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{picked.display_name}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3 w-3 shrink-0" />
+                          <span>Auto</span>
+                        </>
+                      )}
+                    </span>
+                  )}
+                </button>
+                {dataOpen && sources.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="Filter data sources"
+                    aria-pressed={filterOpen}
+                    title="Filter data sources"
+                    onClick={() => setFilterOpen((open) => !open)}
+                    className={cn(ICON_BUTTON, filterOpen && "bg-accent-soft text-accent")}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {openSettings && (
+                  <button
+                    type="button"
+                    aria-label="Add connection"
+                    title="Add connection"
+                    onClick={() => openSettings("connections")}
+                    className={cn(ICON_BUTTON, "text-accent")}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              {dataOpen && (
+                <SidebarDataList
+                  sources={sources}
+                  mode={props.dataSourceMode ?? "home"}
+                  selectedSourceId={props.selectedDataSourceId ?? null}
+                  suggestedSourceId={props.suggestedDataSourceId}
+                  onSelect={(source) => props.onSelectDataSource?.(source)}
+                  onSelectAuto={() => props.onSelectAutoDataSource?.()}
+                  onDeleteConnection={props.onDeleteDataSource}
+                  onDisconnectDemoGroup={props.onDisconnectDemoGroup}
+                  showFilter={filterOpen}
+                  scrollToSelectedToken={scrollToken}
+                />
+              )}
+            </section>
+          </>
+        )}
       </div>
-      )}
 
       <div className="mt-3 border-t border-line px-2 pt-2">
         <button
