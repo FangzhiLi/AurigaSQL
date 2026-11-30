@@ -1,5 +1,4 @@
 import { buildTimeline, type RawAgentEvent } from "../lib/buildTimeline";
-import { buildNodes } from "../lib/buildNodes";
 import { conversationWorkId } from "../lib/conversationHistory";
 import type { Action, AppState, Conversation } from "./types";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
@@ -14,27 +13,6 @@ function patch(
     ...state,
     conversations: state.conversations.map((c) => (c.id === id ? fn(c) : c)),
   };
-}
-
-function nodeIndexFromId(nodeId: string): number | null {
-  const match = /^n(\d+)$/.exec(nodeId);
-  if (!match) return null;
-  return Number(match[1]);
-}
-
-function trimRawEventsToNodeCount(conv: Conversation, keepNodeCount: number): RawAgentEvent[] {
-  if (keepNodeCount <= 1) return [];
-  let best = conv.rawEvents;
-
-  for (let i = 0; i <= conv.rawEvents.length; i += 1) {
-    const rawEvents = conv.rawEvents.slice(0, i);
-    const timeline = buildTimeline(rawEvents);
-    const nodeCount = buildNodes(timeline, conv.title).length;
-    if (nodeCount <= keepNodeCount) best = rawEvents;
-    if (nodeCount >= keepNodeCount) break;
-  }
-
-  return best;
 }
 
 function isSubmitEvent(evt: RawAgentEvent) {
@@ -362,23 +340,6 @@ export function reducer(state: AppState, action: Action): AppState {
               ? "all"
               : state.canvasScope,
       };
-    }
-    case "REVERT_CONVERSATION_TO_NODE": {
-      const targetIndex = nodeIndexFromId(action.nodeId);
-      if (targetIndex === null || targetIndex <= 0) return state;
-      return patch(state, action.id, (c) => {
-        const rawEvents = trimRawEventsToNodeCount(c, targetIndex);
-        const timeline = buildTimeline(rawEvents);
-        return {
-          ...c,
-          rawEvents,
-          timeline,
-          pendingQuestion: null,
-          status: "stopped",
-          turnInFlight: false,
-          error: null,
-        };
-      });
     }
     case "NEW_FLOW":
       return { ...state, view: "home", activeId: null, canvasScope: "all", entryMode: "agent" };

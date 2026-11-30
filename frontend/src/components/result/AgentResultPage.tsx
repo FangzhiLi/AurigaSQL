@@ -9,7 +9,6 @@ import {
   PanelRight,
   PanelRightClose,
   Pause,
-  RotateCcw,
   Sparkles,
   SlidersHorizontal,
   TriangleAlert,
@@ -22,7 +21,6 @@ import { ChatStartupNotice } from "../ChatStartupNotice";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { cn } from "../../lib/cn";
 import type { Conversation } from "../../state/types";
-import { buildNodes, type ThreadNode } from "../../lib/buildNodes";
 import { extractAgentResult } from "../../lib/extractAgentResult";
 import { buildRounds, type RoundClarification } from "../../lib/buildRounds";
 import { splitQuestions } from "../../lib/splitQuestions";
@@ -37,39 +35,6 @@ import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
 
 type Clarification = { q: string; a: string | null };
-
-function isSqlExecutionNode(node: ThreadNode): boolean {
-  return node.kind === "tool" && (node.title === "execute_sql" || node.title === "run_postgres_readonly");
-}
-
-function revertNodeIdsByRound(conversation: Conversation): Record<number, string> {
-  const nodes = buildNodes(conversation.timeline, conversation.title);
-  const out: Record<number, string> = {};
-  let roundIndex = -1;
-  let bucket: ThreadNode[] = [];
-
-  const flush = () => {
-    if (roundIndex < 0) return;
-    const answer = [...bucket].reverse().find((node) => node.kind === "answer");
-    const executed = [...bucket].reverse().find((node) => isSqlExecutionNode(node) && node.result !== undefined);
-    const fallback = [...bucket].reverse().find((node) => node.kind !== "question");
-    const target = answer ?? executed ?? fallback;
-    if (target) out[roundIndex] = target.id;
-  };
-
-  nodes.forEach((node) => {
-    if (node.kind === "question") {
-      flush();
-      roundIndex += 1;
-      bucket = [];
-    } else {
-      bucket.push(node);
-    }
-  });
-  flush();
-
-  return out;
-}
 
 function IconHint({
   label,
@@ -296,7 +261,6 @@ export function AgentResultPage(props: {
   onNewFlow: () => void;
   onOpen: (id: string) => void;
   onDeleteConversation: (id: string) => void;
-  onRevertConversation?: (id: string, nodeId: string) => void;
   onAnswer: (id: string, text: string) => void;
   onFollowUp: (database: string, query: string) => Promise<void>;
   onConfirmStartupSource: (source: DataSource) => void;
@@ -315,7 +279,6 @@ export function AgentResultPage(props: {
 
   // Transcript of every Q&A round so follow-ups append instead of overwriting.
   const rounds = useMemo(() => buildRounds(conv), [conv]);
-  const revertNodes = useMemo(() => revertNodeIdsByRound(conv), [conv]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followUpInputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -665,7 +628,6 @@ export function AgentResultPage(props: {
                   const isLast = i === rounds.length - 1;
                   const showProducts = !isLast || isDone;
                   const roundHasOutput = round.answerText || round.result || round.sql;
-                  const revertedToThisStep = isLast && conv.status === "stopped" && !roundHasOutput;
                   const roundVisualizationOpen =
                     visualizationInlineOpen && activeVisualizationRound?.index === round.index;
 
@@ -752,17 +714,6 @@ export function AgentResultPage(props: {
                                       <Sparkles className="h-4 w-4" />
                                     </button>
                                   </IconHint>
-                                  {props.onRevertConversation && revertNodes[round.index] && (
-                                    <IconHint label="Revert to previous step">
-                                      <button
-                                        onClick={() => props.onRevertConversation?.(conv.id, revertNodes[round.index])}
-                                        aria-label="Revert to previous step"
-                                        className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
-                                      >
-                                        <RotateCcw className="h-4 w-4" />
-                                      </button>
-                                    </IconHint>
-                                  )}
                                 </div>
 
                                 {openInsightRounds[round.index] && (
@@ -774,9 +725,7 @@ export function AgentResultPage(props: {
 
                           {!roundHasOutput && (
                             <section className="rounded-2xl border border-dashed border-line bg-card p-6 text-center text-[13px] text-muted">
-                              {revertedToThisStep
-                                ? "Reverted to this step. You can revise the question or continue from here."
-                                : "No result was produced. Open the details panel to see what happened."}
+                              No result was produced. Open the details panel to see what happened.
                             </section>
                           )}
                         </>

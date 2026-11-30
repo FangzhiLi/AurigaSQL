@@ -291,14 +291,6 @@ export function useChat(dispatch: Dispatch<Action>) {
     });
   }, []);
 
-  const revertConversationToNode = useCallback(
-    (taskId: string, nodeId: string) => {
-      cancel(taskId);
-      dispatch({ type: "REVERT_CONVERSATION_TO_NODE", id: taskId, nodeId });
-    },
-    [cancel, dispatch],
-  );
-
   return {
     startConversation,
     startLocalBranch,
@@ -309,6 +301,5 @@ export function useChat(dispatch: Dispatch<Action>) {
     subscribe,
     deleteConversation,
     clearConversations,
-    revertConversationToNode,
   };
 }
