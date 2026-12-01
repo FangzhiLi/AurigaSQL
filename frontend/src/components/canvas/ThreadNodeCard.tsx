@@ -33,7 +33,7 @@ import { cardLabel, toolActionLabel, toolGroupButtonLabel } from "./cardKind";
 import { isRunSqlTool, isSqlInputTool, isValidationTool } from "../../lib/toolLabels";
 import { cardCopyPayload, writeCopyPayload, type CopyableCard } from "../../lib/cardCopy";
 import { ToolResultView } from "./ToolPresentation";
-import { RevertPill, pillClass, pillRowStyle } from "./RevertPill";
+import { ActionPillRow, RevertPill, pillClass } from "./RevertPill";
 import type { RevertButtonState } from "../../lib/writeState";
 
 /** Real action nodes come from buildNodes; "working" (ghost while the agent
@@ -775,10 +775,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       />
 
       {selected && branchable && onCreateBranchDraft && (
-        <div
-          className={cn("absolute left-1/2 z-20 flex items-center", compact ? "gap-1.5" : "gap-2")}
-          style={pillRowStyle(actionGap ?? 50)}
-        >
+        <ActionPillRow gap={actionGap ?? 50} compact={compact}>
         <button
           type="button"
           onClick={(e) => {
@@ -793,7 +790,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           <span className="text-muted">F</span>
         </button>
         {revert && <RevertPill status={revert.status} onRevert={revert.onRevert} compact={compact} />}
-        </div>
+        </ActionPillRow>
       )}
 
       <div
@@ -906,7 +903,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
                 )}
               </div>
             )}
-            {isAnswer && <div className="mb-1"><WriteNote text={writeNote} /></div>}
+            {isAnswer && <WriteNote text={writeNote} />}
             {isAnswer && (
               <div className="mb-1 flex items-center gap-1">
                 <CardCopyButton card={tn} compact={compact} />

@@ -33,6 +33,12 @@ describe("proseOutsideFences", () => {
     expect(proseOutsideFences("```sql\nSELECT 1\n```\n\nI can't drop tables.  ")).toBe("I can't drop tables.");
     expect(proseOutsideFences("Sorry, no.\n```sql\nSELECT 1\n```")).toBe("Sorry, no.");
   });
+  it("handles upper-case fences, several fences and an unclosed fence", () => {
+    expect(proseOutsideFences("```SQL\nSELECT 1\n```\nNo can do.")).toBe("No can do.");
+    expect(proseOutsideFences("A.\n```sql\nSELECT 1\n```\nB.\n```sql\nSELECT 2\n```")).toBe("A.\n\nB.");
+    expect(proseOutsideFences("Sorry.\n```sql\nSELECT 1")).toBe("Sorry.");
+    expect(proseOutsideFences("```sql\nSELECT 1")).toBeNull();
+  });
   it("is null when only code is present", () => {
     expect(proseOutsideFences("```sql\nSELECT 1\n```")).toBeNull();
     expect(proseOutsideFences("  ")).toBeNull();

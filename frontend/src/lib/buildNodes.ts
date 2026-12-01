@@ -27,6 +27,7 @@ export type ThreadNode = {
   summary?: string;
   reasoning?: string;
   result?: string;
+  finalAnswer?: boolean; // agent_text: the text of the final_answer event (not intermediate narration)
   refId?: string; // write_confirm: the write id; revert_confirm: the revert id
 };
 
@@ -206,7 +207,7 @@ export function buildNodes(timeline: TimelineEvent[], title: string): ThreadNode
           });
         }
         if (e.text.trim()) {
-          drafts.push({ kind: "agent_text", body: e.text });
+          drafts.push({ kind: "agent_text", body: e.text, finalAnswer: true });
         }
         break;
       }

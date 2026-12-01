@@ -694,7 +694,7 @@ export function AgentResultPage(props: {
                             </section>
                           )} */}
 
-                          <WriteNote text={writeNoteFor(conv, i, round.answerText)} />
+                          <WriteNote text={writeNoteFor(conv, i, round.finalText)} />
                           <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
                           {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />

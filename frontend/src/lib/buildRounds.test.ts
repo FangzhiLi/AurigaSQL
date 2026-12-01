@@ -98,3 +98,14 @@ describe("buildRounds", () => {
     expect(rounds.map((r) => r.revertIds)).toEqual([["r1"], []]);
   });
 });
+
+describe("buildRounds finalText", () => {
+  it("is the final_answer text only, not other agent text", () => {
+    const r = buildRounds(conv([
+      { kind: "final", text: "narration" },
+      { kind: "final_answer", text: "Sorry, no.", sql: null, result: null },
+    ]))[0];
+    expect(r.finalText).toBe("Sorry, no.");
+    expect(buildRounds(conv([{ kind: "final", text: "narration" }]))[0].finalText).toBeNull();
+  });
+});

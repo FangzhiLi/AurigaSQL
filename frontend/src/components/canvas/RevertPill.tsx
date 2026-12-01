@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { RotateCcw } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { revertTooltip, type RevertButtonState } from "../../lib/writeState";
@@ -13,6 +14,18 @@ export function pillClass(compact?: boolean): string {
 /** Style of the pill row: its vertical centre sits in the middle of the gap below the card. */
 export function pillRowStyle(gap: number): { top: string; transform: string } {
   return { top: `calc(100% + ${gap / 2}px)`, transform: "translate(-50%, -50%)" };
+}
+
+/** The row holding the pills: sized to its content (w-max) so centring ignores the card width. */
+export function ActionPillRow({ gap, compact, children }: { gap: number; compact?: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={cn("absolute left-1/2 z-20 flex w-max items-center whitespace-nowrap", compact ? "gap-1.5" : "gap-2")}
+      style={pillRowStyle(gap)}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** "Revert R" pill under a selected card, styled like the Follow Up pill. */

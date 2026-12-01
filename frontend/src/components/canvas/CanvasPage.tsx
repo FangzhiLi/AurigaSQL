@@ -1100,7 +1100,7 @@ function CanvasInner(props: {
 
         let cursorY = baseY;
         let questionsSeen = 0;
-        const roundTexts = buildRounds(conv).map((round) => round.answerText);
+        const roundTexts = buildRounds(conv).map((round) => round.finalText);
         groups.forEach((group, gi) => {
           const lastGroup = gi === groups.length - 1;
           const tn = groupCardContent(group.nodes);

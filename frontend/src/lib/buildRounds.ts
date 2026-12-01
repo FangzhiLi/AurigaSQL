@@ -14,6 +14,7 @@ export type Round = {
   index: number;
   question: string;
   answerText: string | null;
+  finalText: string | null; // text of the final_answer event only; null when the round has none
   sql: string | null;
   result: string | null;
   clarifications: RoundClarification[];
@@ -57,6 +58,7 @@ function distil(question: string, index: number, nodes: ThreadNode[]): Round {
     index,
     question,
     answerText: lastText?.body ?? null,
+    finalText: lastWhere(nodes, (n) => n.kind === "agent_text" && n.finalAnswer === true)?.body ?? null,
     sql: sql && sql.trim() ? sql : null,
     result: result && result.trim() ? result : null,
     clarifications,
