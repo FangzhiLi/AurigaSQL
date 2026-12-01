@@ -13,17 +13,26 @@ export function pillClass(compact?: boolean): string {
 
 /** Style of the pill row: its vertical centre sits in the middle of the gap below the card. */
 export function pillRowStyle(gap: number): { top: string; transform: string } {
-  return { top: `calc(100% + ${gap / 2}px)`, transform: "translate(-50%, -50%)" };
+  return { top: `calc(100% + ${gap / 2}px)`, transform: "translateY(-50%)" };
 }
 
-/** The row holding the pills: sized to its content (w-max) so centring ignores the card width. */
-export function ActionPillRow({ gap, compact, children }: { gap: number; compact?: boolean; children: ReactNode }) {
+/** The row holding the pills. The connector line runs through the card's centre (left: 50%): with
+ *  both pills, Follow Up ends half a spacing left of it and Revert starts half a spacing right of it,
+ *  so the line passes through the middle between them; a lone Follow Up is centred on it. */
+export function ActionPillRow({
+  gap, compact, primary, secondary,
+}: { gap: number; compact?: boolean; primary: ReactNode; secondary?: ReactNode }) {
+  const half = compact ? 3 : 4; // half the spacing between the pills (6px compact, 8px)
+  const item = "absolute top-0 flex h-full w-max items-center whitespace-nowrap";
   return (
     <div
-      className={cn("absolute left-1/2 z-20 flex w-max items-center whitespace-nowrap", compact ? "gap-1.5" : "gap-2")}
+      className={cn("absolute left-1/2 z-20 w-0", compact ? "h-[22px]" : "h-[26px]")}
       style={pillRowStyle(gap)}
     >
-      {children}
+      <div className={item} style={{ transform: secondary ? `translateX(calc(-100% - ${half}px))` : "translateX(-50%)" }}>
+        {primary}
+      </div>
+      {secondary && <div className={item} style={{ transform: `translateX(${half}px)` }}>{secondary}</div>}
     </div>
   );
 }

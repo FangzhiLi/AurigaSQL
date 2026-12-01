@@ -775,7 +775,11 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       />
 
       {selected && branchable && onCreateBranchDraft && (
-        <ActionPillRow gap={actionGap ?? 50} compact={compact}>
+        <ActionPillRow
+          gap={actionGap ?? 50}
+          compact={compact}
+          secondary={revert ? <RevertPill status={revert.status} onRevert={revert.onRevert} compact={compact} /> : undefined}
+          primary={
         <button
           type="button"
           onClick={(e) => {
@@ -789,8 +793,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           Follow Up
           <span className="text-muted">F</span>
         </button>
-        {revert && <RevertPill status={revert.status} onRevert={revert.onRevert} compact={compact} />}
-        </ActionPillRow>
+          }
+        />
       )}
 
       <div
