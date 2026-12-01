@@ -415,6 +415,7 @@ export default function App() {
         onAnswer={chat.answerPending}
         onAnswerWrite={chat.answerWrite}
         onAnswerRevert={chat.answerRevert}
+        onRevertTurn={chat.revertTurn}
         onDismissRevert={(id) => dispatch({ type: "DISMISS_REVERT", id })}
         onFollowUp={(_database, query) =>
           Promise.resolve(
@@ -497,6 +498,7 @@ export default function App() {
         onAnswer={chat.answerPending}
         onAnswerWrite={chat.answerWrite}
         onAnswerRevert={chat.answerRevert}
+        onRevertTurn={chat.revertTurn}
         onDismissRevert={(id) => dispatch({ type: "DISMISS_REVERT", id })}
         onStop={stopConversation}
         onConfirmStartupSource={confirmSubmittedSource}

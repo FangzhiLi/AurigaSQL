@@ -31,6 +31,8 @@ import { cardLabel, toolActionLabel, toolGroupButtonLabel } from "./cardKind";
 import { isRunSqlTool, isSqlInputTool, isValidationTool } from "../../lib/toolLabels";
 import { cardCopyPayload, writeCopyPayload, type CopyableCard } from "../../lib/cardCopy";
 import { ToolResultView } from "./ToolPresentation";
+import { RevertPill } from "./RevertPill";
+import type { RevertButtonState } from "../../lib/writeState";
 
 /** Real action nodes come from buildNodes; "working" (ghost while the agent
  *  runs) and "error" are synthesized per-thread by CanvasPage — every action
@@ -61,6 +63,7 @@ export type CardData = {
   onBranch?: (prompt: string) => void | Promise<void>;
   onCreateToolBranchDraft?: (tool: ThreadNode) => void;
   onCreateBranchDraft?: () => void;
+  revert?: { status: RevertButtonState["status"]; onRevert: () => void };
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
   branchOrigin?: { label: string };
@@ -572,7 +575,7 @@ function ToolGroupCard(props: {
 }
 
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
-  const { tn, pulse, footer, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, branchOrigin, compact } = data;
+  const { tn, pulse, footer, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
   const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
   const [answerDraft, setAnswerDraft] = useState("");
@@ -767,6 +770,12 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       />
 
       {selected && branchable && onCreateBranchDraft && (
+        <div
+          className={cn(
+            "absolute left-1/2 z-20 flex -translate-x-1/2 items-center",
+            compact ? "top-[calc(100%+7px)] gap-1.5" : "top-[calc(100%+10px)] gap-2",
+          )}
+        >
         <button
           type="button"
           onClick={(e) => {
@@ -774,10 +783,10 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             onCreateBranchDraft();
           }}
           className={cn(
-            "nodrag nopan absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 border border-line bg-card/95 font-semibold text-ink shadow-[0_14px_34px_rgba(15,23,42,0.12)] transition hover:bg-card",
+            "nodrag nopan flex items-center gap-2 border border-line bg-card/95 font-semibold text-ink shadow-[0_14px_34px_rgba(15,23,42,0.12)] transition hover:bg-card",
             compact
-              ? "top-[calc(100%+7px)] rounded-[13px] px-2.5 py-1 text-[11px]"
-              : "top-[calc(100%+10px)] rounded-[15px] px-3 py-1.5 text-[13px]",
+              ? "rounded-[13px] px-2.5 py-1 text-[11px]"
+              : "rounded-[15px] px-3 py-1.5 text-[13px]",
           )}
           aria-label="Follow up from this card"
         >
@@ -785,6 +794,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           Follow Up
           <span className="text-muted">F</span>
         </button>
+        {revert && <RevertPill status={revert.status} onRevert={revert.onRevert} compact={compact} />}
+        </div>
       )}
 
       <div

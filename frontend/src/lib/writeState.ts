@@ -48,3 +48,13 @@ export function revertStateForTurn(conv: Conversation, turn: number): RevertButt
     writeIds: settled.filter((w) => w.status === "applied").map((w) => w.writeId),
   };
 }
+
+/** Tooltip for a Revert control in each state. */
+export function revertTooltip(status: RevertButtonState["status"]): string {
+  switch (status) {
+    case "none": return "No data changed in this round";
+    case "reverted": return "Already reverted";
+    case "waiting": return "Waiting for confirmation";
+    default: return "Revert this change";
+  }
+}

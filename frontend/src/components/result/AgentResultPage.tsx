@@ -33,30 +33,14 @@ import { ProcessTimeline, buildCheckpointGroups, buildCheckpoints, type Checkpoi
 import { RichText } from "./RichText";
 import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
+import { IconHint } from "./IconHint";
+import { RevertIcon } from "./RevertIcon";
+import { revertStateForTurn } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 
 type Clarification = { q: string; a: string | null };
-
-function IconHint({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="group relative">
-      {children}
-      <div className="pointer-events-none absolute right-0 top-[calc(100%+8px)] z-30 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-        <div className="whitespace-nowrap rounded-xl border border-line bg-card px-3 py-1.5 text-[12px] text-ink shadow-sm">
-          {label}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /** The open clarification. If the agent asked several questions in one turn,
  *  they become tabs — answer any subset, then submit the combined reply. */
@@ -268,6 +252,7 @@ export function AgentResultPage(props: {
   onAnswerWrite?: (id: string, writeId: string, decision: "apply" | "discard") => void | Promise<void>;
   onAnswerRevert?: (id: string, revertId: string, decision: "revert" | "cancel") => void | Promise<void>;
   onDismissRevert?: (id: string) => void;
+  onRevertTurn?: (id: string, turn: number) => void | Promise<void>;
   onFollowUp: (database: string, query: string) => Promise<void>;
   onConfirmStartupSource: (source: DataSource) => void;
   onStop: (id: string) => void;
@@ -295,6 +280,7 @@ export function AgentResultPage(props: {
   // show whatever partial products the agent produced before being aborted.
   const isDone = conv.status === "done" || conv.status === "stopped";
 
+  const [revertErrors, setRevertErrors] = useState<Record<number, string>>({});
   const [followUp, setFollowUp] = useState("");
   const [sending, setSending] = useState(false);
   const [processOpen, setProcessOpen] = useState(false);
@@ -744,6 +730,19 @@ export function AgentResultPage(props: {
                                       <Sparkles className="h-4 w-4" />
                                     </button>
                                   </IconHint>
+                                  <RevertIcon
+                                    status={revertStateForTurn(conv, round.index).status}
+                                    error={revertErrors[round.index]}
+                                    onRevert={() => {
+                                      setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));
+                                      Promise.resolve(props.onRevertTurn?.(conv.id, round.index)).catch((err) => {
+                                        setRevertErrors((prev) => ({
+                                          ...prev,
+                                          [round.index]: err instanceof Error ? err.message : "Could not revert this change.",
+                                        }));
+                                      });
+                                    }}
+                                  />
                                 </div>
 
                                 {openInsightRounds[round.index] && (

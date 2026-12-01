@@ -33,6 +33,8 @@ import { cardLabel } from "./cardKind";
 import { cn } from "../../lib/cn";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
+import { shouldTriggerRevertShortcut } from "./revertShortcut";
+import { revertStateForTurn } from "../../lib/writeState";
 import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
@@ -378,6 +380,7 @@ function CanvasInner(props: {
   onStart: (database: string, query: string, branchTarget?: BranchTarget | null, canvasTone?: CanvasToneId) => Promise<boolean | void>;
   onAnswerWrite?: (id: string, writeId: string, decision: "apply" | "discard") => void | Promise<void>;
   onAnswerRevert?: (id: string, revertId: string, decision: "revert" | "cancel") => void | Promise<void>;
+  onRevertTurn?: (id: string, turn: number) => void | Promise<void>;
   onDismissRevert?: (id: string) => void;
   onAnswer: (id: string, text: string) => void | Promise<void>;
   onStop: (id: string) => void;
@@ -414,6 +417,7 @@ function CanvasInner(props: {
 }) {
   const [nodes, setNodes] = useNodesState<CanvasNode>([]);
   const nodesRef = useRef<CanvasNode[]>([]);
+  const [revertError, setRevertError] = useState<string | null>(null);
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
   const baseCardPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const manualCardPositionIdsRef = useRef<Set<string>>(new Set());
@@ -523,6 +527,12 @@ function CanvasInner(props: {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented) return;
+      if (event.key.toLowerCase() === "r") {
+        if (!shouldTriggerRevertShortcut(event, selectedNode?.data)) return;
+        event.preventDefault();
+        selectedNode?.data.revert?.onRevert();
+        return;
+      }
       if (event.key.toLowerCase() !== "f") return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -1087,9 +1097,12 @@ function CanvasInner(props: {
         let threadCenterX = baseX + CARD_W / 2;
 
         let cursorY = baseY;
+        let questionsSeen = 0;
         groups.forEach((group, gi) => {
           const lastGroup = gi === groups.length - 1;
           const tn = groupCardContent(group.nodes);
+          if (tn.kind === "question") questionsSeen += 1;
+          const turn = Math.max(0, questionsSeen - 1);
           const id = `${conv.id}:${tn.id}`;
           const rowHeight = nodeHeights[id] ?? estimateHeight(tn);
           const rowX = cardPositionForCenter(tn, threadCenterX);
@@ -1157,6 +1170,17 @@ function CanvasInner(props: {
                             ? "auto"
                             : "manual",
                       })
+                  : undefined,
+              revert:
+                !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
+                  ? {
+                      status: revertStateForTurn(conv, turn).status,
+                      onRevert: () => {
+                        Promise.resolve(props.onRevertTurn?.(conv.id, turn)).catch((err) => {
+                          setRevertError(err instanceof Error ? err.message : "Could not revert this change.");
+                        });
+                      },
+                    }
                   : undefined,
               onCreateToolBranchDraft:
                 !conv.provisional && tn.kind === "tool_group"
@@ -1560,6 +1584,16 @@ function CanvasInner(props: {
                     />
                   )}
                 </div>
+              </div>
+            )}
+
+            {revertError && (
+              <div
+                role="alert"
+                onClick={() => setRevertError(null)}
+                className="absolute left-1/2 top-4 z-30 -translate-x-1/2 cursor-pointer rounded-xl border border-line bg-card px-3 py-1.5 text-[12px] text-red-600 shadow-sm"
+              >
+                {revertError}
               </div>
             )}
 
