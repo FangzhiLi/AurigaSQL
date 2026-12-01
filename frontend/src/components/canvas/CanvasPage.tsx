@@ -7,7 +7,6 @@ import {
   ReactFlowProvider,
   applyNodeChanges,
   getViewportForBounds,
-  useNodesInitialized,
   useNodesState,
   useReactFlow,
   useUpdateNodeInternals,
@@ -38,6 +37,7 @@ import type { BranchTarget } from "./CanvasComposer";
 import type { CanvasToneId } from "../../lib/canvasTones";
 import { conversationWorkId } from "../../lib/conversationHistory";
 import { resolveCanvasRowY } from "../../lib/canvasLayout";
+import { panToReveal, visibleCanvasRect } from "../../lib/canvasCamera";
 import { dataSourceGroupLabel } from "../../lib/dataSourceGroups";
 import { nodesMissingHandles } from "../../lib/nodesMissingHandles";
 
@@ -64,10 +64,10 @@ const TOOL_GROUP_BUTTON_W = 320;
 const TOOL_GROUP_CARD_W = 704;
 const TOOL_GROUP_ITEM_H = 44;
 const TOOL_GROUP_ITEM_GAP = 8;
-const DEFAULT_THREAD_FOCUS = { padding: 0.38, maxZoom: 0.9, upperBias: 0 };
 const THREAD_FOCUS = { padding: 0.3, maxZoom: 1, upperBias: 0 };
-const NODE_FOCUS = { padding: 0.48, maxZoom: 1, upperBias: 0.18 };
-const DEFAULT_FIT_VIEW = { padding: DEFAULT_THREAD_FOCUS.padding, maxZoom: DEFAULT_THREAD_FOCUS.maxZoom };
+// Fit shows everything; it never zooms past 100%, so a lone composer stays its normal size.
+const FIT_ALL = { padding: 0.2, maxZoom: 1, upperBias: 0 };
+const REVEAL_DURATION = 240;
 
 type CanvasNode = CardNode | FloatingDraftNodeT;
 type LeftPanel = "threads" | "schema" | "data" | null;
@@ -400,11 +400,9 @@ function CanvasInner(props: {
   const [nodes, setNodes] = useNodesState<CanvasNode>([]);
   const nodesRef = useRef<CanvasNode[]>([]);
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
-  const baseCardPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const manualCardPositionIdsRef = useRef<Set<string>>(new Set());
   const rf = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
-  const nodesInitialized = useNodesInitialized();
   const { zoom } = useViewport();
   const [leftPanel, setLeftPanel] = useState<LeftPanel>(null);
   const [leftPanelLeft, setLeftPanelLeft] = useState(LEFT_PANEL_BASE_X);
@@ -422,8 +420,14 @@ function CanvasInner(props: {
   const [detailOpen, setDetailOpen] = useState(false);
   const [canvasHint, setCanvasHint] = useState<string | null>(null);
   const seededEmptyDraftRef = useRef(false);
-  const lastActiveFocusRef = useRef<string | null>(null);
-  const centeredInitialDraftRef = useRef<string | null>(null);
+  // Camera policy: the view moves only on entry, on Fit, when the user picks a
+  // thread, or to reveal content the user just asked for (pan only, no zoom).
+  const fittedEntryKeyRef = useRef<string | null>(null);
+  // While set, the camera keeps the newest card of the active conversation in
+  // view. A question or answer the user sends turns it on; any pan or zoom by
+  // the user, a click on another thread, or the run finishing turns it off.
+  const followActiveRef = useRef(false);
+  const revealNodeIdRef = useRef<string | null>(null);
   const canvasHostRef = useRef<HTMLElement | null>(null);
 
   const threadNodes = useCallback((conv: Conversation): CardContent[] => {
@@ -567,7 +571,9 @@ function CanvasInner(props: {
         return false;
       }
       setCanvasHint(null);
+      followActiveRef.current = true;
       const started = await props.onStart(props.canvasDb, query, branchTarget ?? null, canvasTone);
+      if (started === false) followActiveRef.current = false;
       return started !== false;
     },
     [hasStartableDataSource, props.canvasDb, props.onStart, showConnectDataHint],
@@ -659,6 +665,7 @@ function CanvasInner(props: {
   }
 
   function addFloatingDraft() {
+    stopFollowing();
     const pos = getFloatingDraftPosition();
     setFloatingDrafts((current) => [
       ...current,
@@ -729,6 +736,8 @@ function CanvasInner(props: {
         { id: draftId, x, y, parentCanvasNodeId, sourceHandle, target },
       ]);
       setSelectedBranchDraftId(draftId);
+      followActiveRef.current = false;
+      revealNodeIdRef.current = draftId;
       setNodes((current) => current.map((node) => ({ ...node, selected: node.id === draftId })));
     },
     [nodeHeights, setNodes],
@@ -899,6 +908,16 @@ function CanvasInner(props: {
     [collectFollowerCardIds, setNodes],
   );
 
+  const visibleRect = useCallback(() => {
+    const host = canvasHostRef.current;
+    // Layout size, not getBoundingClientRect: the entrance animation scales the host.
+    return visibleCanvasRect(
+      { width: host?.clientWidth || window.innerWidth, height: host?.clientHeight || window.innerHeight },
+      { left: leftChromeWidth, right: rightChromeWidth },
+      Boolean(props.embedded),
+    );
+  }, [leftChromeWidth, props.embedded, rightChromeWidth]);
+
   const focusCanvasNodes = useCallback(
     (ids: string[], opts?: { padding?: number; minZoom?: number; maxZoom?: number; duration?: number; upperBias?: number }) => {
       if (ids.length === 0) return;
@@ -907,26 +926,18 @@ function CanvasInner(props: {
         return;
       }
 
-      const sidebarSpace = leftChromeWidth;
-      const hostRect = canvasHostRef.current?.getBoundingClientRect();
-      const viewportWidth = hostRect?.width ?? window.innerWidth;
-      const viewportHeight = hostRect?.height ?? window.innerHeight;
-      const chromePaddingX = props.embedded ? 88 : 120;
-      const chromePaddingY = props.embedded ? 88 : 120;
-      const visibleWidth = Math.max(360, viewportWidth - sidebarSpace - rightChromeWidth - chromePaddingX);
-      const visibleHeight = Math.max(260, viewportHeight - chromePaddingY);
+      const visible = visibleRect();
       const viewport = getViewportForBounds(
         bounds,
-        visibleWidth,
-        visibleHeight,
+        visible.width,
+        visible.height,
         opts?.minZoom ?? 0.2,
         opts?.maxZoom ?? 1.2,
         opts?.padding ?? 0.2,
       );
-      const visibleLeftScreen = sidebarSpace + chromePaddingX / 2;
-      const desiredX = viewport.x + visibleLeftScreen;
+      const desiredX = viewport.x + visible.x;
       const minTopInset = props.embedded ? 24 : 40;
-      const desiredY = viewport.y + chromePaddingY / 2 - visibleHeight * (opts?.upperBias ?? (props.embedded ? 0 : 0.18));
+      const desiredY = viewport.y + visible.y - visible.height * (opts?.upperBias ?? (props.embedded ? 0 : 0.18));
       const topScreenY = bounds.y * viewport.zoom + desiredY;
       const clampedY = topScreenY < minTopInset ? desiredY + (minTopInset - topScreenY) : desiredY;
 
@@ -939,37 +950,34 @@ function CanvasInner(props: {
         { duration: opts?.duration ?? 400 },
       );
     },
-    [leftChromeWidth, props.embedded, rf, rightChromeWidth],
+    [props.embedded, rf, visibleRect],
   );
 
-  const focusedCanvasThreadId = focusThreadId ?? props.activeId ?? null;
-  // Center the initial composer after React Flow has measured its actual size.
-  useEffect(() => {
-    const initialDraft = floatingDrafts.find((draft) => draft.id.startsWith("draft-thread:initial:"));
-    if (focusedCanvasThreadId || !nodesInitialized || !initialDraft || centeredInitialDraftRef.current === initialDraft.id) return;
-    const frame = requestAnimationFrame(() => {
-      centeredInitialDraftRef.current = initialDraft.id;
-      focusCanvasNodes([initialDraft.id], { maxZoom: 1, upperBias: 0, duration: 0 });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [floatingDrafts, focusedCanvasThreadId, focusCanvasNodes, nodesInitialized]);
+  const fitAllView = useCallback(
+    (duration: number) => {
+      const ids = rf.getNodes().filter((node) => !node.hidden).map((node) => node.id);
+      focusCanvasNodes(ids, { ...FIT_ALL, duration });
+    },
+    [focusCanvasNodes, rf],
+  );
 
-  const focusedThreadNodeIds = useMemo(
-    () =>
-      focusedCanvasThreadId
-        ? nodes.filter((n) => n.id.startsWith(`${focusedCanvasThreadId}:`) && n.type === "card").map((n) => n.id)
-        : [],
-    [focusedCanvasThreadId, nodes],
+  // Pans (never zooms) the least needed to show the nodes. Returns false while
+  // they are not measured yet, so the caller can try again on the next change.
+  const revealNodes = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return false;
+      const bounds = rf.getNodesBounds(ids);
+      if (!(bounds.width > 0 && bounds.height > 0)) return false;
+      const next = panToReveal(rf.getViewport(), bounds, visibleRect());
+      if (next) void rf.setViewport(next, { duration: REVEAL_DURATION });
+      return true;
+    },
+    [rf, visibleRect],
   );
-  const focusedThreadSignature = useMemo(
-    () => focusedThreadNodeIds.map((id) => `${id}:${nodeHeights[id] ?? "pending"}`).join("|"),
-    [focusedThreadNodeIds, nodeHeights],
-  );
-  const focusedThreadPosition = focusedCanvasThreadId ? floatingThreadPositions[focusedCanvasThreadId] : undefined;
-  const allCardNodeIds = useMemo(
-    () => nodes.filter((n) => n.type === "card").map((n) => n.id),
-    [nodes],
-  );
+
+  const stopFollowing = useCallback(() => {
+    followActiveRef.current = false;
+  }, []);
 
   const onCardHeightChange = useCallback((id: string, height: number) => {
     if (!Number.isFinite(height) || height <= 0) return;
@@ -983,7 +991,6 @@ function CanvasInner(props: {
     setNodes((current) => {
       const byId = new Map(current.map((n) => [n.id, n]));
       const out: CanvasNode[] = [];
-      const autoCardPositions = new Map<string, { x: number; y: number }>();
 
       floatingDrafts.forEach((draft) => {
         out.push({
@@ -1113,7 +1120,6 @@ function CanvasInner(props: {
             x: cardPositionForCenter(tn, threadCenterX),
             y: rowY,
           };
-          autoCardPositions.set(id, computedPosition);
           const manuallyPositioned = manualCardPositionIdsRef.current.has(id);
           const position = manuallyPositioned && existing ? existing.position : computedPosition;
           const node: CardNode = {
@@ -1155,7 +1161,10 @@ function CanvasInner(props: {
                   : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined
-                  ? (text) => props.onAnswer(conv.id, text)
+                  ? (text) => {
+                      followActiveRef.current = true;
+                      return props.onAnswer(conv.id, text);
+                    }
                   : undefined,
               onInspectTool:
                 tn.kind === "tool_group"
@@ -1176,10 +1185,6 @@ function CanvasInner(props: {
           cursorY = position.y + rowHeight + rowGapY;
         });
       });
-
-      baseCardPositionsRef.current = new Map(
-        [...autoCardPositions.entries()].map(([id, position]) => [id, { ...position }]),
-      );
 
       return out;
     });
@@ -1255,23 +1260,87 @@ function CanvasInner(props: {
     return es;
   }, [allConversationById, branchDrafts, ordered, threadNodes]);
 
+  // Entry: fit everything once per canvas, after every node has been measured
+  // and laid out at its real height. Nothing else refits automatically.
+  const entryKey = focusedConversation ? canvasWorkKey(allConversationById, focusedConversation) : "empty";
+  const contentReady =
+    nodes.length > 0 &&
+    nodes.every(
+      (node) =>
+        Boolean(node.measured?.width && node.measured?.height) &&
+        (node.type !== "card" || nodeHeights[node.id] !== undefined),
+    );
   useEffect(() => {
-    if (!focusedCanvasThreadId || !nodesInitialized || focusedThreadNodeIds.length === 0) return;
-    const activeFocusKey = `${focusedCanvasThreadId}:${focusedThreadSignature}:${focusedThreadPosition?.x}:${focusedThreadPosition?.y}:${leftChromeWidth}:${rightChromeWidth}`;
-    if (lastActiveFocusRef.current === activeFocusKey) return;
-    // Controlled node positions are synchronized to React Flow after render.
-    // Fit only after that commit, including the draft's final spawn position.
+    if (!contentReady || fittedEntryKeyRef.current === entryKey) return;
+    // Two frames: positions settle after the last height lands, then React Flow syncs them.
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        fittedEntryKeyRef.current = entryKey;
+        fitAllView(0);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [contentReady, entryKey, fitAllView]);
+
+  // Starting the first question remounts the canvas, which drops the ref.
+  useEffect(() => {
+    if (activeConv && isRunningConversation(activeConv)) followActiveRef.current = true;
+    // Mount only: later runs turn following on where the user submits.
+  }, []);
+
+  // Follow: keep the newest card of the conversation the user just asked in view.
+  const followedConversationId = props.activeId ?? focusThreadId;
+  useEffect(() => {
+    if (!followActiveRef.current || fittedEntryKeyRef.current !== entryKey || !followedConversationId) return;
+    const conv = conversationById.get(followedConversationId);
+    if (!conv) return;
+    const cards = nodes.filter((node) => node.type === "card" && node.id.startsWith(`${conv.id}:`));
+    if (cards.length === 0) return;
+    const newest = cards.reduce((last, node) => (node.position.y > last.position.y ? node : last));
+    const finished = !isRunningConversation(conv) && nodeHeights[newest.id] !== undefined;
     const frame = requestAnimationFrame(() => {
-      lastActiveFocusRef.current = activeFocusKey;
-      focusCanvasNodes(focusedThreadNodeIds, { ...THREAD_FOCUS, duration: 420 });
+      if (!followActiveRef.current) return;
+      if (revealNodes([newest.id]) && finished) followActiveRef.current = false;
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusCanvasNodes, focusedCanvasThreadId, focusedThreadNodeIds, focusedThreadSignature, focusedThreadPosition, leftChromeWidth, nodesInitialized, rightChromeWidth]);
+  }, [conversationById, entryKey, followedConversationId, nodeHeights, nodes, revealNodes]);
+
+  // A side panel that opens over the selected card slides the canvas, not the zoom.
+  const chromeWidthsRef = useRef({ left: leftChromeWidth, right: rightChromeWidth });
+  const selectedNodeId = selectedNode?.id ?? null;
+  useEffect(() => {
+    const previous = chromeWidthsRef.current;
+    chromeWidthsRef.current = { left: leftChromeWidth, right: rightChromeWidth };
+    const grew = leftChromeWidth > previous.left || rightChromeWidth > previous.right;
+    if (!grew || !selectedNodeId) return;
+    const frame = requestAnimationFrame(() => revealNodes([selectedNodeId]));
+    return () => cancelAnimationFrame(frame);
+  }, [leftChromeWidth, revealNodes, rightChromeWidth, selectedNodeId]);
+
+  // Reveal a follow-up draft the user just opened, if it landed off screen.
+  useEffect(() => {
+    const id = revealNodeIdRef.current;
+    if (!id) return;
+    if (!nodes.some((node) => node.id === id)) {
+      if (!branchDrafts.some((draft) => draft.id === id)) revealNodeIdRef.current = null;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      if (revealNodeIdRef.current === id && revealNodes([id])) revealNodeIdRef.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [branchDrafts, nodes, revealNodes]);
 
   const onNodeClick: NodeMouseHandler<CanvasNode> = (_, node) => {
     if (node.type !== "card") return;
-    props.onSelectConversation(node.id.split(":")[0]);
-    setFocusThreadId(node.id.split(":")[0]);
+    const threadId = node.id.split(":")[0];
+    if (threadId !== followedConversationId) stopFollowing();
+    props.onSelectConversation(threadId);
+    setFocusThreadId(threadId);
     setInspectedTool(null);
     setDetailOpen((open) => open && opensInspector(node.data.tn));
     setNodes((current) => current.map((item) => ({ ...item, selected: item.id === node.id })));
@@ -1279,14 +1348,17 @@ function CanvasInner(props: {
 
   const onNodeDoubleClick: NodeMouseHandler<CanvasNode> = (_, node) => {
     if (node.type !== "card") return;
-    props.onSelectConversation(node.id.split(":")[0]);
-    setFocusThreadId(node.id.split(":")[0]);
+    const threadId = node.id.split(":")[0];
+    if (threadId !== followedConversationId) stopFollowing();
+    props.onSelectConversation(threadId);
+    setFocusThreadId(threadId);
     setInspectedTool(null);
     setDetailOpen(opensInspector(node.data.tn));
     setNodes((current) => current.map((item) => ({ ...item, selected: item.id === node.id })));
   };
 
   function focusThread(id: string) {
+    stopFollowing();
     props.onSelectConversation(id);
     setFocusThreadId(id);
     setLeftPanel(null);
@@ -1294,44 +1366,9 @@ function CanvasInner(props: {
     focusCanvasNodes(ids, { ...THREAD_FOCUS, duration: 400 });
   }
 
-  function resetThreadLayout() {
-    const basePositions = baseCardPositionsRef.current;
-    if (basePositions.size === 0) return;
-
-    manualCardPositionIdsRef.current.clear();
-    setNodes((current) =>
-      current.map((node) => {
-        if (!isCardNode(node)) return node;
-        const base = basePositions.get(node.id);
-        if (!base) return node;
-        return {
-          ...node,
-          position: { ...base },
-        };
-      }),
-    );
-
-    requestAnimationFrame(() => {
-      const fitOpts = props.embedded
-        ? { padding: 0.22, minZoom: 0.6, maxZoom: 0.9, upperBias: 0, duration: 320 }
-        : { ...THREAD_FOCUS, duration: 320 };
-      if (focusedThreadNodeIds.length > 0) {
-        focusCanvasNodes(focusedThreadNodeIds, fitOpts);
-      } else if (allCardNodeIds.length > 0) {
-        void rf.fitView({ nodes: allCardNodeIds.map((id) => ({ id })), duration: 320, ...DEFAULT_FIT_VIEW });
-      } else {
-        void rf.fitView({ duration: 320, ...DEFAULT_FIT_VIEW });
-      }
-    });
-  }
-
-  function focusNode(canvasId: string) {
-    props.onSelectConversation(canvasId.split(":")[0]);
-    setFocusThreadId(canvasId.split(":")[0]);
-    setInspectedTool(null);
-    setDetailOpen(true);
-    setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === canvasId })));
-    focusCanvasNodes([canvasId], { ...NODE_FOCUS, duration: 400 });
+  function fitCanvasView() {
+    stopFollowing();
+    fitAllView(320);
   }
 
   function toggleLeftPanel(panel: Exclude<LeftPanel, null>) {
@@ -1545,6 +1582,10 @@ function CanvasInner(props: {
               onNodesChange={onNodesChange}
               onNodeClick={onNodeClick}
               onNodeDoubleClick={onNodeDoubleClick}
+              // A user pan or zoom carries an input event; our own camera moves do not.
+              onMoveStart={(event) => {
+                if (event) stopFollowing();
+              }}
               minZoom={0.2}
               maxZoom={2}
               panOnScroll
@@ -1656,7 +1697,7 @@ function CanvasInner(props: {
                   type="button"
                   aria-label="Fit view"
                   title="Fit view"
-                  onClick={resetThreadLayout}
+                  onClick={fitCanvasView}
                   className={toolbarIconButton(props.embedded)}
                 >
                   <Scan className={props.embedded ? "h-3.5 w-3.5" : "h-4 w-4"} />
@@ -1664,7 +1705,10 @@ function CanvasInner(props: {
                 <CanvasZoomControl
                   percent={zoomPercent}
                   embedded={props.embedded}
-                  onChange={(percent) => void rf.zoomTo(percent / 100, { duration: 180 })}
+                  onChange={(percent) => {
+                    stopFollowing();
+                    void rf.zoomTo(percent / 100, { duration: 180 });
+                  }}
                 />
                 <button
                   type="button"
