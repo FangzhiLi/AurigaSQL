@@ -33,7 +33,7 @@ def _table_name(table: exp.Table) -> str:
 
 def parse_write_statement(sql: str, dialect: Dialect) -> WriteStatement:
     try:
-        parsed = [e for e in sqlglot.parse(sql, read=dialect) if e is not None]
+        parsed = [e for e in sqlglot.parse(sql, read=dialect) if e is not None and not isinstance(e, exp.Semicolon)]
     except SqlglotError as exc:
         raise WriteRejected(f"Could not parse the statement: {exc}") from exc
 
@@ -45,6 +45,13 @@ def parse_write_statement(sql: str, dialect: Dialect) -> WriteStatement:
     if kind is None:
         raise WriteRejected("Only INSERT, UPDATE and DELETE statements are allowed.")
 
+    if any(t.args.get("db") or t.args.get("catalog") for t in stmt.find_all(exp.Table)):
+        raise WriteRejected("Schema-qualified table names are not allowed; use the bare table name.")
+    if kind == "insert" and (stmt.args.get("conflict") or stmt.args.get("alternative")):
+        raise WriteRejected(
+            "Upserts (ON CONFLICT, INSERT OR REPLACE/IGNORE) are not allowed; use a plain INSERT."
+        )
+
     tables = {_table_name(t) for t in stmt.find_all(exp.Table)}
     target = stmt.this.this if isinstance(stmt.this, exp.Schema) else stmt.this
     if not isinstance(target, exp.Table):
@@ -55,7 +62,10 @@ def parse_write_statement(sql: str, dialect: Dialect) -> WriteStatement:
 
     if kind == "update":
         columns = tuple(
-            e.this.name for e in stmt.expressions if isinstance(e, exp.EQ)
+            col.name
+            for e in stmt.expressions
+            if isinstance(e, exp.EQ)
+            for col in (e.this.expressions if isinstance(e.this, exp.Tuple) else [e.this])
         )
     elif kind == "insert" and isinstance(stmt.this, exp.Schema):
         columns = tuple(c.name for c in stmt.this.expressions)

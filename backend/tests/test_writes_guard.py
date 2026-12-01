@@ -37,6 +37,33 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(WriteRejected, msg=sql):
                 parse_write_statement(sql, "postgres")
 
+    def test_tuple_form_update_lists_each_column(self):
+        got = parse_write_statement("UPDATE orders SET (a,b)=(1,2) WHERE id=1", "postgres")
+        self.assertEqual(got.set_columns, ("a", "b"))
+
+    def test_rejects_qualified_tables(self):
+        for sql in ["UPDATE other.orders SET a=1", "DELETE FROM main.orders WHERE id=1",
+                    "INSERT INTO s.orders (a) VALUES (1)"]:
+            with self.assertRaises(WriteRejected, msg=sql):
+                parse_write_statement(sql, "postgres")
+
+    def test_trailing_semicolon_and_comment_is_one_statement(self):
+        for sql in ["UPDATE orders SET a=1; -- done", "UPDATE orders SET a=1;;", "UPDATE orders SET a=1; /* x */"]:
+            self.assertEqual(parse_write_statement(sql, "postgres").kind, "update", sql)
+
+    def test_rejects_upserts(self):
+        cases = [
+            ("INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING", "postgres"),
+            ("INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a=2", "postgres"),
+            ("INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING", "sqlite"),
+            ("INSERT OR REPLACE INTO t (a) VALUES (1)", "sqlite"),
+            ("INSERT OR IGNORE INTO t (a) VALUES (1)", "sqlite"),
+            ("REPLACE INTO t (a) VALUES (1)", "sqlite"),
+        ]
+        for sql, dialect in cases:
+            with self.assertRaises(WriteRejected, msg=sql):
+                parse_write_statement(sql, dialect)
+
 
 if __name__ == "__main__":
     unittest.main()
