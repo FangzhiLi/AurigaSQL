@@ -29,7 +29,7 @@ import { DialectIcon, dialectLabel } from "../home/DialectIcon";
 import { buildNodes } from "../../lib/buildNodes";
 import { confirmNodesFor } from "../../lib/confirmNodes";
 import { buildRounds } from "../../lib/buildRounds";
-import { writeNoteFor } from "../../lib/writeNotes";
+import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 import type { ThreadNode } from "../../lib/buildNodes";
 import { cardLabel } from "./cardKind";
 import { cn } from "../../lib/cn";
@@ -1209,6 +1209,7 @@ function CanvasInner(props: {
                     }
                   : undefined,
               actionGap: rowGapY,
+              hideResult: tn.kind === "answer" ? hideResultFor(conv, turn, roundTexts[turn]) : undefined,
               writeNote: tn.kind === "answer" ? writeNoteFor(conv, turn, roundTexts[turn]) : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined

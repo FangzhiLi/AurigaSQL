@@ -21,14 +21,22 @@ export function proseOutsideFences(text: string | null | undefined): string | nu
   return prose || null;
 }
 
+function hasLiveWrite(conv: Conversation, turn: number): boolean {
+  return Object.values(conv.writes ?? {}).some(
+    (w) => w.turn === turn && (w.status === "applied" || w.status === "reverted" || w.status === "pending"),
+  );
+}
+
+/** True when the round shows only its note: there is a note and no write of the turn is live. */
+export function hideResultFor(conv: Conversation, turn: number, finalText: string | null | undefined): boolean {
+  return writeNoteFor(conv, turn, finalText) !== null && !hasLiveWrite(conv, turn);
+}
+
 /** The muted line shown above a round's result when a write was refused, or the agent explained itself. */
 export function writeNoteFor(conv: Conversation, turn: number, answerText: string | null | undefined): string | null {
   const rejection = conv.writeRejections?.[turn];
   if (rejection) {
-    const wrote = Object.values(conv.writes ?? {}).some(
-      (w) => w.turn === turn && (w.status === "applied" || w.status === "reverted" || w.status === "pending"),
-    );
-    if (wrote) return null;
+    if (hasLiveWrite(conv, turn)) return null;
     const note = rejectionNote(rejection);
     if (note) return note;
   }

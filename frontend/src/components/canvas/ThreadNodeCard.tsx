@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { WriteNote } from "../result/WriteNote";
+import { WriteNote, WriteNoteGate } from "../result/WriteNote";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
   ArrowUp,
@@ -68,6 +68,7 @@ export type CardData = {
   onCreateBranchDraft?: () => void;
   revert?: { status: RevertButtonState["status"]; onRevert: () => void };
   actionGap?: number; // vertical gap to the next card; the action pills centre in it
+  hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
   writeNote?: string | null; // why nothing changed (answer cards only), shown at the top of the card
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
@@ -580,7 +581,7 @@ function ToolGroupCard(props: {
 }
 
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
-  const { tn, pulse, footer, writeNote, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
+  const { tn, pulse, footer, writeNote, hideResult, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
   const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
   const [answerDraft, setAnswerDraft] = useState("");
@@ -924,7 +925,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             )}
 
             {isAnswer ? (
-              <FinalAnswerPreview result={result} />
+              <WriteNoteGate hide={!!hideResult}><FinalAnswerPreview result={result} /></WriteNoteGate>
             ) : (
               result !== undefined && <ResultBlock result={result} />
             )}

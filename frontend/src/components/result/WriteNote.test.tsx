@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WriteNote } from "./WriteNote";
+import { WriteNote, WriteNoteGate } from "./WriteNote";
 
 describe("WriteNote", () => {
   it("renders the text as muted plain text", () => {
@@ -13,5 +13,19 @@ describe("WriteNote", () => {
   });
   it("renders nothing without text", () => {
     expect(renderToStaticMarkup(<WriteNote text={null} />)).toBe("");
+  });
+});
+
+describe("WriteNoteGate", () => {
+  const round = (hide: boolean) => renderToStaticMarkup(
+    <div><WriteNote text="No change made." /><WriteNoteGate hide={hide}><table>rows</table></WriteNoteGate></div>,
+  );
+  it("shows only the note for a note-only round", () => {
+    const html = round(true);
+    expect(html).toContain("No change made.");
+    expect(html).not.toContain("<table>");
+  });
+  it("keeps the result for a normal round or one with an applied write", () => {
+    expect(round(false)).toContain("<table>rows</table>");
   });
 });

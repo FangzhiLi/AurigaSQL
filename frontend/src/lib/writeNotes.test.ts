@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proseOutsideFences, rejectionNote, writeNoteFor } from "./writeNotes";
+import { hideResultFor, proseOutsideFences, rejectionNote, writeNoteFor } from "./writeNotes";
 import type { Conversation } from "../state/types";
 import type { DataSource } from "../api/bff";
 
@@ -76,5 +76,30 @@ describe("writeNoteFor", () => {
 
   it("copes with conversations saved before writeRejections existed", () => {
     expect(writeNoteFor(conv({ writeRejections: undefined }), 0, null)).toBeNull();
+  });
+});
+
+describe("hideResultFor", () => {
+  const rej = { 0: { category: "no_rows" as const, rows: null, limit: null } };
+  const prose = "I can't drop tables.";
+
+  it("hides for a rejection or test_write prose with no live write", () => {
+    expect(hideResultFor(conv({ writeRejections: rej }), 0, null)).toBe(true);
+    expect(hideResultFor(conv({ writeRejections: rej, writes: { w1: write("discarded") } }), 0, null)).toBe(true);
+    expect(hideResultFor(conv(), 0, prose)).toBe(true);
+  });
+
+  it("shows the result when a write of the turn is applied, reverted or pending", () => {
+    for (const status of ["applied", "reverted", "pending"] as const) {
+      expect(hideResultFor(conv({ writeRejections: rej, writes: { w1: write(status) } }), 0, prose)).toBe(false);
+      expect(hideResultFor(conv({ writes: { w1: write(status) } }), 0, prose)).toBe(false);
+    }
+  });
+
+  it("shows the result for rounds without a note", () => {
+    expect(hideResultFor(conv(), 0, null)).toBe(false);
+    expect(hideResultFor(conv(), 0, "```sql\nSELECT 1\n```")).toBe(false);
+    expect(hideResultFor(conv({}, "demo"), 0, prose)).toBe(false);
+    expect(hideResultFor(conv({ writeRejections: rej }), 1, null)).toBe(false);
   });
 });
