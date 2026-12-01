@@ -2,8 +2,7 @@
 // (reusable_saved_key in backend/shared/llm_profile_store.py); these helpers let the form say so first.
 // Ollama has its own address rules in ollama.ts.
 
-export const REENTER_KEY_MESSAGE =
-  "The endpoint changed, so enter the API key again. A saved key is only sent to the endpoint it was saved for.";
+export const REENTER_KEY_MESSAGE = "Enter your API key for the new endpoint.";
 
 /**
  * The same comparison key as the backend's _address_key for non-Ollama providers. They agree on ASCII; exotic
@@ -21,7 +20,7 @@ export function apiKeyPlaceholder(args: { hasSavedKey: boolean; savedApiBase?: s
   if (!args.hasSavedKey) return "Paste API key";
   return savedKeyApplies(args.savedApiBase, args.apiBase)
     ? "Saved — leave blank to keep it"
-    : "Enter the key again for this address";
+    : "Enter API key";
 }
 
 /** Why Connect can't go ahead yet, or null. Only a required key saved for another endpoint stops it. */
@@ -36,14 +35,21 @@ export function keyNeededBeforeConnect(args: {
   return savedKeyApplies(args.savedApiBase, args.apiBase) ? null : REENTER_KEY_MESSAGE;
 }
 
-export const SAVED_KEY_NOT_SENT_NOTE =
-  "The saved key isn't sent to a new endpoint. If this endpoint needs a key, enter it above.";
+export const NEW_ENDPOINT_NEEDS_KEY_MESSAGE = "This endpoint needs an API key. Enter it above.";
 
-/** A failed test at a new endpoint went out without the saved key; say so, or the error reads as a bad key. */
-export function withSavedKeyNote(
-  message: string,
+// The backend's wording for a rejected key (friendly_llm_error in backend/shared/llm_compat.py).
+const KEY_REJECTED = / rejected the API key\./;
+
+/**
+ * The error to show for a failed connection test. A new endpoint that rejected a test sent without the saved key
+ * just needs a key; "rejected the API key" would read as if the user's key were wrong. Other failures pass through.
+ */
+export function newEndpointError(
+  failure: string,
+  backendMessage: string,
   args: { hasSavedKey: boolean; savedApiBase?: string; apiBase: string; typedKey: string },
 ): string {
-  if (args.typedKey.trim() || !args.hasSavedKey || savedKeyApplies(args.savedApiBase, args.apiBase)) return message;
-  return `${message} ${SAVED_KEY_NOT_SENT_NOTE}`;
+  const sentWithoutSavedKey =
+    !args.typedKey.trim() && args.hasSavedKey && !savedKeyApplies(args.savedApiBase, args.apiBase);
+  return sentWithoutSavedKey && KEY_REJECTED.test(backendMessage) ? NEW_ENDPOINT_NEEDS_KEY_MESSAGE : failure;
 }

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   REENTER_KEY_MESSAGE,
-  SAVED_KEY_NOT_SENT_NOTE,
+  NEW_ENDPOINT_NEEDS_KEY_MESSAGE,
   apiKeyPlaceholder,
   keyNeededBeforeConnect,
   savedKeyApplies,
-  withSavedKeyNote,
+  newEndpointError,
 } from "./savedKey";
 
 describe("savedKeyApplies", () => {
@@ -38,7 +38,7 @@ describe("apiKeyPlaceholder", () => {
 
   it("asks for the key again once the endpoint changes", () => {
     expect(apiKeyPlaceholder({ hasSavedKey: true, savedApiBase: "https://a.example/v1", apiBase: "https://b.example/v1" })).toBe(
-      "Enter the key again for this address",
+      "Enter API key",
     );
   });
 });
@@ -62,17 +62,29 @@ describe("keyNeededBeforeConnect", () => {
   });
 });
 
-describe("withSavedKeyNote", () => {
+describe("newEndpointError", () => {
   const changed = { hasSavedKey: true, savedApiBase: "https://a.example/v1", apiBase: "https://b.example/v1", typedKey: "" };
-  const failure = "b.example rejected the API key. Check that it is copied in full and still active.";
+  const rejected = "b.example rejected the API key. Check that it is copied in full and still active.";
+  const unreachable = "Could not reach https://b.example/v1. Check the endpoint URL and your network connection.";
 
-  it("explains a failed test at a new endpoint that went out without the saved key", () => {
-    expect(withSavedKeyNote(failure, changed)).toBe(`${failure} ${SAVED_KEY_NOT_SENT_NOTE}`);
+  it("says the new endpoint needs a key when it rejected the test sent without the saved key", () => {
+    expect(newEndpointError(rejected, rejected, changed)).toBe(NEW_ENDPOINT_NEEDS_KEY_MESSAGE);
   });
 
-  it("leaves the error alone when a key was typed, the endpoint is the same, or nothing was saved", () => {
-    expect(withSavedKeyNote(failure, { ...changed, typedKey: "sk-new" })).toBe(failure);
-    expect(withSavedKeyNote(failure, { ...changed, apiBase: "https://a.example/v1/" })).toBe(failure);
-    expect(withSavedKeyNote(failure, { ...changed, hasSavedKey: false })).toBe(failure);
+  it("shows other failures unchanged", () => {
+    expect(newEndpointError(unreachable, unreachable, changed)).toBe(unreachable);
+  });
+
+  it("shows the rejection unchanged when a key was typed, the endpoint is the same, or nothing was saved", () => {
+    expect(newEndpointError(rejected, rejected, { ...changed, typedKey: "sk-new" })).toBe(rejected);
+    expect(newEndpointError(rejected, rejected, { ...changed, apiBase: "https://a.example/v1/" })).toBe(rejected);
+    expect(newEndpointError(rejected, rejected, { ...changed, hasSavedKey: false })).toBe(rejected);
+  });
+});
+
+describe("messages", () => {
+  it("stay short: say what to do, not why", () => {
+    expect(REENTER_KEY_MESSAGE).toBe("Enter your API key for the new endpoint.");
+    expect(NEW_ENDPOINT_NEEDS_KEY_MESSAGE).toBe("This endpoint needs an API key. Enter it above.");
   });
 });

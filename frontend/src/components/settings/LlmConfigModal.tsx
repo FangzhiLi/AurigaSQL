@@ -17,7 +17,7 @@ import {
 } from "./llmModelOptions";
 import { OllamaModelPanel, initialOllamaValue, saveOllamaProfile, type OllamaPanelValue } from "./OllamaModelPanel";
 import { initialOllamaLabelInput, modeForBase, ollamaModelName, ollamaProfileLabel } from "./ollama";
-import { apiKeyPlaceholder, keyNeededBeforeConnect, withSavedKeyNote } from "./savedKey";
+import { apiKeyPlaceholder, keyNeededBeforeConnect, newEndpointError } from "./savedKey";
 
 const NEW_ID = "__new__";
 const SCROLLBAR =
@@ -328,8 +328,9 @@ export function LlmConfigModal(props: {
         api_base: form.apiBase,
       });
       if (!draftTest.ok) {
-        const failure = formatConnectionError(form.provider, resolvedModel, draftTest.message || "Connection failed", draftTest.detail);
-        setError(withSavedKeyNote(failure, { ...savedKeyContext, typedKey: form.apiKey }));
+        const message = draftTest.message || "Connection failed";
+        const failure = formatConnectionError(form.provider, resolvedModel, message, draftTest.detail);
+        setError(newEndpointError(failure, message, { ...savedKeyContext, typedKey: form.apiKey }));
         return;
       }
 
