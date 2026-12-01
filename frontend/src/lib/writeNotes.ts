@@ -17,8 +17,8 @@ export function rejectionNote(rejection: WriteRejection): string | null {
 /** The prose of an answer outside ``` code fences, trimmed; null when only code (or nothing) is there. */
 export function proseOutsideFences(text: string | null | undefined): string | null {
   if (!text) return null;
-  const prose = text.replace(/```[\s\S]*?(```|$)/g, "").trim();
-  return prose || null;
+  const prose = text.replace(/```[\s\S]*?(```|$)/g, "").trim().replace(/[:：]\s*$/, ".").replace(/\.{2}$/, ".");
+  return prose && prose !== "." ? prose : null;
 }
 
 function hasLiveWrite(conv: Conversation, turn: number): boolean {

@@ -39,6 +39,14 @@ describe("proseOutsideFences", () => {
     expect(proseOutsideFences("Sorry.\n```sql\nSELECT 1")).toBe("Sorry.");
     expect(proseOutsideFences("```sql\nSELECT 1")).toBeNull();
   });
+  it("turns a trailing colon (the table it introduced is hidden) into a full stop", () => {
+    expect(proseOutsideFences("The `orders` table (30 rows) is unchanged:")).toBe("The `orders` table (30 rows) is unchanged.");
+    expect(proseOutsideFences("Unchanged：")).toBe("Unchanged.");
+    expect(proseOutsideFences("Unchanged: \n```sql\nSELECT 1\n```")).toBe("Unchanged.");
+    expect(proseOutsideFences("Nothing changed.:")).toBe("Nothing changed.");
+    expect(proseOutsideFences("Nothing changed.")).toBe("Nothing changed.");
+    expect(proseOutsideFences("Note: nothing changed.")).toBe("Note: nothing changed.");
+  });
   it("is null when only code is present", () => {
     expect(proseOutsideFences("```sql\nSELECT 1\n```")).toBeNull();
     expect(proseOutsideFences("  ")).toBeNull();
