@@ -93,33 +93,68 @@ def _touched(rec: WriteRecord) -> set[str]:
     return {_key_id(rec.table, k) for k, _ in _effects(rec)}
 
 
-def _expected(writes: list[WriteRecord]) -> dict[str, tuple[str, list[str], tuple, dict | None]]:
-    """Per key: the row the newest write in the plan left there (None if it removed the row)."""
-    expected: dict[str, tuple[str, list[str], tuple, dict | None]] = {}
+def _befores(rec: WriteRecord) -> dict[str, tuple[tuple, dict | None]]:
+    """Per key the write touched: the row it found there (None where it inserted onto an empty key)."""
+    found: dict[str, tuple[tuple, dict | None]] = {}
+    for ch in rec.changes:
+        if ch.before is not None:
+            key = _row_key(ch.before, rec.pk)
+            found[_key_id(rec.table, key)] = (key, ch.before)
+    for ch in rec.changes:
+        if ch.after is not None:
+            key = _row_key(ch.after, rec.pk)
+            found.setdefault(_key_id(rec.table, key), (key, None))
+    return found
+
+
+_Expected = dict[str, tuple[str, list[str], tuple, dict | None]]
+
+
+def _walk(writes: list[WriteRecord]) -> tuple[_Expected, dict[str, dict]]:
+    """Replay the writes oldest first, per key.
+
+    Returns the row the newest write left at each key (None if it removed the row) and the keys where a
+    later write found something other than what the previous write left: changed outside AurigaSQL.
+    """
+    expected: _Expected = {}
+    gaps: dict[str, dict] = {}
     for rec in sorted(writes, key=_order):
+        for kid, (key, found) in _befores(rec).items():
+            if kid in expected and expected[kid][3] != found and kid not in gaps:
+                gaps[kid] = {
+                    "table": rec.table, "key": dict(zip(rec.pk, key)), "expected": expected[kid][3], "current": found,
+                }
         for key, row in _effects(rec):
             expected[_key_id(rec.table, key)] = (rec.table, rec.pk, key, row)
-    return expected
+    return expected, gaps
 
 
-def _changed_rows(tx: RowTxn, expected: dict[str, tuple[str, list[str], tuple, dict | None]]) -> list[dict]:
-    """Lock the rows and list those that no longer hold what AurigaSQL's last write left there."""
-    groups: dict[tuple[str, tuple[str, ...]], list[tuple[tuple, dict | None]]] = {}
-    for table, pk, key, row in expected.values():
-        groups.setdefault((table, tuple(pk)), []).append((key, row))
-    changed = []
+def _changed_rows(tx: RowTxn, writes: list[WriteRecord]) -> list[dict]:
+    """Lock the rows and list those changed outside AurigaSQL, between the writes or since the newest."""
+    expected, changed = _walk(writes)
+    groups: dict[tuple[str, tuple[str, ...]], list[tuple[str, tuple, dict | None]]] = {}
+    for kid, (table, pk, key, row) in expected.items():
+        groups.setdefault((table, tuple(pk)), []).append((kid, key, row))
     for (table, pk), items in groups.items():
-        keys = [tuple(decode_value(v) for v in key) for key, _ in items]
+        keys = [tuple(decode_value(v) for v in key) for _, key, _ in items]
         current = tx.fetch(table, list(pk), keys)
-        for (key, want), lookup in zip(items, keys):
+        for (kid, key, want), lookup in zip(items, keys):
             got = current[lookup]
-            if got != want:
-                changed.append({"table": table, "key": dict(zip(pk, key)), "expected": want, "current": got})
-    return changed
+            if got != want and kid not in changed:
+                changed[kid] = {"table": table, "key": dict(zip(pk, key)), "expected": want, "current": got}
+    return list(changed.values())
+
+
+def _expect_count(done: int, wanted: int, what: str, table: str) -> None:
+    if done != wanted:
+        raise WriteConflict(
+            f"Reverting would {what} {wanted} row(s) in {table} but matched {done}, so nothing was reverted."
+        )
 
 
 def _compensate(tx: RowTxn, rec: WriteRecord) -> None:
-    """Undo one applied write: delete what it inserted, re-insert what it deleted, restore updates."""
+    """Undo one applied write: delete what it inserted, re-insert what it deleted, restore updates.
+    Every row must be where the write left it; otherwise this raises and the transaction rolls back."""
     remove: list[tuple] = []
     restore: list[dict] = []
     revert: list[dict] = []
@@ -128,17 +163,20 @@ def _compensate(tx: RowTxn, rec: WriteRecord) -> None:
             remove.append(_row_key(ch.after, rec.pk))
         elif ch.op == "delete":
             restore.append(ch.before)
+        elif ch.before == ch.after:
+            continue  # the update changed nothing in this row
         elif _row_key(ch.before, rec.pk) == _row_key(ch.after, rec.pk):
             revert.append(ch.before)
         else:  # the update moved the row to another key
             remove.append(_row_key(ch.after, rec.pk))
             restore.append(ch.before)
     if remove:
-        tx.delete(rec.table, rec.pk, [tuple(decode_value(v) for v in k) for k in remove])
+        keys = [tuple(decode_value(v) for v in k) for k in remove]
+        _expect_count(tx.delete(rec.table, rec.pk, keys), len(remove), "delete", rec.table)
     if restore:
-        tx.insert(rec.table, restore)
+        _expect_count(tx.insert(rec.table, restore), len(restore), "re-insert", rec.table)
     if revert:
-        tx.update(rec.table, rec.pk, revert)
+        _expect_count(tx.update(rec.table, rec.pk, revert), len(revert), "restore", rec.table)
 
 
 class WriteService:
@@ -217,20 +255,23 @@ class WriteService:
         return rec
 
     def _closure(self, targets: list[WriteRecord]) -> list[WriteRecord]:
-        """Targets plus every later applied write that touched their rows (transitively), newest first."""
-        chosen = {r.id: r for r in targets}
-        start = min(_order(r) for r in targets)
-        touched = set().union(*(_touched(r) for r in targets))
-        later = [r for r in self.log.applied_after(float("-inf")) if _order(r) > start]
+        """Targets plus every applied write that later changed a row of a write already chosen
+        (transitively), newest first."""
+        chosen = {r.id: (_order(r), _touched(r), r) for r in targets}
+        start = min(order for order, _, _ in chosen.values())
+        later = [
+            (_order(r), _touched(r), r) for r in self.log.applied_after(float("-inf")) if _order(r) > start
+        ]
         grew = True
         while grew:
             grew = False
-            for rec in later:
-                if rec.id not in chosen and _touched(rec) & touched:
-                    chosen[rec.id] = rec
-                    touched |= _touched(rec)
+            for order, keys, rec in later:
+                if rec.id not in chosen and any(
+                    order > m_order and keys & m_keys for m_order, m_keys, _ in list(chosen.values())
+                ):
+                    chosen[rec.id] = (order, keys, rec)
                     grew = True
-        return sorted(chosen.values(), key=_order, reverse=True)
+        return sorted((r for _, _, r in chosen.values()), key=_order, reverse=True)
 
     def plan_revert(self, write_ids: list[str]) -> RevertPlan:
         """Work out what reverting these writes involves; changes no data."""
@@ -240,7 +281,7 @@ class WriteService:
             targets = [self._applied(w) for w in dict.fromkeys(write_ids)]
             writes = self._closure(targets)
             with self.adapter.transaction() as tx:
-                blocked = _changed_rows(tx, _expected(writes))
+                blocked = _changed_rows(tx, writes)
             target_ids = [r.id for r in targets]
             if blocked:
                 status = "blocked"
@@ -277,7 +318,7 @@ class WriteService:
             for table in dict.fromkeys(r.table for r in writes):
                 self.adapter.check_table(table)
             with self.adapter.transaction() as tx:
-                if _changed_rows(tx, _expected(writes)):
+                if _changed_rows(tx, writes):
                     raise WriteConflict(
                         "The data changed since the revert was planned, so nothing was reverted. "
                         "Ask for the revert again."

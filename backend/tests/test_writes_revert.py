@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from data.models import DataSource
-from data.writes.adapters import PostgresWriteAdapter, SqliteWriteAdapter, _PgTxn, _SqliteTxn
-from data.writes.log import WriteLog
-from data.writes.service import WriteConflict, WriteService, source_lock
+from data.writes.adapters import PostgresWriteAdapter, RowChange, SqliteWriteAdapter, _PgTxn, _SqliteTxn
+from data.writes.log import WriteLog, WriteRecord
+from data.writes.service import WriteConflict, WriteService, _compensate, source_lock
 
 PG_DSN = os.environ.get("AURIGASQL_TEST_PG_ADMIN_DSN")
 
@@ -246,6 +246,65 @@ class RevertCases:
         plan = self.service.plan_revert([w1.id])
         self.assertEqual(plan.status, "blocked")
         self.assertIsNone(plan.blocked_rows[0]["expected"])
+
+    def test_external_edit_between_two_writes_blocks(self):
+        w1 = self.write("UPDATE rv_orders SET status = 'w1' WHERE id = 1")
+        self.run_sql("UPDATE rv_orders SET note = 'EXTERNAL' WHERE id = 1")
+        w2 = self.write("UPDATE rv_orders SET status = 'w2' WHERE id = 1", task_id="B")
+        before = self.snapshot()
+        plan = self.service.plan_revert([w1.id])
+        self.assertEqual(plan.status, "blocked")
+        self.assertEqual(self.ids(plan.writes), [w2.id, w1.id])
+        self.assertEqual([(r["table"], r["key"]) for r in plan.blocked_rows], [("rv_orders", {"id": 1})])
+        self.assertIn("outside AurigaSQL", plan.reason)
+        with self.assertRaises(WriteConflict):
+            self.service.execute_revert(plan.id)
+        self.assertEqual(self.snapshot(), before)
+        self.assert_applied(w1.id, w2.id)
+
+    def test_external_delete_between_update_and_reinsert_blocks(self):
+        w1 = self.write("UPDATE rv_orders SET status = 'w1' WHERE id = 3")
+        self.run_sql("DELETE FROM rv_orders WHERE id = 3")
+        w2 = self.write("INSERT INTO rv_orders (id, status) VALUES (3, 'w2')", task_id="B")
+        before = self.snapshot()
+        plan = self.service.plan_revert([w1.id])
+        self.assertEqual(plan.status, "blocked")
+        self.assertEqual(self.ids(plan.writes), [w2.id, w1.id])
+        self.assertEqual([r["key"] for r in plan.blocked_rows], [{"id": 3}])
+        with self.assertRaises(WriteConflict):
+            self.service.execute_revert(plan.id)
+        self.assertEqual(self.snapshot(), before)
+        self.assert_applied(w1.id, w2.id)
+
+    def test_earlier_write_on_a_later_targets_rows_is_not_pulled_in(self):
+        w1 = self.write("UPDATE rv_orders SET status = 'x' WHERE id = 1")
+        w2 = self.write("UPDATE rv_orders SET status = 'y' WHERE id = 2", task_id="B")
+        w3 = self.write("UPDATE rv_orders SET status = 'z' WHERE id = 2")
+        plan = self.service.plan_revert([w1.id, w3.id])
+        self.assertEqual(plan.status, "ok")
+        self.assertEqual(self.ids(plan.writes), [w3.id, w1.id])
+        self.service.execute_revert(plan.id)
+        self.assertEqual([row[1] for row in self.snapshot()[0]], ["pending", "y", "shipped"])
+        self.assert_applied(w2.id)
+
+    def test_compensation_refuses_rows_that_are_not_there(self):
+        before = self.snapshot()
+
+        def rec(change):
+            return WriteRecord(
+                id="W99", source_id=self.source.id, task_id="A", turn=0, table="rv_orders", kind=change.op,
+                sql="", pk=["id"], preview=[], changes=[change], status="applied", created_at=0.0, applied_at=0.0,
+            )
+
+        row = {"id": 42, "status": "s", "amount": None, "shipped_at": None, "note": None, "x": None}
+        ghost_update = rec(RowChange("update", row, dict(row, status="t")))
+        ghost_insert = rec(RowChange("insert", None, row))
+        for bad in (ghost_update, ghost_insert):
+            with self.assertRaises(WriteConflict):
+                with self.adapter.transaction() as tx:
+                    tx.update("rv_orders", ["id"], [{"id": 1, "status": "touched"}])
+                    _compensate(tx, bad)
+        self.assertEqual(self.snapshot(), before)
 
     # ---- execution guarantees ----
 

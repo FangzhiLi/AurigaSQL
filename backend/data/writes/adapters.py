@@ -93,9 +93,10 @@ class RowTxn(Protocol):
         """Lock and read rows. Keys may hold encoded or decoded values; the result is keyed by the
         caller's original key tuples and rows come back in the same encoded form as RowChange."""
 
-    def delete(self, table: str, pk: list[str], keys: list[tuple]) -> None: ...
-    def insert(self, table: str, rows: list[dict]) -> None: ...
-    def update(self, table: str, pk: list[str], rows: list[dict]) -> None: ...
+    # Each returns the number of rows it affected (update: rows matched).
+    def delete(self, table: str, pk: list[str], keys: list[tuple]) -> int: ...
+    def insert(self, table: str, rows: list[dict]) -> int: ...
+    def update(self, table: str, pk: list[str], rows: list[dict]) -> int: ...
 
 
 class WriteAdapter(Protocol):
@@ -150,30 +151,36 @@ class _SqliteTxn:
         return {k: found.get(b) for k, b in zip(keys, bound)}
 
     def delete(self, table, pk, keys):
+        count = 0
         bound = [tuple(self._param(x) for x in k) for k in keys]
         for chunk in _chunks(bound, max(1, _SQLITE_MAX_VARS // max(1, len(pk)))):
             where, params = _key_filter(pk, chunk, "?")
-            self.conn.execute(f"DELETE FROM {_qi(table)} WHERE {where}", params)
+            count += self.conn.execute(f"DELETE FROM {_qi(table)} WHERE {where}", params).rowcount
+        return count
 
     def insert(self, table, rows):
+        count = 0
         for row in rows:
             cols = list(row)
-            self.conn.execute(
+            count += self.conn.execute(
                 f"INSERT INTO {_qi(table)} ({', '.join(_qi(c) for c in cols)}) "
                 f"VALUES ({', '.join('?' for _ in cols)})",
                 [self._param(row[c]) for c in cols],
-            )
+            ).rowcount
+        return count
 
     def update(self, table, pk, rows):
+        count = 0
         for row in rows:
             sets = [c for c in row if c not in pk]
             if not sets:
-                continue
-            self.conn.execute(
+                continue  # nothing to set; not counted
+            count += self.conn.execute(
                 f"UPDATE {_qi(table)} SET {', '.join(f'{_qi(c)} = ?' for c in sets)} "
                 f"WHERE {' AND '.join(f'{_qi(c)} = ?' for c in pk)}",
                 [self._param(row[c]) for c in sets] + [self._param(row[c]) for c in pk],
-            )
+            ).rowcount
+        return count
 
 
 class SqliteWriteAdapter:
@@ -371,29 +378,37 @@ class _PgTxn:
         return {k: found.get(d) for k, d in zip(keys, decoded)}
 
     def delete(self, table, pk, keys):
+        count = 0
         for chunk in _chunks(list(keys)):
             where, params = _key_filter(pk, chunk, "%s")
-            self.conn.execute(f"DELETE FROM {_qi(table)} WHERE {where}", [self._param(p) for p in params])
+            count += self.conn.execute(
+                f"DELETE FROM {_qi(table)} WHERE {where}", [self._param(p) for p in params]
+            ).rowcount
+        return count
 
     def insert(self, table, rows):
+        count = 0
         for row in rows:
             cols = list(row)
-            self.conn.execute(
+            count += self.conn.execute(
                 f"INSERT INTO {_qi(table)} ({', '.join(_qi(c) for c in cols)}) OVERRIDING SYSTEM VALUE "
                 f"VALUES ({', '.join('%s' for _ in cols)})",
                 [self._param(row[c]) for c in cols],
-            )
+            ).rowcount
+        return count
 
     def update(self, table, pk, rows):
+        count = 0
         for row in rows:
             sets = [c for c in row if c not in pk]
             if not sets:
-                continue
-            self.conn.execute(
+                continue  # nothing to set; not counted
+            count += self.conn.execute(
                 f"UPDATE {_qi(table)} SET {', '.join(f'{_qi(c)} = %s' for c in sets)} "
                 f"WHERE {' AND '.join(f'{_qi(c)} = %s' for c in pk)}",
                 [self._param(row[c]) for c in sets] + [self._param(row[c]) for c in pk],
-            )
+            ).rowcount
+        return count
 
 
 class PostgresWriteAdapter:
