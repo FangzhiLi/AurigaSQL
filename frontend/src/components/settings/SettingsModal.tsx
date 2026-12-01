@@ -379,7 +379,7 @@ function AboutTab() {
         </a>
       ),
     },
-    { label: "License", value: "MIT" },
+    { label: "License", value: "Apache-2.0" },
   ];
   return (
     <div className="space-y-6">
