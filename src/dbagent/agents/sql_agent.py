@@ -248,7 +248,8 @@ class SQLAgent:
                 "The final answer must contain only one SQL query in a single fenced code block like ```sql ... ```, with no explanation before or after it. "
             )
             if db_path:
-                base += f"\n\nDatabase schema:\n{inspect_schema(list_sqlite_tables, db_path)}"
+                reader = self._sqlite_mschema_or_ddl if self.config.schema_format == "xiyan" else list_sqlite_tables
+                base += f"\n\nDatabase schema:\n{inspect_schema(reader, db_path)}"
         elif db_type == DBType.DUCKDB:
             base += (
                 "Before giving the final answer for a DuckDB task, always validate the final SQL with the validate_duckdb_query tool. "
@@ -282,6 +283,16 @@ class SQLAgent:
             if values:
                 setattr(total, field, sum(values))
         return total
+
+    @staticmethod
+    def _sqlite_mschema_or_ddl(db_path: str) -> str:
+        from dbagent.agents.schema_context import build_schema_context
+
+        try:
+            return build_schema_context(db_path)
+        except Exception as exc:
+            logger.warning("mschema_failed_fallback_to_ddl db=%s error=%s", db_path, exc)
+            return list_sqlite_tables(db_path)
 
     @staticmethod
     def _extract_sql(text: str) -> str:
