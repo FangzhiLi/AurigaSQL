@@ -21,6 +21,8 @@ export function DataConnectionModal(props: {
   open: boolean;
   embedded?: boolean;
   onHeaderChange?: (header: EmbeddedHeader | null) => void;
+  /** Saved connection to open on, e.g. from a sidebar "Reconnect". */
+  initialConnectionId?: string | null;
   onClose: () => void;
   onChanged: (source?: DataSource) => Promise<void> | void;
   onSelectAndClose?: (source: DataSource) => void;
@@ -28,7 +30,7 @@ export function DataConnectionModal(props: {
 }) {
   const [connections, setConnections] = useState<UserConnection[]>([]);
   const [demoConnections, setDemoConnections] = useState<DemoConnection[]>([]);
-  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
+  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(props.initialConnectionId ?? null);
   const [loading, setLoading] = useState(false);
   const [demoBusyId, setDemoBusyId] = useState<DemoGroupId | null>(null);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
@@ -130,8 +132,9 @@ export function DataConnectionModal(props: {
 
   useEffect(() => {
     if (!props.open) return;
-    void refreshAll();
-  }, [props.open]);
+    // undefined keeps the current selection; a requested connection wins once the list loads.
+    void refreshAll(props.initialConnectionId ?? undefined);
+  }, [props.open, props.initialConnectionId]);
 
   useEffect(() => {
     if (!props.open || props.embedded) return;

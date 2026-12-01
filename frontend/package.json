@@ -2,7 +2,7 @@
     "name": "aurigasql-frontend",
     "private": true,
     "version": "0.1.0",
-    "license": "MIT",
+    "license": "Apache-2.0",
     "type": "module",
     "main": "electron/main.cjs",
     "scripts": {
@@ -59,6 +59,14 @@
             "!node_modules/**/*"
         ],
         "extraResources": [
+            {
+                "from": "../LICENSE",
+                "to": "LICENSE"
+            },
+            {
+                "from": "../NOTICE",
+                "to": "NOTICE"
+            },
             {
                 "from": "electron-backend",
                 "to": "backend",

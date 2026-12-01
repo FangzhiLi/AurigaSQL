@@ -33,3 +33,5 @@ export function buildHistoryItems(conversations: Conversation[]) {
     };
   }).sort((a, b) => b.latestAt - a.latestAt);
 }
+
+export type HistoryItem = ReturnType<typeof buildHistoryItems>[number];

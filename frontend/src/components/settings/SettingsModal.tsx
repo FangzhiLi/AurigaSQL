@@ -379,7 +379,7 @@ function AboutTab() {
         </a>
       ),
     },
-    { label: "License", value: "MIT" },
+    { label: "License", value: "Apache-2.0" },
   ];
   return (
     <div className="space-y-6">
@@ -406,6 +406,8 @@ export function SettingsModal(props: {
   initialTab?: SettingsTab;
   /** Open the Models tab on the "Add a model" form. */
   addModel?: boolean;
+  /** Open the Connections tab on this saved connection's edit page. */
+  connectionId?: string | null;
   onClose: () => void;
   onModelsChanged: (preferredModelId?: string) => Promise<void> | void;
   onDataSourcesChanged?: (source?: DataSource) => Promise<void> | void;
@@ -553,6 +555,7 @@ export function SettingsModal(props: {
                 embedded
                 open
                 onHeaderChange={setSubHeader}
+                initialConnectionId={props.connectionId}
                 onClose={props.onClose}
                 onChanged={props.onDataSourcesChanged ?? (() => {})}
                 onSelectAndClose={props.onSelectDataSourceAndClose}

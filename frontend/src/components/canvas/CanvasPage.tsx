@@ -43,6 +43,7 @@ import type { BranchTarget } from "./CanvasComposer";
 import type { CanvasToneId } from "../../lib/canvasTones";
 import { conversationWorkId } from "../../lib/conversationHistory";
 import { resolveCanvasRowY } from "../../lib/canvasLayout";
+import { dataSourceGroupLabel } from "../../lib/dataSourceGroups";
 import { nodesMissingHandles } from "../../lib/nodesMissingHandles";
 
 const COLUMN_W = 384;
@@ -226,14 +227,6 @@ function isRunningConversation(conv: Conversation) {
   return conv.status !== "done" && conv.status !== "stopped" && (conv.turnInFlight || conv.status === "starting");
 }
 
-function demoGroupLabel(id: string): string {
-  if (id === "user_connection") return "My Connections";
-  if (id === "test_write") return "Test data (writable)";
-  if (id === "bird_interact_a") return "BIRD-Interact (SQLite Edition)";
-  if (id === "bird") return "BIRD";
-  return id;
-}
-
 function CanvasDataSourcePanel(props: {
   sources: DataSource[];
   selectedSourceId: string | null;
@@ -292,13 +285,13 @@ function CanvasDataSourcePanel(props: {
               <section key={groupId}>
                 <div className="mb-2 flex items-center justify-between gap-3 px-1">
                   <div className="text-[11px] font-medium text-muted">
-                    {demoGroupLabel(groupId)}
+                    {dataSourceGroupLabel(groupId)}
                   </div>
                   {(groupId === "bird" || groupId === "bird_interact_a") && disconnectDemoGroup && (
                     <button
                       type="button"
-                      title={`Disconnect ${demoGroupLabel(groupId)}`}
-                      aria-label={`Disconnect ${demoGroupLabel(groupId)}`}
+                      title={`Disconnect ${dataSourceGroupLabel(groupId)}`}
+                      aria-label={`Disconnect ${dataSourceGroupLabel(groupId)}`}
                       onClick={() => disconnectDemoGroup(groupId)}
                       className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-faint transition hover:bg-danger-soft hover:text-danger"
                     >

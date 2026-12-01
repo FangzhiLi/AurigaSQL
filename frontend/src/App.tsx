@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { toast } from "sonner";
 import { HomePage } from "./components/home/HomePage";
 import { WorkspaceSetupPage } from "./components/workspace/WorkspaceSetupPage";
 import { CanvasPage } from "./components/canvas/CanvasPage";
@@ -18,6 +19,7 @@ import type { Conversation } from "./state/types";
 import type { BranchTarget } from "./components/canvas/CanvasComposer";
 import type { CanvasToneId } from "./lib/canvasTones";
 import { SidebarWidthContext } from "./state/sidebarWidthContext";
+import { confirmAndDeleteConnection, disconnectDemoGroupMessage } from "./lib/dataSourceActions";
 
 const CANVAS_TRANSITION_MS = 520;
 const AUTO_MATCH_MANUAL_SELECT_HINT =
@@ -80,9 +82,11 @@ export default function App() {
   const [modelId, setModelId] = useState<string>("");
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [settingsAddModel, setSettingsAddModel] = useState(false);
+  const [settingsConnectionId, setSettingsConnectionId] = useState<string | null>(null);
   // Every model entry point (picker, gear, "Select a model" toast) opens Settings → Models.
   const openSettings: OpenSettings = (tab, options) => {
     setSettingsAddModel(Boolean(options?.addModel));
+    setSettingsConnectionId(options?.connectionId ?? null);
     setSettingsTab(tab ?? "general");
   };
   const [dataConnectionVersion, setDataConnectionVersion] = useState(0);
@@ -401,6 +405,50 @@ export default function App() {
     setDataConnectionVersion((version) => version + 1);
   }
 
+  /** Pre-select a source (null = Auto) for the next new chat on the home page. */
+  function preselectSourceForNewChat(source: DataSource | null) {
+    setWorkspaceSource(source);
+    setCanvasSourceMismatch(null);
+    setDataSelectionToken((token) => token + 1);
+    setDataConnectionVersion((version) => version + 1);
+  }
+
+  /** From an open chat's Data tab: its source is fixed, so go home and start over with this one. */
+  function startNewChatWithSource(source: DataSource | null) {
+    preselectSourceForNewChat(source);
+    newFlow();
+  }
+
+  /** One delete path for both pages; refreshing here keeps the home and chat lists in step. */
+  async function deleteDataSource(source: DataSource) {
+    const inUse = state.view === "result" && activeConversation?.source?.id === source.id;
+    await confirmAndDeleteConnection(source, inUse, {
+      confirm: (message) => window.confirm(message),
+      remove: (connectionId) => bff.deleteDatabaseConnection(connectionId),
+      refresh: async () => {
+        await refreshWorkspaceSources();
+        setDataConnectionVersion((version) => version + 1);
+      },
+    });
+  }
+
+  async function deleteDataSourceFromChat(source: DataSource) {
+    try {
+      await deleteDataSource(source);
+    } catch (error) {
+      toast.error(`Failed to delete connection: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function disconnectDemoGroupFromChat(groupId: DemoGroupId) {
+    if (!window.confirm(disconnectDemoGroupMessage(groupId))) return;
+    try {
+      await handleDisconnectWorkspaceDataGroup(groupId);
+    } catch (error) {
+      toast.error(`Failed to disconnect data source: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   let content: React.ReactNode;
   if (state.view === "result" && activeConversation) {
     content = (
@@ -426,6 +474,9 @@ export default function App() {
         onConfirmStartupSource={confirmSubmittedSource}
         onOpenLlmConfig={() => openSettings("models")}
         dataSources={connectedSidebarSources}
+        onStartChatWithSource={startNewChatWithSource}
+        onDeleteDataSource={(source) => void deleteDataSourceFromChat(source)}
+        onDisconnectDemoGroup={(groupId) => void disconnectDemoGroupFromChat(groupId)}
       />
     );
   } else if (state.view === "workspace_setup") {
@@ -552,6 +603,7 @@ export default function App() {
         selectedSourceToken={dataSelectionToken}
         onOpenCanvas={openWorkspace}
         onDisconnectDemoGroup={handleDisconnectWorkspaceDataGroup}
+        onDeleteConnection={deleteDataSource}
         onOpenConnections={() => openSettings("connections")}
         onOpenLlmConfig={() => openSettings("models")}
         dataConnectionVersion={dataConnectionVersion}
@@ -568,14 +620,12 @@ export default function App() {
         open={settingsTab !== null}
         initialTab={settingsTab ?? undefined}
         addModel={settingsAddModel}
+        connectionId={settingsConnectionId}
         onClose={() => setSettingsTab(null)}
         onModelsChanged={refreshModels}
         onDataSourcesChanged={handleDataConnectionChanged}
         onSelectDataSourceAndClose={(source) => {
-          setWorkspaceSource(source);
-          setCanvasSourceMismatch(null);
-          setDataSelectionToken((token) => token + 1);
-          setDataConnectionVersion((version) => version + 1);
+          preselectSourceForNewChat(source);
           if (state.view !== "home" && !temporarySession) newFlow();
           setSettingsTab(null);
         }}

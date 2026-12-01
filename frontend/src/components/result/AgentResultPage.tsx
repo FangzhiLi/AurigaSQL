@@ -14,7 +14,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { bff, type DataSource } from "../../api/bff";
+import { bff, type DataSource, type DemoGroupId } from "../../api/bff";
 import { conversationWorkId } from "../../lib/conversationHistory";
 import { ChatHeader } from "../ChatHeader";
 import { ChatStartupNotice } from "../ChatStartupNotice";
@@ -26,6 +26,8 @@ import { buildRounds, type RoundClarification } from "../../lib/buildRounds";
 import { splitQuestions } from "../../lib/splitQuestions";
 import { DialectIcon } from "../home/DialectIcon";
 import { HomeSidebar } from "../home/HomeSidebar";
+import { DataSourcePill } from "../home/DataSourcePill";
+import { chatSidebarSources } from "../../lib/dataSourceActions";
 import { ResizeHandle } from "../ResizeHandle";
 import { useResizable } from "../../lib/useResizable";
 import { ResultArtifact } from "./ResultArtifact";
@@ -261,6 +263,10 @@ export function AgentResultPage(props: {
   onStop: (id: string) => void;
   onOpenLlmConfig?: () => void;
   dataSources?: DataSource[];
+  /** The chat's source is fixed: picking one in the Data tab starts a new chat (null = Auto). */
+  onStartChatWithSource?: (source: DataSource | null) => void;
+  onDeleteDataSource?: (source: DataSource) => void;
+  onDisconnectDemoGroup?: (groupId: DemoGroupId) => void;
 }) {
   const conv = props.conversation;
   const result = extractAgentResult(conv);
@@ -528,7 +534,7 @@ export function AgentResultPage(props: {
     toolsCardOpen || (showVisualizationCard && visualizationInlineOpen)
       ? "xl:w-[356px]"
       : "xl:w-[84px]";
-  const sidebarSources = props.dataSources?.length ? props.dataSources : fallbackSidebarSources;
+  const sidebarSources = chatSidebarSources(props.dataSources, fallbackSidebarSources);
 
   return (
     <div className="app-shell-bg flex h-screen w-screen overflow-hidden text-ink">
@@ -540,7 +546,13 @@ export function AgentResultPage(props: {
         onOpen={props.onOpen}
         onDeleteConversation={props.onDeleteConversation}
         dataSources={sidebarSources}
+        dataSourceMode="chat"
         selectedDataSourceId={conv.source?.id ?? null}
+        selectedDataSourceName={conv.source?.display_name ?? conv.database}
+        onSelectDataSource={(source) => props.onStartChatWithSource?.(source)}
+        onSelectAutoDataSource={() => props.onStartChatWithSource?.(null)}
+        onDeleteDataSource={props.onDeleteDataSource}
+        onDisconnectDemoGroup={props.onDisconnectDemoGroup}
         onOpenLlmConfig={props.onOpenLlmConfig}
       />
 
@@ -944,6 +956,7 @@ export function AgentResultPage(props: {
           <div className="mx-auto flex w-full max-w-[1480px] gap-10 xl:gap-14">
             <div className="min-w-0 flex-1 xl:pr-6">
               <div className="mx-auto flex w-full max-w-2xl items-center gap-2 rounded-[23px] border border-line bg-card px-3.5 py-2 shadow-sm">
+                {conv.source && <DataSourcePill source={conv.source} readOnly />}
                 <textarea
                   ref={followUpInputRef}
                   rows={1}
