@@ -412,7 +412,6 @@ export default function App() {
         onNewFlow={newFlow}
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
-        onRevertConversation={chat.revertConversationToNode}
         onAnswer={chat.answerPending}
         onAnswerWrite={chat.answerWrite}
         onAnswerRevert={chat.answerRevert}
@@ -448,7 +447,6 @@ export default function App() {
         canvasDb={activeConversation?.database || (temporarySession ? workspaceSource?.display_name : state.canvasDb) || "Canvas"}
         activeId={state.activeId}
         onDeleteConversation={onDeleteConversation}
-        onRevertConversation={chat.revertConversationToNode}
         onShowChat={() => activeConversation
           ? dispatch({ type: "SET_VIEW", view: "result" })
           : dispatch({ type: "NEW_FLOW" })}

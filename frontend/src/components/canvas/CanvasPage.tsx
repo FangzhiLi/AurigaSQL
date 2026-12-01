@@ -382,7 +382,6 @@ function CanvasInner(props: {
   onAnswer: (id: string, text: string) => void | Promise<void>;
   onStop: (id: string) => void;
   onDeleteConversation: (id: string) => void;
-  onRevertConversation?: (id: string, nodeId: string) => void;
   onNewFlow: () => void;
   onStartOverWorkspace?: () => void;
   workspaceResetToken?: number;
@@ -1159,10 +1158,6 @@ function CanvasInner(props: {
                             : "manual",
                       })
                   : undefined,
-              onRevert:
-                !props.onRevertConversation || tn.kind === "write_confirm" || tn.kind === "revert_confirm" || (gi === 0 && tn.kind === "question" && !branchOrigin)
-                  ? undefined
-                  : () => props.onRevertConversation?.(conv.id, tn.id),
               onCreateToolBranchDraft:
                 !conv.provisional && tn.kind === "tool_group"
                   ? (tool) =>

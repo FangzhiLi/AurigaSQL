@@ -61,7 +61,6 @@ export type CardData = {
   onBranch?: (prompt: string) => void | Promise<void>;
   onCreateToolBranchDraft?: (tool: ThreadNode) => void;
   onCreateBranchDraft?: () => void;
-  onRevert?: () => void;
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
   branchOrigin?: { label: string };
@@ -573,7 +572,7 @@ function ToolGroupCard(props: {
 }
 
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
-  const { tn, pulse, footer, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, onRevert, branchOrigin, compact } = data;
+  const { tn, pulse, footer, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
   const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
   const [answerDraft, setAnswerDraft] = useState("");
@@ -766,31 +765,6 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         style={groupSourceHandleStyle}
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
-
-      {selected && onRevert && (
-        <div
-          className={cn(
-            "nodrag nopan absolute left-1/2 top-0 z-30 flex -translate-x-1/2 items-center border border-line/80 bg-card/95 font-semibold text-ink shadow-[0_12px_30px_rgba(15,23,42,0.12)] backdrop-blur",
-            compact
-              ? "-translate-y-[calc(100%+7px)] gap-0.5 rounded-[14px] px-1 py-0.5 text-[9.5px]"
-              : "-translate-y-[calc(100%+10px)] gap-1 rounded-[16px] px-1.5 py-1 text-[11px]",
-          )}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={onRevert}
-            className={cn(
-              "flex items-center rounded-full transition-colors hover:bg-hover",
-              compact ? "h-6 gap-1 px-1" : "h-[28px] gap-1 px-1.5",
-            )}
-            aria-label="Revert to previous step"
-          >
-            <RotateCcw className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
-            <span>Revert</span>
-          </button>
-        </div>
-      )}
 
       {selected && branchable && onCreateBranchDraft && (
         <button

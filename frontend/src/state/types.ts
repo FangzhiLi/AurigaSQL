@@ -169,7 +169,6 @@ export type Action =
   | { type: "CONV_ERROR"; id: string; message: string }
   | { type: "SESSION_NOT_FOUND"; id: string; message: string }
   | { type: "DELETE_CONVERSATION"; id: string }
-  | { type: "REVERT_CONVERSATION_TO_NODE"; id: string; nodeId: string }
   | { type: "NEW_FLOW" }
   | { type: "START_OVER_WORKSPACE"; view?: "home" | "canvas"; canvasWorkId?: string | null }
   | { type: "OPEN_CONVERSATION"; id: string; view?: "result" | "canvas" }
