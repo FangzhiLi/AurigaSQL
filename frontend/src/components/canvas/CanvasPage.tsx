@@ -428,6 +428,10 @@ function CanvasInner(props: {
   // the user, a click on another thread, or the run finishing turns it off.
   const followActiveRef = useRef(false);
   const revealNodeIdRef = useRef<string | null>(null);
+  // Where the running camera animation will end. Reveals start from here, not
+  // from a mid-flight viewport, so they neither drift the zoom nor get undone
+  // by an older animation that is still finishing.
+  const cameraTargetRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const canvasHostRef = useRef<HTMLElement | null>(null);
 
   const threadNodes = useCallback((conv: Conversation): CardContent[] => {
@@ -918,6 +922,16 @@ function CanvasInner(props: {
     );
   }, [leftChromeWidth, props.embedded, rightChromeWidth]);
 
+  const moveCamera = useCallback(
+    (viewport: { x: number; y: number; zoom: number }, duration: number) => {
+      cameraTargetRef.current = duration > 0 ? viewport : null;
+      void rf.setViewport(viewport, { duration }).then(() => {
+        if (cameraTargetRef.current === viewport) cameraTargetRef.current = null;
+      });
+    },
+    [rf],
+  );
+
   const focusCanvasNodes = useCallback(
     (ids: string[], opts?: { padding?: number; minZoom?: number; maxZoom?: number; duration?: number; upperBias?: number }) => {
       if (ids.length === 0) return;
@@ -941,16 +955,9 @@ function CanvasInner(props: {
       const topScreenY = bounds.y * viewport.zoom + desiredY;
       const clampedY = topScreenY < minTopInset ? desiredY + (minTopInset - topScreenY) : desiredY;
 
-      void rf.setViewport(
-        {
-          ...viewport,
-          x: desiredX,
-          y: clampedY,
-        },
-        { duration: opts?.duration ?? 400 },
-      );
+      moveCamera({ ...viewport, x: desiredX, y: clampedY }, opts?.duration ?? 400);
     },
-    [props.embedded, rf, visibleRect],
+    [moveCamera, props.embedded, visibleRect],
   );
 
   const fitAllView = useCallback(
@@ -968,11 +975,11 @@ function CanvasInner(props: {
       if (ids.length === 0) return false;
       const bounds = rf.getNodesBounds(ids);
       if (!(bounds.width > 0 && bounds.height > 0)) return false;
-      const next = panToReveal(rf.getViewport(), bounds, visibleRect());
-      if (next) void rf.setViewport(next, { duration: REVEAL_DURATION });
+      const next = panToReveal(cameraTargetRef.current ?? rf.getViewport(), bounds, visibleRect());
+      if (next) moveCamera(next, REVEAL_DURATION);
       return true;
     },
-    [rf, visibleRect],
+    [moveCamera, rf, visibleRect],
   );
 
   const stopFollowing = useCallback(() => {
@@ -1584,7 +1591,9 @@ function CanvasInner(props: {
               onNodeDoubleClick={onNodeDoubleClick}
               // A user pan or zoom carries an input event; our own camera moves do not.
               onMoveStart={(event) => {
-                if (event) stopFollowing();
+                if (!event) return;
+                stopFollowing();
+                cameraTargetRef.current = null;
               }}
               minZoom={0.2}
               maxZoom={2}
@@ -1707,6 +1716,7 @@ function CanvasInner(props: {
                   embedded={props.embedded}
                   onChange={(percent) => {
                     stopFollowing();
+                    cameraTargetRef.current = null;
                     void rf.zoomTo(percent / 100, { duration: 180 });
                   }}
                 />
