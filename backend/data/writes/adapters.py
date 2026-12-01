@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -12,6 +12,8 @@ from data.models import DataSource
 from data.writes.guard import WriteRejected, WriteStatement
 
 _CHUNK = 200
+_SQLITE_MAX_VARS = 900
+_FK_SIDE_EFFECTS = {"CASCADE", "SET NULL", "SET DEFAULT"}
 
 
 @dataclass
@@ -77,6 +79,8 @@ def _chunks(items: list, size: int = _CHUNK) -> Iterator[list]:
 
 
 def _key_filter(pk: list[str], keys: list[tuple], ph: str) -> tuple[str, list]:
+    if not pk:
+        raise WriteRejected("The table has no primary key, so its rows cannot be addressed.")
     one = "(" + " AND ".join(f"{_qi(c)} = {ph}" for c in pk) + ")"
     params: list = []
     for key in keys:
@@ -85,7 +89,10 @@ def _key_filter(pk: list[str], keys: list[tuple], ph: str) -> tuple[str, list]:
 
 
 class RowTxn(Protocol):
-    def fetch(self, table: str, pk: list[str], keys: list[tuple]) -> dict[tuple, dict | None]: ...
+    def fetch(self, table: str, pk: list[str], keys: list[tuple]) -> dict[tuple, dict | None]:
+        """Lock and read rows. Keys may hold encoded or decoded values; the result is keyed by the
+        caller's original key tuples and rows come back in the same encoded form as RowChange."""
+
     def delete(self, table: str, pk: list[str], keys: list[tuple]) -> None: ...
     def insert(self, table: str, rows: list[dict]) -> None: ...
     def update(self, table: str, pk: list[str], rows: list[dict]) -> None: ...
@@ -93,6 +100,9 @@ class RowTxn(Protocol):
 
 class WriteAdapter(Protocol):
     def primary_key(self, table: str) -> list[str]: ...
+
+    def check_table(self, table: str) -> None:
+        """Raise WriteRejected when a write to the table could have effects capture cannot see."""
 
     def run_captured(
         self,
@@ -124,28 +134,26 @@ class _SqliteTxn:
             return v.isoformat(sep=" ")
         if isinstance(v, date):
             return v.isoformat()
-        if isinstance(v, (dict, list)):
-            return json.dumps(encode_value(v))
         return v
 
     def fetch(self, table, pk, keys):
         found: dict[tuple, dict] = {}
-        keys = [tuple(decode_value(x) for x in k) for k in keys]
-        for chunk in _chunks(keys):
+        keys = list(keys)
+        bound = [tuple(self._param(x) for x in k) for k in keys]
+        for chunk in _chunks(bound, max(1, _SQLITE_MAX_VARS // max(1, len(pk)))):
             where, params = _key_filter(pk, chunk, "?")
-            cur = self.conn.execute(
-                f"SELECT * FROM {_qi(table)} WHERE {where}", [self._param(p) for p in params]
-            )
+            cur = self.conn.execute(f"SELECT * FROM {_qi(table)} WHERE {where}", params)
             names = [d[0] for d in cur.description]
             for values in cur.fetchall():
                 row = dict(zip(names, values))
                 found[tuple(row[c] for c in pk)] = _encode_row(row)
-        return {k: found.get(tuple(decode_value(x) for x in k)) for k in keys}
+        return {k: found.get(b) for k, b in zip(keys, bound)}
 
     def delete(self, table, pk, keys):
-        for chunk in _chunks(list(keys)):
+        bound = [tuple(self._param(x) for x in k) for k in keys]
+        for chunk in _chunks(bound, max(1, _SQLITE_MAX_VARS // max(1, len(pk)))):
             where, params = _key_filter(pk, chunk, "?")
-            self.conn.execute(f"DELETE FROM {_qi(table)} WHERE {where}", [self._param(p) for p in params])
+            self.conn.execute(f"DELETE FROM {_qi(table)} WHERE {where}", params)
 
     def insert(self, table, rows):
         for row in rows:
@@ -177,6 +185,35 @@ class SqliteWriteAdapter:
         conn.execute("PRAGMA busy_timeout = 30000")
         return conn
 
+    @staticmethod
+    def _rollback(conn: sqlite3.Connection) -> None:
+        with suppress(Exception):
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+
+    def check_table(self, table: str) -> None:
+        conn = self._connect()
+        try:
+            xinfo = conn.execute(f"PRAGMA table_xinfo({_qi(table)})").fetchall()
+            if not xinfo:
+                raise WriteRejected(f"Table {table} does not exist.")
+            if any(r[6] in (2, 3) for r in xinfo):
+                raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.")
+            if conn.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name = ? COLLATE NOCASE", (table,)
+            ).fetchone()[0]:
+                raise WriteRejected(f"Table {table} has triggers, which can change other rows.")
+            for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+                for fk in conn.execute(f"PRAGMA foreign_key_list({_qi(name)})").fetchall():
+                    actions = {str(fk[5]).upper(), str(fk[6]).upper()}
+                    if str(fk[2]).lower() == table.lower() and actions & _FK_SIDE_EFFECTS:
+                        raise WriteRejected(
+                            f"Table {name} references {table} with a cascading foreign key, "
+                            "so a write could change other tables."
+                        )
+        finally:
+            conn.close()
+
     def primary_key(self, table: str) -> list[str]:
         conn = self._connect()
         try:
@@ -186,6 +223,7 @@ class SqliteWriteAdapter:
         return [r[1] for r in sorted((r for r in info if r[5] > 0), key=lambda r: r[5])]
 
     def run_captured(self, stmt, *, commit, verify=None):
+        self.check_table(stmt.table)
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -196,8 +234,7 @@ class SqliteWriteAdapter:
                 conn.execute("COMMIT" if commit else "ROLLBACK")
                 return changes
             except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback(conn)
                 raise
         finally:
             conn.close()
@@ -207,36 +244,37 @@ class SqliteWriteAdapter:
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({_qi(table)})").fetchall()]
         if not cols:
             raise WriteRejected(f"Table {table} does not exist.")
-        conn.execute("CREATE TEMP TABLE _aw_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT, before TEXT, after TEXT)")
+        n = len(cols)
+        # Untyped temp columns keep raw storage values, so REAL keeps full precision (no JSON text).
+        slots = [f"b{i}" for i in range(n)] + [f"a{i}" for i in range(n)]
+        conn.execute(f"CREATE TEMP TABLE _aw_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, op, {', '.join(slots)})")
 
-        def obj(ref: str) -> str:
-            return "json_object(" + ", ".join(f"'{c.replace(chr(39), chr(39) * 2)}', {ref}.{_qi(c)}" for c in cols) + ")"
+        def refs(ref: str | None) -> list[str]:
+            return [f"{ref}.{_qi(c)}" if ref else "NULL" for c in cols]
 
         specs = [
-            ("insert", "INSERT", "NULL", obj("NEW")),
-            ("update", "UPDATE", obj("OLD"), obj("NEW")),
-            ("delete", "DELETE", obj("OLD"), "NULL"),
+            ("insert", "INSERT", None, "NEW"),
+            ("update", "UPDATE", "OLD", "NEW"),
+            ("delete", "DELETE", "OLD", None),
         ]
-        for op, event, before, after in specs:
+        for op, event, old, new in specs:
+            values = ", ".join([f"'{op}'"] + refs(old) + refs(new))
             conn.execute(
                 f"CREATE TEMP TRIGGER _aw_{op} AFTER {event} ON {_qi(table)} FOR EACH ROW BEGIN "
-                f"INSERT INTO _aw_changes (op, before, after) VALUES ('{op}', {before}, {after}); END"
+                f"INSERT INTO _aw_changes (op, {', '.join(slots)}) VALUES ({values}); END"
             )
-        try:
-            conn.execute(_strip_sql(stmt.sql))
-        except sqlite3.Error as exc:
-            if "BLOB" in str(exc).upper() and "JSON" in str(exc).upper():
-                raise WriteRejected("Binary column values are not supported for previewable writes.") from exc
-            raise
-        raw = conn.execute("SELECT op, before, after FROM _aw_changes ORDER BY seq").fetchall()
+        conn.execute(_strip_sql(stmt.sql))
+        raw = conn.execute("SELECT * FROM _aw_changes ORDER BY seq").fetchall()
         for op, *_ in specs:
             conn.execute(f"DROP TRIGGER _aw_{op}")
         conn.execute("DROP TABLE _aw_changes")
 
-        def norm(text: str | None) -> dict | None:
-            return None if text is None else _encode_row(json.loads(text))
-
-        return _changes_from(raw, norm)
+        changes = []
+        for _seq, op, *vals in raw:
+            before = None if op == "insert" else _encode_row(dict(zip(cols, vals[:n])))
+            after = None if op == "delete" else _encode_row(dict(zip(cols, vals[n:])))
+            changes.append(RowChange(op, before, after))
+        return changes
 
     @contextmanager
     def transaction(self):
@@ -246,8 +284,7 @@ class SqliteWriteAdapter:
             try:
                 yield _SqliteTxn(conn)
             except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback(conn)
                 raise
             else:
                 conn.execute("COMMIT")
@@ -273,6 +310,18 @@ def _pg_column_types(conn, table: str) -> dict[str, str]:
     return dict(rows)
 
 
+_PG_SUPPORTED_TYPES = {
+    "int2", "int4", "int8", "numeric", "float4", "float8", "text", "varchar", "bpchar",
+    "bool", "date", "timestamp", "timestamptz", "uuid",
+}
+
+
+def _pg_require_supported_types(table: str, types: dict[str, str]) -> None:
+    for name, typ in types.items():
+        if typ not in _PG_SUPPORTED_TYPES:
+            raise WriteRejected(f"Column {table}.{name} has type {typ.lstrip('_')}, which cannot be previewed or reverted.")
+
+
 def _pg_normaliser(types: dict[str, str]) -> Callable[[Any], dict | None]:
     """Turn a to_jsonb text image into a JSON-safe row using the catalog column types."""
 
@@ -285,8 +334,6 @@ def _pg_normaliser(types: dict[str, str]) -> Callable[[Any], dict | None]:
             typ = types.get(name)
             if value is None:
                 out[name] = None
-            elif typ == "bytea":
-                raise WriteRejected("Binary column values are not supported for previewable writes.")
             elif typ == "numeric":
                 out[name] = {"$decimal": str(Decimal(value) if not isinstance(value, Decimal) else value)}
             elif typ in ("float4", "float8"):
@@ -294,21 +341,10 @@ def _pg_normaliser(types: dict[str, str]) -> Callable[[Any], dict | None]:
             elif typ in ("timestamp", "timestamptz", "date"):
                 out[name] = {"$ts": value}
             else:
-                out[name] = _plain(value)
+                out[name] = value
         return out
 
     return norm
-
-
-def _plain(value: Any) -> Any:
-    """Collapse parse_float=Decimal results (json/jsonb columns) back to plain numbers."""
-    if isinstance(value, Decimal):
-        return float(value)
-    if isinstance(value, dict):
-        return {k: _plain(x) for k, x in value.items()}
-    if isinstance(value, list):
-        return [_plain(x) for x in value]
-    return value
 
 
 class _PgTxn:
@@ -317,27 +353,22 @@ class _PgTxn:
 
     @staticmethod
     def _param(v: Any) -> Any:
-        from psycopg.types.json import Jsonb
-
-        v = decode_value(v)
-        if isinstance(v, (dict, list)):
-            return Jsonb(encode_value(v))
-        return v
+        return decode_value(v)
 
     def fetch(self, table, pk, keys):
         norm = _pg_normaliser(_pg_column_types(self.conn, table))
         found: dict[tuple, dict] = {}
-        keys = [tuple(decode_value(x) for x in k) for k in keys]
-        for chunk in _chunks(keys):
+        keys = list(keys)
+        decoded = [tuple(decode_value(x) for x in k) for k in keys]
+        for chunk in _chunks(decoded):
             where, params = _key_filter(pk, chunk, "%s")
             rows = self.conn.execute(
-                f"SELECT to_jsonb(t)::text FROM {_qi(table)} t WHERE {where} FOR UPDATE",
-                [self._param(p) for p in params],
+                f"SELECT to_jsonb(t)::text FROM {_qi(table)} t WHERE {where} FOR UPDATE", params
             ).fetchall()
             for (text,) in rows:
                 row = norm(text)
                 found[tuple(decode_value(row[c]) for c in pk)] = row
-        return {k: found.get(k) for k in keys}
+        return {k: found.get(d) for k, d in zip(keys, decoded)}
 
     def delete(self, table, pk, keys):
         for chunk in _chunks(list(keys)):
@@ -374,6 +405,36 @@ class PostgresWriteAdapter:
 
         return psycopg.connect(self.dsn)
 
+    def check_table(self, table: str) -> None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT c.oid IS NOT NULL,
+                  EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0
+                          AND NOT a.attisdropped AND a.attgenerated <> ''),
+                  EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = c.oid AND NOT g.tgisinternal),
+                  EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.confrelid = c.oid
+                          AND (k.confupdtype IN ('c', 'n', 'd') OR k.confdeltype IN ('c', 'n', 'd'))),
+                  EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhparent = c.oid) OR c.relkind = 'p'
+                FROM (SELECT to_regclass(%s) AS reg) r
+                LEFT JOIN pg_class c ON c.oid = r.reg
+                """,
+                (_qi(table),),
+            ).fetchone()
+        exists, generated, triggers, cascading, inherited = row
+        if not exists:
+            raise WriteRejected(f"Table {table} does not exist.")
+        if generated:
+            raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.")
+        if triggers:
+            raise WriteRejected(f"Table {table} has triggers, which can change other rows.")
+        if cascading:
+            raise WriteRejected(
+                f"Table {table} is referenced by a cascading foreign key, so a write could change other tables."
+            )
+        if inherited:
+            raise WriteRejected(f"Table {table} is partitioned or has inheritance children.")
+
     def primary_key(self, table: str) -> list[str]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -390,6 +451,7 @@ class PostgresWriteAdapter:
         return [r[0] for r in rows]
 
     def run_captured(self, stmt, *, commit, verify=None):
+        self.check_table(stmt.table)
         conn = self._connect()
         try:
             try:
@@ -397,7 +459,8 @@ class PostgresWriteAdapter:
                 if verify is not None:
                     verify(changes)
             except BaseException:
-                conn.rollback()
+                with suppress(Exception):
+                    conn.rollback()
                 raise
             conn.commit() if commit else conn.rollback()
             return changes
@@ -406,7 +469,9 @@ class PostgresWriteAdapter:
 
     def _capture(self, conn, stmt: WriteStatement) -> list[RowChange]:
         table = stmt.table
-        norm = _pg_normaliser(_pg_column_types(conn, table))
+        types = _pg_column_types(conn, table)
+        _pg_require_supported_types(table, types)
+        norm = _pg_normaliser(types)
         conn.execute(
             "CREATE TEMP TABLE _aw_changes (seq bigserial PRIMARY KEY, op text, before jsonb, after jsonb) "
             "ON COMMIT DROP"
@@ -436,7 +501,8 @@ class PostgresWriteAdapter:
             try:
                 yield _PgTxn(conn)
             except BaseException:
-                conn.rollback()
+                with suppress(Exception):
+                    conn.rollback()
                 raise
             else:
                 conn.commit()
