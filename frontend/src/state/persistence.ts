@@ -149,6 +149,7 @@ function readConversation(value: unknown): Conversation | null {
     error: typeof record.error === "string" ? record.error : null,
     createdAt: record.createdAt,
     writes: {},
+    writeRejections: {},
     pendingRevert: null,
     revertOutcomes: readRevertOutcomes(record.revertOutcomes),
   };

@@ -28,6 +28,8 @@ import { TemporaryChatControl } from "../TemporaryChatControl";
 import { DialectIcon, dialectLabel } from "../home/DialectIcon";
 import { buildNodes } from "../../lib/buildNodes";
 import { confirmNodesFor } from "../../lib/confirmNodes";
+import { buildRounds } from "../../lib/buildRounds";
+import { writeNoteFor } from "../../lib/writeNotes";
 import type { ThreadNode } from "../../lib/buildNodes";
 import { cardLabel } from "./cardKind";
 import { cn } from "../../lib/cn";
@@ -1098,6 +1100,7 @@ function CanvasInner(props: {
 
         let cursorY = baseY;
         let questionsSeen = 0;
+        const roundTexts = buildRounds(conv).map((round) => round.answerText);
         groups.forEach((group, gi) => {
           const lastGroup = gi === groups.length - 1;
           const tn = groupCardContent(group.nodes);
@@ -1205,6 +1208,7 @@ function CanvasInner(props: {
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),
                     }
                   : undefined,
+              writeNote: tn.kind === "answer" ? writeNoteFor(conv, turn, roundTexts[turn]) : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined
                   ? (text) => props.onAnswer(conv.id, text)

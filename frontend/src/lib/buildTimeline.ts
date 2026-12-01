@@ -50,11 +50,12 @@ export type WriteEvent =
       writes: { write_id: string; task_id?: string; thread_label: string; table: string; kind: string; pk?: string[];
         rows: WireRow[] }[] }
   | { type: "revert_blocked"; write_ids: string[]; reason: string; rows: unknown[]; sql: string[] }
-  | { type: "write_reverted"; write_ids: string[] };
+  | { type: "write_reverted"; write_ids: string[] }
+  | { type: "write_rejected"; turn: number; category: string; rows?: number | null; limit?: number | null };
 
 const WRITE_EVENT_TYPES = new Set([
   "write_confirmation_request", "write_applied", "write_discarded",
-  "revert_confirmation_request", "revert_blocked", "write_reverted",
+  "revert_confirmation_request", "revert_blocked", "write_reverted", "write_rejected",
 ]);
 
 /** Id of the card for an agent-started revert that was blocked (the plan itself has none). */

@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { proseOutsideFences, rejectionNote, writeNoteFor } from "./writeNotes";
+import type { Conversation } from "../state/types";
+import type { DataSource } from "../api/bff";
+
+function conv(extra: Partial<Conversation> = {}, sourceType = "test_write"): Conversation {
+  return {
+    id: "t1", database: "db", databases: ["db"], mode: "agent", canvasWorkId: null, parentThreadId: null, parentNodeId: null,
+    title: "q", summary: null, rawEvents: [], timeline: [], pendingQuestion: null, status: "done", turnInFlight: false,
+    sseConnected: true, error: null, createdAt: 1, writes: {}, pendingRevert: null, writeRejections: {},
+    source: { id: "s", source_type: sourceType } as DataSource,
+    ...extra,
+  };
+}
+const write = (status: "pending" | "applied" | "discarded" | "reverted", turn = 0) =>
+  ({ writeId: "w1", turn, table: "t", kind: "update" as const, rowCount: 1, rows: [], status });
+
+describe("rejectionNote", () => {
+  it("maps each category to its exact copy", () => {
+    const n = (category: string, rows: number | null = null, limit: number | null = null) =>
+      rejectionNote({ category: category as never, rows, limit });
+    expect(n("already_matches")).toBe("No change made: the data already matches your request.");
+    expect(n("no_rows")).toBe("No change made: no rows match your request.");
+    expect(n("unsupported")).toBe("No change made: AurigaSQL can only add, edit or delete rows in one table. It can't change the table itself.");
+    expect(n("unsafe_table")).toBe("No change made: changes to this table couldn't be undone afterwards, so they're not allowed.");
+    expect(n("too_many_rows", 12, 10)).toBe("No change made: this would change 12 rows; at most 10 can be changed at once.");
+    expect(n("read_only")).toBe("No change made: this data source is read-only.");
+  });
+});
+
+describe("proseOutsideFences", () => {
+  it("strips sql fences and trims", () => {
+    expect(proseOutsideFences("```sql\nSELECT 1\n```\n\nI can't drop tables.  ")).toBe("I can't drop tables.");
+    expect(proseOutsideFences("Sorry, no.\n```sql\nSELECT 1\n```")).toBe("Sorry, no.");
+  });
+  it("is null when only code is present", () => {
+    expect(proseOutsideFences("```sql\nSELECT 1\n```")).toBeNull();
+    expect(proseOutsideFences("  ")).toBeNull();
+    expect(proseOutsideFences(null)).toBeNull();
+  });
+});
+
+describe("writeNoteFor", () => {
+  const rejections = { 0: { category: "no_rows" as const, rows: null, limit: null } };
+
+  it("shows the rejection note when nothing was written in that turn", () => {
+    expect(writeNoteFor(conv({ writeRejections: rejections }), 0, null)).toBe("No change made: no rows match your request.");
+    expect(writeNoteFor(conv({ writeRejections: rejections, writes: { w1: write("discarded") } }), 0, null))
+      .toBe("No change made: no rows match your request.");
+  });
+
+  it("hides it when a write in that turn was applied, reverted or pending", () => {
+    for (const status of ["applied", "reverted", "pending"] as const) {
+      expect(writeNoteFor(conv({ writeRejections: rejections, writes: { w1: write(status) } }), 0, "Prose here.")).toBeNull();
+    }
+    // a write in another turn does not hide it
+    expect(writeNoteFor(conv({ writeRejections: rejections, writes: { w1: write("applied", 1) } }), 0, null)).not.toBeNull();
+  });
+
+  it("prefers the rejection note over prose", () => {
+    expect(writeNoteFor(conv({ writeRejections: rejections }), 0, "I could not.")).toBe("No change made: no rows match your request.");
+  });
+
+  it("shows prose for test_write sources only", () => {
+    const text = "```sql\nSELECT 1\n```\nI can't remove tables.";
+    expect(writeNoteFor(conv(), 0, text)).toBe("I can't remove tables.");
+    expect(writeNoteFor(conv({}, "demo"), 0, text)).toBeNull();
+    expect(writeNoteFor(conv({ source: undefined }), 0, text)).toBeNull();
+  });
+
+  it("copes with conversations saved before writeRejections existed", () => {
+    expect(writeNoteFor(conv({ writeRejections: undefined }), 0, null)).toBeNull();
+  });
+});

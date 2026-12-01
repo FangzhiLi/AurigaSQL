@@ -257,4 +257,40 @@ describe("final review fixes", () => {
     });
     expect(conv(answered).writes.w2).toMatchObject({ status: "discarded", reason: "conflict" });
   });
+
+  describe("write_rejected", () => {
+    const rejected = (turn: number, category: string, rows: number | null = null, limit: number | null = null) =>
+      ({ type: "write_rejected", turn, category, rows, limit });
+
+    it("stores the latest rejection per turn and keeps the event in rawEvents", () => {
+      let s = send(start(), rejected(0, "unsupported"));
+      s = send(s, rejected(0, "too_many_rows", 12, 10));
+      s = send(s, rejected(1, "no_rows"));
+      expect(conv(s).writeRejections).toEqual({
+        0: { category: "too_many_rows", rows: 12, limit: 10 },
+        1: { category: "no_rows", rows: null, limit: null },
+      });
+      expect(conv(s).rawEvents.map((e) => e.type)).toEqual(["write_rejected", "write_rejected", "write_rejected"]);
+    });
+
+    it("applies after done without reopening the conversation", () => {
+      let s = send(start(), { type: "done" });
+      s = send(s, rejected(0, "read_only"));
+      expect(conv(s).status).toBe("done");
+      expect(conv(s).turnInFlight).toBe(false);
+      expect(conv(s).writeRejections?.[0]?.category).toBe("read_only");
+    });
+
+    it("folds rejections from snapshots", () => {
+      const events = [rejected(0, "no_rows")];
+      let s = reducer(start(), { type: "SYNC_SESSION_STATE", id: "t1", state: { agent_events: events } });
+      expect(conv(s).writeRejections?.[0]?.category).toBe("no_rows");
+      s = reducer(start(), { type: "SYNC_AGENT_EVENTS", id: "t1", events: events as never[] });
+      expect(conv(s).writeRejections?.[0]?.category).toBe("no_rows");
+    });
+
+    it("starts empty", () => {
+      expect(conv(start()).writeRejections).toEqual({});
+    });
+  });
 });

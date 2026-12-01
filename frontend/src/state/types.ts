@@ -31,6 +31,9 @@ export type WriteSummary = {
   pk?: string[]; // the table's primary key columns (rows are keyed by these)
   reason?: string; // why a discarded write was not applied ("conflict", "declined", ...)
 };
+export type WriteRejectionCategory =
+  | "already_matches" | "no_rows" | "unsupported" | "unsafe_table" | "too_many_rows" | "read_only";
+export type WriteRejection = { category: WriteRejectionCategory; rows: number | null; limit: number | null };
 export type BlockedRow = {
   table: string;
   key: Record<string, unknown>;
@@ -89,6 +92,7 @@ export type Conversation = {
   createdAt: number;
   writes: Record<string, WriteSummary>; // database writes the agent proposed, by write id
   pendingRevert: RevertPlan | null; // a revert plan waiting for the user's confirmation
+  writeRejections?: Record<number, WriteRejection>; // latest refused write per turn (absent in conversations saved before)
   revertOutcomes?: RevertOutcome[]; // reverts that went through (absent in conversations saved before)
 };
 

@@ -40,6 +40,8 @@ import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
+import { WriteNote } from "./WriteNote";
+import { writeNoteFor } from "../../lib/writeNotes";
 
 type Clarification = { q: string; a: string | null };
 
@@ -692,6 +694,7 @@ export function AgentResultPage(props: {
                             </section>
                           )} */}
 
+                          <WriteNote text={writeNoteFor(conv, i, round.answerText)} />
                           <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
                           {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />

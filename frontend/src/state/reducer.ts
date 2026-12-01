@@ -1,6 +1,6 @@
 import { blockedRevertId, buildTimeline, isWriteEvent, type RawAgentEvent, type WriteEvent } from "../lib/buildTimeline";
 import { conversationWorkId } from "../lib/conversationHistory";
-import type { Action, AppState, Conversation, RevertOutcome, RevertPlan, WriteSummary } from "./types";
+import type { Action, AppState, Conversation, RevertOutcome, RevertPlan, WriteRejection, WriteSummary } from "./types";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
 import { isLivePlan, isStale, toBlockedRows } from "../lib/writeState";
 import { assignHistoryAvatar } from "../lib/historyAvatar";
@@ -60,17 +60,23 @@ function markWritesRanked(writes: Record<string, WriteSummary>, ids: string[], s
   return next;
 }
 
-type WriteState = Pick<Conversation, "writes" | "pendingRevert">;
+type WriteState = Pick<Conversation, "writes" | "pendingRevert" | "writeRejections">;
 
 /** Applies a stream event to the write state. Never touches the conversation status. */
 function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
-  const { writes, pendingRevert } = c;
+  const { writes, pendingRevert, writeRejections } = c;
   if (evt.type === "runtime_status") {
     // The agent resumes once a revert it proposed is settled (declined or timed out).
     const stale = evt.status === "running" && isLivePlan(pendingRevert) && !pendingRevert.startedByButton;
-    return { writes, pendingRevert: stale ? null : pendingRevert };
+    return { writes, pendingRevert: stale ? null : pendingRevert, writeRejections };
   }
-  if (!isWriteEvent(evt)) return { writes, pendingRevert };
+  if (!isWriteEvent(evt)) return { writes, pendingRevert, writeRejections };
+  if (evt.type === "write_rejected") {
+    const rejection: WriteRejection = {
+      category: evt.category as WriteRejection["category"], rows: evt.rows ?? null, limit: evt.limit ?? null,
+    };
+    return { writes, pendingRevert, writeRejections: { ...writeRejections, [evt.turn]: rejection } };
+  }
   switch (evt.type) {
     case "write_confirmation_request":
       return {
@@ -144,7 +150,7 @@ function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
 function foldWriteEvents(c: Conversation, events: RawAgentEvent[]): WriteState {
   return events.slice(c.rawEvents.length).reduce<WriteState>(
     (acc, evt) => applyWriteEvent({ ...c, ...acc }, evt),
-    { writes: c.writes, pendingRevert: c.pendingRevert },
+    { writes: c.writes, pendingRevert: c.pendingRevert, writeRejections: c.writeRejections },
   );
 }
 
@@ -175,6 +181,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: action.createdAt,
         writes: {},
+        writeRejections: {},
         pendingRevert: null,
       };
       Object.assign(conversation, assignHistoryAvatar(state.conversations, conversation));
@@ -238,6 +245,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: pending?.createdAt ?? action.createdAt,
         writes: {},
+        writeRejections: {},
         pendingRevert: null,
       };
       Object.assign(conv, pending ? {
@@ -295,6 +303,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         createdAt: action.createdAt,
         writes: {},
+        writeRejections: {},
         pendingRevert: null,
       };
       Object.assign(conv, assignHistoryAvatar(state.conversations, conv));
