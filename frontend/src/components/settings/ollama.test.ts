@@ -159,7 +159,7 @@ describe("baseForMode", () => {
 describe("ollamaKeyPlaceholder", () => {
   const edit = { editing: true, hasSavedKey: true, savedApiBase: "http://gpu-box:11434" };
   it("asks for the key again only when a saved key exists and the address changed", () => {
-    expect(ollamaKeyPlaceholder({ ...edit, mode: "local", apiBase: "http://other:11434" })).toBe("Enter the key again for this address");
+    expect(ollamaKeyPlaceholder({ ...edit, mode: "local", apiBase: "http://other:11434" })).toBe("Enter API key");
     expect(ollamaKeyPlaceholder({ ...edit, hasSavedKey: false, mode: "local", apiBase: "http://other:11434" })).toBe(
       "Only if your Ollama server needs one",
     );
@@ -174,7 +174,7 @@ describe("ollamaKeyPlaceholder", () => {
     expect(ollamaKeyPlaceholder({ ...cloud, editing: true, hasSavedKey: true, savedApiBase: "https://www.ollama.com" })).toBe(
       "Saved — leave blank to keep it",
     );
-    expect(ollamaKeyPlaceholder({ ...cloud, ...edit })).toBe("Enter the key again for this address");
+    expect(ollamaKeyPlaceholder({ ...cloud, ...edit })).toBe("Enter API key");
     expect(ollamaKeyPlaceholder({ ...cloud, ...edit, hasSavedKey: false })).toBe("Paste your Ollama API key");
   });
 });

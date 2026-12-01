@@ -13,13 +13,57 @@ from typing import Iterator, List, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError
 
 from shared.config import CONFIG_DIR
-from shared.ollama import is_ollama_cloud
+from shared.ollama import is_ollama_cloud, normalize_ollama_base
 
 logger = logging.getLogger(__name__)
 
 PROFILE_PATH = CONFIG_DIR / "llm_profiles.json"
 LOCK_PATH = CONFIG_DIR / "llm_profiles.lock"
 MASK_SENTINELS = {"****", "set", "__MASKED__", "Key already saved"}
+
+
+def _address_key(provider: str, api_base: str) -> str:
+    """A comparison key for an endpoint. Never send requests to it."""
+    if provider == "ollama":
+        return normalize_ollama_base(api_base)
+    return (api_base or "").strip().rstrip("/").lower()
+
+
+def _model_route(model: str) -> str:
+    """The LiteLLM route a model string picks ("openai", "replicate", ...; "" when it has no prefix).
+
+    Some routes send to a fixed host and ignore api_base, so the route matters as much as the endpoint.
+    """
+    model = (model or "").strip()
+    return model.split("/", 1)[0].lower() if "/" in model else ""
+
+
+def reusable_saved_key(
+    profile: Optional[StoredProfile], provider: str, api_base: str, *, model: Optional[str] = None
+) -> str:
+    """The profile's saved key, but only for the provider, address and model route it was saved with.
+
+    Anything else gets "", so a saved key never goes to an endpoint the user didn't save it for.
+    `model=None` skips the route check; only for callers that send straight to api_base (the Ollama probe).
+    """
+    if (
+        profile is not None
+        and profile.provider == provider
+        and _address_key(provider, profile.api_base) == _address_key(provider, api_base)
+        and (model is None or _same_model_target(profile, model))
+    ):
+        return profile.api_key
+    return ""
+
+
+def _same_model_target(profile: StoredProfile, model: str) -> bool:
+    if _model_route(profile.model) != _model_route(model):
+        return False
+    # Only OpenAI-compatible profiles accept any model string. With no endpoint and no prefix, LiteLLM guesses
+    # the host from the name (claude-* -> Anthropic, command-* -> Cohere), so only the saved model is safe.
+    if profile.provider == "other" and not profile.api_base.strip() and not _model_route(model):
+        return profile.model.strip() == model.strip()
+    return True
 
 
 def utc_now_iso() -> str:
