@@ -44,7 +44,7 @@ describe("revertStateForTurn", () => {
     let s = send(send(start(), request("w1")), applied("w1"));
     s = reducer(s, {
       type: "REVERT_PLANNED", id: "t1",
-      plan: { revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
+      plan: { revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
         writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }] },
     });
     expect(revertStateForTurn(conv(s), 1).status).toBe("waiting");
@@ -60,7 +60,7 @@ describe("revertStateForTurn", () => {
 
 describe("revertStateForTurn with plans", () => {
   const plan = (over: Partial<RevertPlan>): RevertPlan => ({
-    revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
+    revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
     writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }], ...over,
   });
   const withPlan = (p: RevertPlan) =>

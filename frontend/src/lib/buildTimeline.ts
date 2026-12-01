@@ -46,7 +46,7 @@ export type WriteEvent =
       kind: "insert" | "update" | "delete"; row_count: number; rows: WireRow[] }
   | { type: "write_applied"; write_id: string; turn: number; table: string; kind: "insert" | "update" | "delete"; row_count: number }
   | { type: "write_discarded"; write_id: string; reason: "declined" | "timeout" | "cancelled" | "conflict" }
-  | { type: "revert_confirmation_request"; revert_id: string; status: "ok" | "cascade";
+  | { type: "revert_confirmation_request"; revert_id: string; status: "ok" | "cascade"; target_ids?: string[];
       writes: { write_id: string; task_id?: string; thread_label: string; table: string; kind: string; rows: WireRow[] }[] }
   | { type: "revert_blocked"; write_ids: string[]; reason: string; rows: unknown[]; sql: string[] }
   | { type: "write_reverted"; write_ids: string[] };

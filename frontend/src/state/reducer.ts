@@ -107,6 +107,7 @@ function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
         revertId: evt.revert_id,
         sourceId: c.source?.id ?? "",
         status: evt.status,
+        targetIds: evt.target_ids ?? [],
         writes: evt.writes.map((w) => ({
           writeId: w.write_id, threadLabel: w.thread_label, table: w.table, kind: w.kind, rows: w.rows,
         })),
@@ -128,6 +129,7 @@ function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
         revertId: blockedRevertId(evt.write_ids),
         sourceId: c.source?.id ?? "",
         status: "blocked",
+        targetIds: evt.write_ids,
         writes: evt.write_ids.flatMap((id) => {
           const w = writes[id];
           return w ? [{ writeId: id, threadLabel: "", table: w.table, kind: w.kind, rows: w.rows }] : [];

@@ -615,7 +615,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           "rounded-2xl border px-4 py-3 transition-shadow",
           isMe ? "border-line bg-card" : "border-accent/30 bg-card",
           isAnswer && "border-accent bg-accent-soft",
-          tn.kind === "agent_question" && "border-accent/60 bg-accent-soft/60",
+          (tn.kind === "agent_question" || tn.kind === "write_confirm" || tn.kind === "revert_confirm") && "border-accent/60 bg-accent-soft/60",
           detailsOpen ? "shadow-lg" : "shadow-sm",
           selected && "border-accent shadow-[0_0_0_4px_var(--accent-soft)]",
           pulse && "animate-pulse border-accent",

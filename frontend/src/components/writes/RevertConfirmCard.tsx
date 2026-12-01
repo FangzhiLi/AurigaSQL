@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { BlockedRow, RevertPlan, WriteRow } from "../../state/types";
 import { CardButtons, CardError, CardLines, ConfirmShell, type CardVariant } from "./ConfirmShell";
-import { changedColumns, formatRows, rowKey } from "./formatRows";
+import { changedColumns, formatRows, rowKey, show } from "./formatRows";
 import { guardAnswer } from "./guardAnswer";
 
 type PlanWrite = RevertPlan["writes"][number];
@@ -18,7 +18,7 @@ function pairs(values: Record<string, unknown> | null, only?: string[]): string 
   if (!values) return "no row";
   return Object.entries(values)
     .filter(([k]) => !only || only.includes(k))
-    .map(([k, v]) => `${k} ${v === null || v === undefined ? "NULL" : typeof v === "object" ? JSON.stringify(v) : String(v)}`)
+    .map(([k, v]) => `${k} ${show(v)}`)
     .join(", ");
 }
 
@@ -52,7 +52,7 @@ export function RevertConfirmCard({
   };
 
   if (plan.status === "blocked" || plan.error) {
-    const lines = [...plan.blockedRows.map(blockedLine), ...plan.sql];
+    const lines = [...plan.blockedRows.map(blockedLine), ...plan.sql].map((line, i) => `${i + 1}. ${line}`);
     return (
       <ConfirmShell variant={variant} title="AurigaSQL wants to revert a change">
         <p className="mb-2 text-danger">{plan.error ?? plan.reason}</p>
@@ -69,9 +69,9 @@ export function RevertConfirmCard({
         ...restoreLines(w).map((line) => `   ${line}`),
       ])
     : plan.writes.flatMap(restoreLines).map((line, i) => `${i + 1}. ${line}`);
-  const later = Math.max(1, plan.writes.length - 1);
+  const later = Math.max(1, plan.writes.length - plan.targetIds.length);
   const title = cascade
-    ? `Reverting this needs ${later} later ${later === 1 ? "change" : "changes"} reverted first`
+    ? `Reverting this needs ${later} later change(s) reverted first`
     : "AurigaSQL wants to revert a change";
 
   return (
@@ -80,7 +80,7 @@ export function RevertConfirmCard({
         {cascade ? "These changes will be reverted, newest first." : "These rows will be restored."}
       </p>
       <CardLines lines={lines} />
-      <CardError message={plan.error ?? localError} />
+      <CardError message={localError} />
       <CardButtons
         disabled={disabled}
         secondary={{ label: "Cancel", onClick: () => void answer("cancel") }}

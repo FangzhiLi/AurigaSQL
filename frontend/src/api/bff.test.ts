@@ -262,7 +262,7 @@ describe("bff api contract", () => {
     }), { status: 200, statusText: "OK" })));
     const { bff } = await import("./bff");
     await expect(bff.revert("src1", ["w1"])).resolves.toMatchObject({
-      revertId: "r1", sourceId: "src1", status: "blocked", reason: "changed outside", answering: false, startedByButton: false,
+      revertId: "r1", sourceId: "src1", status: "blocked", targetIds: ["w1"], reason: "changed outside", answering: false, startedByButton: false,
       blockedRows: [{ table: "t", key: { id: 1 }, expected: { id: 2 }, current: { id: 9 }, foundByWrite: null }],
       sql: ["UPDATE t SET id = 1"],
     });

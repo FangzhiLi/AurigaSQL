@@ -35,6 +35,7 @@ import { ProcessTimeline, buildCheckpointGroups, buildCheckpoints, type Checkpoi
 import { RichText } from "./RichText";
 import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
+import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 
@@ -321,6 +322,7 @@ export function AgentResultPage(props: {
   // Transcript of every Q&A round so follow-ups append instead of overwriting.
   const rounds = useMemo(() => buildRounds(conv), [conv]);
   const revertNodes = useMemo(() => revertNodeIdsByRound(conv), [conv]);
+  const placement = revertPlacement(conv.pendingRevert, rounds);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followUpInputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -679,6 +681,15 @@ export function AgentResultPage(props: {
                     clarItems.push({ q: conv.pendingQuestion, a: null });
                   }
 
+                  const revertCard = conv.pendingRevert && (
+                    <RevertConfirmCard
+                      variant="chat"
+                      plan={conv.pendingRevert}
+                      onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
+                      onDismiss={() => props.onDismissRevert?.(conv.id)}
+                    />
+                  );
+
                   return (
                     <section
                       key={round.index}
@@ -711,20 +722,7 @@ export function AgentResultPage(props: {
                         ) : null;
                       })}
 
-                      {conv.pendingRevert && (
-                        round.revertIds.includes(conv.pendingRevert.revertId)
-                        || (isLast && conv.pendingRevert.startedByButton && !rounds.some((r) => r.revertIds.includes(conv.pendingRevert!.revertId)))
-                      ) && (
-                        <>
-                          {conv.pendingRevert.startedByButton && <QuestionBubble text="Revert this change" />}
-                          <RevertConfirmCard
-                            variant="chat"
-                            plan={conv.pendingRevert}
-                            onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
-                            onDismiss={() => props.onDismissRevert?.(conv.id)}
-                          />
-                        </>
-                      )}
+                      {placement && placement.round === i && !placement.afterProducts && revertCard}
 
                       {showProducts && (
                         <>
@@ -811,6 +809,13 @@ export function AgentResultPage(props: {
                                 : "No result was produced. Open the details panel to see what happened."}
                             </section>
                           )}
+                        </>
+                      )}
+
+                      {placement && placement.round === i && placement.afterProducts && (
+                        <>
+                          <QuestionBubble text="Revert this change" />
+                          {revertCard}
                         </>
                       )}
 

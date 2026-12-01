@@ -12,6 +12,16 @@ describe("formatRows", () => {
     expect(formatRows("update", rows, ["a", "b"])).toEqual(["#7 a 1 → 2, b NULL → z"]);
   });
 
+  it("unwraps decimal and timestamp tags", () => {
+    const rows = [{
+      before: { id: 1, price: { $decimal: "12.50" }, at: { $ts: "2026-01-02T03:04:05+00:00" } },
+      after: { id: 1, price: { $decimal: "13.00" }, at: { $ts: "2026-01-02T03:04:05+00:00" } },
+    }];
+    expect(changedColumns(rows)).toEqual(["price"]);
+    expect(formatRows("update", rows, ["price", "at"])).toEqual(["#1 price 12.50 → 13.00"]);
+    expect(formatRows("insert", [{ before: null, after: { id: { $decimal: "5" } } }], [])).toEqual(["#5 inserted"]);
+  });
+
   it("lines inserts and deletes", () => {
     expect(formatRows("insert", [{ before: null, after: { id: 1042, s: "a" } }], [])).toEqual(["#1042 inserted"]);
     expect(formatRows("delete", [{ before: { id: 1042, s: "a" }, after: null }], [])).toEqual(["#1042 deleted"]);

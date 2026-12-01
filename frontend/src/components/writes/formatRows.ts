@@ -2,9 +2,16 @@ import type { WriteRow } from "../../state/types";
 
 type Row = Record<string, unknown>;
 
-function show(value: unknown): string {
+/** A cell value as text. The backend wraps Postgres numeric and timestamp values as
+ *  {"$decimal": "12.50"} / {"$ts": "..."}; those show as their plain string. */
+export function show(value: unknown): string {
   if (value === null || value === undefined) return "NULL";
-  if (typeof value === "object") return JSON.stringify(value);
+  if (typeof value === "object") {
+    const keys = Object.keys(value as object);
+    const inner = keys.length === 1 ? (value as Record<string, unknown>)[keys[0]!] : undefined;
+    if ((keys[0] === "$decimal" || keys[0] === "$ts") && typeof inner === "string") return inner;
+    return JSON.stringify(value);
+  }
   return String(value);
 }
 

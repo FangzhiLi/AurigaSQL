@@ -21,7 +21,7 @@ export function ConfirmShell({ variant, title, children }: { variant: CardVarian
 
 export function CardLines({ lines }: { lines: string[] }) {
   return (
-    <div className="max-h-[200px] overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-card px-3 py-2 text-[12px] text-ink">
+    <div className="nopan nowheel max-h-[200px] overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl border border-line bg-card px-3 py-2 text-[12px] text-ink">
       {lines.map((line, i) => (
         <div key={i}>{line}</div>
       ))}

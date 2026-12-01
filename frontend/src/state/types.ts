@@ -40,6 +40,7 @@ export type RevertPlan = {
   revertId: string;
   sourceId: string;
   status: "ok" | "cascade" | "blocked";
+  targetIds: string[]; // the writes the user asked to revert; the rest of `writes` are later ones that must go first
   writes: { writeId: string; threadLabel: string; table: string; kind: string; rows: WriteRow[] }[];
   reason: string;
   startedByButton: boolean;

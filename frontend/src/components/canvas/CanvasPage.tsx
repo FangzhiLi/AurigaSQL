@@ -27,6 +27,7 @@ import { ChatStartupNotice } from "../ChatStartupNotice";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { DialectIcon, dialectLabel } from "../home/DialectIcon";
 import { buildNodes } from "../../lib/buildNodes";
+import { confirmNodesFor } from "../../lib/confirmNodes";
 import type { ThreadNode } from "../../lib/buildNodes";
 import { cardLabel } from "./cardKind";
 import { cn } from "../../lib/cn";
@@ -161,20 +162,6 @@ function isRedundantFinalTextNode(node: CardContent, nodes: CardContent[]): bool
   if (!/^```(?:sql)?\s*[\s\S]*```$/i.test(text)) return false;
   const sql = stripSqlFence(text);
   return nodes.some((candidate) => candidate.kind === "answer" && stripSqlFence(candidate.body) === sql);
-}
-
-/** A confirm node shows only while its write exists or its plan is the current one; a plan the
- *  user started from a Revert button has no timeline item, so it gets a node at the end. */
-function confirmNodesFor(conv: Conversation, nodes: ThreadNode[]): ThreadNode[] {
-  const plan = conv.pendingRevert;
-  const kept = nodes.filter((node) =>
-    node.kind === "write_confirm" ? !!conv.writes?.[node.refId ?? ""]
-      : node.kind === "revert_confirm" ? !!plan && plan.revertId === node.refId
-        : true);
-  if (plan && !kept.some((node) => node.kind === "revert_confirm" && node.refId === plan.revertId)) {
-    kept.push({ id: "pending-revert", kind: "revert_confirm", body: "", refId: plan.revertId });
-  }
-  return kept;
 }
 
 function canvasNodeIdForThreadNode(threadId: string, groups: ThreadGroup[], nodeId: string) {
@@ -1173,7 +1160,7 @@ function CanvasInner(props: {
                       })
                   : undefined,
               onRevert:
-                !props.onRevertConversation || (gi === 0 && tn.kind === "question" && !branchOrigin)
+                !props.onRevertConversation || tn.kind === "write_confirm" || tn.kind === "revert_confirm" || (gi === 0 && tn.kind === "question" && !branchOrigin)
                   ? undefined
                   : () => props.onRevertConversation?.(conv.id, tn.id),
               onCreateToolBranchDraft:

@@ -414,6 +414,7 @@ function parseRevertPlan(value: unknown): RevertPlan {
     revertId: expectString(record.revert_id, "revert_id"),
     sourceId: expectString(record.source_id, "source_id"),
     status: expectOneOf(record.status, ["ok", "cascade", "blocked"] as const, "status"),
+    targetIds: Array.isArray(record.target_ids) ? record.target_ids.filter((id): id is string => typeof id === "string") : [],
     writes: expectArray(record.writes, "writes", (w, i) => {
       const item = expectRecord(w, `writes[${i}]`);
       return {

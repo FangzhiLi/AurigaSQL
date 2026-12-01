@@ -86,7 +86,8 @@ export function branchContextCards(conversations: Conversation[], target: Branch
     const cutAt = index === chain.length - 1 ? target.parentNodeId : chain[index + 1].parentNodeId;
     const nodes = buildNodes(conv.timeline, conv.title);
     const end = cutAt ? nodes.findIndex((node) => node.id === cutAt) : -1;
-    const included = end >= 0 ? nodes.slice(0, end + 1) : nodes;
+    const included = (end >= 0 ? nodes.slice(0, end + 1) : nodes)
+      .filter((node) => node.kind !== "write_confirm" && node.kind !== "revert_confirm");
     return included.map((node, indexInThread) => ({ threadId: conv.id, threadTitle: conv.title, node, indexInThread }));
   });
 }

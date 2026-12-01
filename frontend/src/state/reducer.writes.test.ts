@@ -44,11 +44,11 @@ describe("write events", () => {
 
   it("stores a revert request with the conversation's source id", () => {
     const s = send(start(), {
-      type: "revert_confirmation_request", revert_id: "r1", status: "cascade",
+      type: "revert_confirmation_request", revert_id: "r1", status: "cascade", target_ids: ["w1"],
       writes: [{ write_id: "w1", task_id: "t1", thread_label: "Chat", table: "t", kind: "update", rows }],
     });
     expect(conv(s).pendingRevert).toEqual({
-      revertId: "r1", sourceId: "src1", status: "cascade", reason: "", startedByButton: false, answering: false, blockedRows: [], sql: [],
+      revertId: "r1", sourceId: "src1", status: "cascade", targetIds: ["w1"], reason: "", startedByButton: false, answering: false, blockedRows: [], sql: [],
       writes: [{ writeId: "w1", threadLabel: "Chat", table: "t", kind: "update", rows }],
     });
     expect(conv(s).timeline).toEqual([{ kind: "revert_request", revertId: "r1" }]);
@@ -101,7 +101,7 @@ describe("write actions", () => {
   it("a button-started revert leaves rawEvents unchanged", () => {
     let s = send(start(), request("w1"));
     const before = conv(s).rawEvents.length;
-    const plan: RevertPlan = { revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [] };
+    const plan: RevertPlan = { revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], writes: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [] };
     s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan });
     expect(conv(s).rawEvents).toHaveLength(before);
     expect(conv(s).pendingRevert).toEqual(plan);
@@ -110,7 +110,7 @@ describe("write actions", () => {
   it("REVERT_SETTLED marks writes reverted only when reverted", () => {
     let s = reducer(start(), { type: "WRITES_SYNCED", id: "t1", writes: [summary("w1", 1, "applied")] });
     const plan: RevertPlan = {
-      revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
+      revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
       writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }],
     };
     s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan });
@@ -125,7 +125,7 @@ describe("write actions", () => {
 
 const blockedRow = { table: "t", key: { id: 1 }, expected: { id: 1, n: "b" }, current: { id: 1, n: "x" }, found_by_write: null };
 const buttonPlan = (over: Partial<RevertPlan> = {}): RevertPlan => ({
-  revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false,
+  revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], reason: "", startedByButton: true, answering: false,
   blockedRows: [], sql: [], writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }], ...over,
 });
 

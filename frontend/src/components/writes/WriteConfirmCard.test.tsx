@@ -16,7 +16,7 @@ const noop = () => {};
 
 function plan(over: Partial<RevertPlan>): RevertPlan {
   return {
-    revertId: "r1", sourceId: "s", status: "ok", reason: "", startedByButton: false,
+    revertId: "r1", sourceId: "s", status: "ok", targetIds: ["w1"], reason: "", startedByButton: false,
     blockedRows: [], sql: [], answering: false,
     writes: [{ writeId: "w1", threadLabel: "Thread A", table: "orders", kind: "update", rows: write.rows }],
     ...over,
@@ -42,11 +42,11 @@ describe("WriteConfirmCard", () => {
   });
 
   it.each([
-    ["applied", "Applied · update 2 rows in orders"],
+    ["applied", "Applied · update 1 rows in orders"],
     ["discarded", "Discarded"],
     ["reverted", "Reverted"],
   ] as const)("collapses a %s write to one line without buttons", (status, line) => {
-    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status }} onAnswer={noop} />);
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
     expect(html).toContain(line);
     expect(html).not.toContain("<button");
     expect(html).not.toContain("wants to change data");
@@ -68,12 +68,60 @@ describe("RevertConfirmCard", () => {
       { writeId: "w1", threadLabel: "Oldest thread", table: "orders", kind: "update", rows: write.rows },
     ];
     const html = renderToStaticMarkup(
-      <RevertConfirmCard variant="canvas" plan={plan({ status: "cascade", writes })} onAnswer={noop} onDismiss={noop} />,
+      <RevertConfirmCard variant="canvas" plan={plan({ status: "cascade", writes, targetIds: ["w1"] })} onAnswer={noop} onDismiss={noop} />,
     );
-    expect(html).toContain("Reverting this needs 2 later changes reverted first");
+    expect(html).toContain("Reverting this needs 2 later change(s) reverted first");
     expect(html.indexOf("Newest thread")).toBeLessThan(html.indexOf("Middle thread"));
     expect(html.indexOf("Middle thread")).toBeLessThan(html.indexOf("Oldest thread"));
     expect(html.indexOf(">Cancel<")).toBeLessThan(html.indexOf(">Revert all<"));
+  });
+
+  it("cascade counts later writes as writes minus targets", () => {
+    const w = (id: string) => ({ writeId: id, threadLabel: id, table: "t", kind: "update", rows: [] });
+    const html = renderToStaticMarkup(
+      <RevertConfirmCard
+        variant="chat"
+        plan={plan({ status: "cascade", writes: [w("w3"), w("w2"), w("w1")], targetIds: ["w1", "w2"] })}
+        onAnswer={noop}
+        onDismiss={noop}
+      />,
+    );
+    expect(html).toContain("Reverting this needs 1 later change(s) reverted first");
+  });
+
+  it("unwraps decimal and timestamp tags in blocked rows", () => {
+    const html = renderToStaticMarkup(
+      <RevertConfirmCard
+        variant="chat"
+        plan={plan({
+          status: "blocked", reason: "r",
+          blockedRows: [{ table: "t", key: { id: 1 }, expected: { price: { $decimal: "12.50" } }, current: { price: { $ts: "2026-01-02T03:04:05+00:00" } }, foundByWrite: null }],
+        })}
+        onAnswer={noop}
+        onDismiss={noop}
+      />,
+    );
+    expect(html).toContain("price 12.50");
+    expect(html).toContain("price 2026-01-02T03:04:05+00:00");
+    expect(html).not.toContain("decimal");
+    expect(html).not.toContain("$ts");
+  });
+
+  it("numbers the lines of a blocked plan, rows then SQL", () => {
+    const html = renderToStaticMarkup(
+      <RevertConfirmCard
+        variant="chat"
+        plan={plan({
+          status: "blocked", reason: "r",
+          blockedRows: [{ table: "orders", key: { id: 1 }, expected: { s: "a" }, current: { s: "b" }, foundByWrite: null }],
+          sql: ["UPDATE orders SET s = 'a'"],
+        })}
+        onAnswer={noop}
+        onDismiss={noop}
+      />,
+    );
+    expect(html).toContain("1. orders #1");
+    expect(html).toContain("2. UPDATE orders");
   });
 
   it("disables both buttons while the answer is in flight", () => {
