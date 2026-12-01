@@ -20,8 +20,12 @@ from fastapi import HTTPException, Query, Request, Response, WebSocket, WebSocke
 from fastapi.responses import StreamingResponse
 
 from runtime.runtime import DbAgentRuntime
+from runtime.writes_bridge import plan_payload, write_summary
 from data.models import DataSource
 from data.registry import list_data_sources, list_demo_data_sources, resolve_data_source
+from data.sources_test_write import is_writable
+from data.writes.registry import service_for
+from data.writes.service import WriteConflict
 from data.engines.session import cleanup_data_session, create_data_session
 from data.connections.demo import (
     DEMO_PRESETS,
@@ -60,6 +64,8 @@ from api.schemas import (
     AnswerUserRequest,
     BranchAnswerRequest,
     CancelRequest,
+    ConfirmRevertRequest,
+    ConfirmWriteRequest,
     ConnectionCreateRequest,
     ConnectionTestRequest,
     ConnectionUpdateRequest,
@@ -71,6 +77,7 @@ from api.schemas import (
     LlmConfigUpdateRequest,
     OllamaModelsRequest,
     ProviderInput,
+    RevertRequest,
     SetDefaultRequest,
     TitleRequest,
     TurnRequest,
@@ -1563,6 +1570,63 @@ async def cancel_turn(req: CancelRequest):
     """Stop the in-flight dbagent turn best-effort."""
     hit = AGENT_RUNTIME.request_cancel(req.task_id)
     return {"status": "ok" if hit else "no_active_turn", "task_id": req.task_id}
+
+
+async def confirm_write(req: ConfirmWriteRequest):
+    """The user's answer to a write the session is waiting on; accepted once."""
+    try:
+        return await AGENT_RUNTIME.confirm_write(req.task_id, req.write_id, req.decision)
+    except KeyError as exc:
+        raise HTTPException(404, exc.args[0] if exc.args else "Not found") from None
+    except (ValueError, WriteConflict) as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+def _writable_source(source_id: str) -> DataSource:
+    try:
+        source = resolve_data_source(source_id)
+    except KeyError:
+        raise HTTPException(404, f"Unknown data source: {source_id}") from None
+    if not is_writable(source):
+        raise HTTPException(409, f"Data source is read-only: {source_id}")
+    return source
+
+
+async def revert_writes(req: RevertRequest):
+    """Plan reverting these writes (changes no data); works without a live session."""
+    source = _writable_source(req.source_id)
+    service = service_for(source)
+    try:
+        plan = await asyncio.to_thread(service.plan_revert, req.write_ids)
+    except KeyError as exc:
+        raise HTTPException(404, f"Unknown write: {exc.args[0] if exc.args else ''}") from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if plan.status == "blocked":
+        service.forget_plan(plan.id)  # it can never be executed
+    return plan_payload(plan, source.id)
+
+
+async def confirm_revert(req: ConfirmRevertRequest):
+    source = _writable_source(req.source_id)
+    try:
+        return await AGENT_RUNTIME.confirm_revert(source, req.revert_id, req.decision)
+    except KeyError:
+        raise HTTPException(404, f"Revert {req.revert_id} is not waiting for confirmation.") from None
+    except (ValueError, WriteConflict) as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+async def list_writes(task_id: str, source_id: str):
+    """This task's writes and their status, so a reloaded client can rebuild (and answer) its cards."""
+    try:
+        source = resolve_data_source(source_id)
+    except KeyError:
+        raise HTTPException(404, f"Unknown data source: {source_id}") from None
+    if not is_writable(source):
+        return {"writes": []}
+    records = service_for(source).log.for_task(task_id)
+    return {"writes": [write_summary(r) for r in sorted(records, key=lambda r: int(r.id[1:]))]}
 
 
 _TITLE_MAX_WORDS = 10

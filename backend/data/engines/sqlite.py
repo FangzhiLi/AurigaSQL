@@ -4,6 +4,7 @@ import json
 import shutil
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 from dbagent.agents.dbtools import DBType
@@ -89,7 +90,7 @@ def execute_final_sql(session: DataSourceSession, sql: str) -> str:
     if not db_path:
         return "SQL Error: SQLite database path was not initialized"
     try:
-        with _connect_readonly(Path(db_path)) as conn:
+        with closing(_connect_readonly(Path(db_path))) as conn:
             columns, rows = _execute_with_timeout(conn, sql)
     except Exception as exc:
         return f"SQL Error: {exc}"

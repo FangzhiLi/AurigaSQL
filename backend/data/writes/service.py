@@ -121,8 +121,10 @@ def _walk(writes: list[WriteRecord]) -> tuple[_Expected, dict[str, dict]]:
     for rec in sorted(writes, key=_order):
         for kid, (key, found) in _befores(rec).items():
             if kid in expected and expected[kid][3] != found and kid not in gaps:
+                # "current" here is the row the later write found, not the live row.
                 gaps[kid] = {
                     "table": rec.table, "key": dict(zip(rec.pk, key)), "expected": expected[kid][3], "current": found,
+                    "found_by_write": rec.id,
                 }
         for key, row in _effects(rec):
             expected[_key_id(rec.table, key)] = (rec.table, rec.pk, key, row)
@@ -141,7 +143,9 @@ def _changed_rows(tx: RowTxn, writes: list[WriteRecord]) -> list[dict]:
         for (kid, key, want), lookup in zip(items, keys):
             got = current[lookup]
             if got != want and kid not in changed:
-                changed[kid] = {"table": table, "key": dict(zip(pk, key)), "expected": want, "current": got}
+                changed[kid] = {
+                    "table": table, "key": dict(zip(pk, key)), "expected": want, "current": got, "found_by_write": None,
+                }
     return list(changed.values())
 
 
@@ -300,6 +304,13 @@ class WriteService:
             )
             self._plans[plan.id] = plan
             return plan
+
+    def get_plan(self, plan_id: str) -> RevertPlan:
+        """A plan that has been made and neither executed nor forgotten (KeyError otherwise)."""
+        return self._plans[plan_id]
+
+    def forget_plan(self, plan_id: str) -> None:
+        self._plans.pop(plan_id, None)
 
     def execute_revert(self, plan_id: str) -> list[WriteRecord]:
         """Revert every write in the plan in one transaction, newest first, if the data still matches."""

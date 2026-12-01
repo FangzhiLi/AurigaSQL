@@ -41,6 +41,7 @@ from dbagent.connectors.base import LLMConnector, LLMResponse, UsageStats
 
 from runtime.events import EventBus
 from runtime.trajectory_adapter import final_answer_events, trajectory_to_agent_events
+from runtime.writes_bridge import WriteBridge
 from data.engines.models import DataSourceSession
 from data.engines.session import cleanup_data_session, execute_final_sql
 from shared.config import LOGS_DIR
@@ -151,6 +152,10 @@ class SessionState:
     temporary: bool = False
     discard_requested: bool = False
     expiry: Optional[asyncio.TimerHandle] = None
+    turn: int = -1  # index of the current (or last) turn; run_turn makes the first one 0
+    pending_write_id: Optional[str] = None
+    pending_revert_id: Optional[str] = None
+    pending_notes: list[dict[str, Any]] = field(default_factory=list)  # added to trajectory after the running turn
 
 
 class DbAgentRuntime:
@@ -158,6 +163,7 @@ class DbAgentRuntime:
         self.event_bus = EventBus()
         self._sessions: dict[str, SessionState] = {}
         self._lock = asyncio.Lock()
+        self.writes = WriteBridge(self)
 
     async def init_session(
         self,
@@ -210,6 +216,7 @@ class DbAgentRuntime:
         state.done = False
         state.error = None
         state.running = True
+        state.turn += 1
         user_evt = {"type": "user_message", "text": message}
         self._publish_event(state, user_evt)
         self._publish_event(state, {"type": "runtime_status", "status": "running"})
@@ -296,7 +303,9 @@ class DbAgentRuntime:
             state.pending_question = None
             state.pending_answer = None
             state.running = False
-            snapshot = self.public_state(task_id) if state.temporary else None
+            state.trajectory.extend(state.pending_notes)
+            state.pending_notes.clear()
+            snapshot = self.public_state(task_id) if state.temporary or state.discard_requested else None
             if state.discard_requested:
                 self.cleanup(task_id)
             elif state.temporary:
@@ -320,8 +329,20 @@ class DbAgentRuntime:
         state.done = True
         if state.pending_answer and not state.pending_answer.done():
             state.pending_answer.set_result("The user cancelled the request.")
+        self.writes.cancel_waits(task_id)
         self._publish_event(state, {"type": "done"})
         return True
+
+    async def confirm_write(self, task_id: str, write_id: str, decision: str) -> dict[str, Any]:
+        return await self.writes.confirm_write(task_id, write_id, decision)
+
+    async def confirm_revert(self, source: Any, revert_id: str, decision: str) -> dict[str, Any]:
+        return await self.writes.confirm_revert(source, revert_id, decision)
+
+    def add_trajectory_note(self, state: SessionState, text: str) -> None:
+        """Add a user-role note to the agent's memory; a running turn gets it once it ends."""
+        note = {"role": "user", "content": text}
+        (state.pending_notes if state.running else state.trajectory).append(note)
 
     async def answer_user(self, task_id: str, answer: str) -> bool:
         state = self._sessions.get(task_id)
@@ -354,11 +375,14 @@ class DbAgentRuntime:
             "_last_sql_raw": state.final_sql,
             "_freechat_result": state.final_result,
             "pending_question": state.pending_question,
+            "pending_write_id": state.pending_write_id,
+            "pending_revert_id": state.pending_revert_id,
+            "turn": state.turn,
             "execution_status": (
                 "stopped" if state.cancelled else
                 "error" if state.error else
                 "done" if state.done else
-                "waiting_user" if state.pending_question else
+                "waiting_user" if state.pending_question or state.pending_write_id or state.pending_revert_id else
                 "running" if state.running else "idle"
             ),
             "error": state.error,
@@ -374,7 +398,8 @@ class DbAgentRuntime:
         state = self._sessions.get(task_id)
         if state is None:
             return
-        if state.temporary and state.running:
+        if state.running:
+            # Stop the turn first (this also discards a pending write); run_turn cleans up when it ends.
             state.discard_requested = True
             self.request_cancel(task_id)
             return
@@ -403,6 +428,7 @@ class DbAgentRuntime:
             persist_agent_logs = not state.temporary and os.getenv("AURIGASQL_ENABLE_LLM_LOGGER", "").lower() == "true"
             kwargs: dict[str, Any] = {
                 "ipc_dir": str(state.ipc_dir) if state.ipc_dir else None,
+                "enable_writes": state.data_session.writable,
             }
             if run_config.kb_entries is not None or run_config.column_meanings is not None:
                 kwargs.update(
@@ -474,15 +500,25 @@ class DbAgentRuntime:
         if ipc_dir is None:
             return
         handled: set[str] = set()
+        # Each request is handled in its own task so a write waiting for confirmation
+        # does not stop the bridge from answering (or refusing) other requests.
+        requests: list[asyncio.Task[None]] = []
         while not stop_event.is_set():
             for req_path in sorted(ipc_dir.glob("req_*.json")):
                 if req_path.name in handled:
                     continue
                 handled.add(req_path.name)
-                await self._handle_ipc_request(state, req_path)
+                requests.append(asyncio.create_task(self._handle_ipc_request(state, req_path, stop_event)))
             await asyncio.sleep(0.2)
+        # The agent no longer waits: discard what is still pending, then let the handlers finish.
+        self.writes.cancel_waits(state.task_id)
+        for outcome in await asyncio.gather(*requests, return_exceptions=True):
+            if isinstance(outcome, BaseException):
+                logger.error("ipc request failed task_id=%s", state.task_id, exc_info=outcome)
 
-    async def _handle_ipc_request(self, state: SessionState, req_path: Path) -> None:
+    async def _handle_ipc_request(
+        self, state: SessionState, req_path: Path, stop_event: Optional[asyncio.Event] = None
+    ) -> None:
         try:
             payload = json.loads(req_path.read_text(encoding="utf-8"))
         except Exception:
@@ -493,6 +529,12 @@ class DbAgentRuntime:
         if kind == "ask":
             answer = await self._request_user_answer(state, str(payload.get("question") or ""), req_path)
             self._write_ipc_response(resp_path, {"answer": answer})
+        elif kind == "write":
+            message = await self.writes.handle_write(state, str(payload.get("sql") or ""), req_path, stop_event)
+            self._write_ipc_response(resp_path, {"message": message})
+        elif kind == "revert":
+            message = await self.writes.handle_revert(state, str(payload.get("write_id") or ""), req_path, stop_event)
+            self._write_ipc_response(resp_path, {"message": message})
         else:
             self._write_ipc_response(resp_path, {"error": f"Unsupported IPC request kind: {kind}"})
 

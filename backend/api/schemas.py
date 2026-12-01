@@ -2,7 +2,7 @@
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, UUID4
+from pydantic import BaseModel, Field, UUID4
 
 from data.connections.demo import DemoGroupId
 from data.connections.validation import ConnectionEngine
@@ -37,6 +37,23 @@ class AnswerUserRequest(BaseModel):
 
 class CancelRequest(BaseModel):
     task_id: str
+
+
+class ConfirmWriteRequest(BaseModel):
+    task_id: str
+    write_id: str
+    decision: Literal["apply", "discard"]
+
+
+class RevertRequest(BaseModel):
+    source_id: str
+    write_ids: list[str] = Field(min_length=1)
+
+
+class ConfirmRevertRequest(BaseModel):
+    source_id: str
+    revert_id: str
+    decision: Literal["revert", "cancel"]
 
 
 class TitleRequest(BaseModel):
