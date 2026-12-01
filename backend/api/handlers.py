@@ -551,7 +551,7 @@ def _source_schema_text(source: DataSource) -> str:
 
         with duckdb.connect(database=str(source.db_path), read_only=True) as conn:
             return duckdb_schema_text(conn)
-    if source.engine == "postgres" and source.source_type == "user_connection" and source.dsn:
+    if source.engine == "postgres" and source.source_type in {"user_connection", "test_write"} and source.dsn:
         try:
             import psycopg
 

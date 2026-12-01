@@ -219,6 +219,7 @@ function isRunningConversation(conv: Conversation) {
 
 function demoGroupLabel(id: string): string {
   if (id === "user_connection") return "My Connections";
+  if (id === "test_write") return "Test data (writable)";
   if (id === "bird_interact_a") return "BIRD-Interact (SQLite Edition)";
   if (id === "bird") return "BIRD";
   return id;

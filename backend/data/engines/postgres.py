@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from dbagent.agents.dbtools import DBType
 from data.models import DataSource
+from data.sources_test_write import WRITABLE_PROMPT_RULES, is_writable
 from shared.config import LOGS_DIR
 
 from .models import AgentRunConfig, DataSourceSession
@@ -10,8 +11,8 @@ from .sql_utils import ensure_readonly_sql, format_rows
 
 
 def create_session(source: DataSource, task_id: str, *, workspace_dir: Path | None = None) -> DataSourceSession:
-    if source.source_type != "user_connection":
-        raise ValueError(f"Postgres sources must be user connections: {source.id}")
+    if source.source_type not in {"user_connection", "test_write"}:
+        raise ValueError(f"Postgres sources must be user connections or test-write sources: {source.id}")
     return _create_user_connection_session(source, task_id, workspace_dir)
 
 
@@ -26,8 +27,23 @@ def cleanup(session: DataSourceSession) -> None:
 def _create_user_connection_session(source: DataSource, task_id: str, workspace_dir: Path | None) -> DataSourceSession:
     if not source.dsn:
         raise ValueError(f"Postgres user connection has no DSN: {source.id}")
+    # A temporary session (given a workspace_dir) is never writable.
+    writable = is_writable(source) and workspace_dir is None
     workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
+    if writable:
+        prefix = (
+            f"PostgreSQL database: {source.display_name}\n"
+            "This is a test PostgreSQL database. Use the PostgreSQL tools to inspect the schema. "
+            + WRITABLE_PROMPT_RULES
+        )
+    else:
+        prefix = (
+            f"PostgreSQL database: {source.display_name}\n"
+            "This is a user-provided PostgreSQL connection. Treat it as read-only. "
+            "Use the PostgreSQL tools to inspect schema, run read-only checks, "
+            "validate the final SQL, and answer with one SQL query."
+        )
     return DataSourceSession(
         task_id=task_id,
         source=source,
@@ -35,12 +51,7 @@ def _create_user_connection_session(source: DataSource, task_id: str, workspace_
         run_config=AgentRunConfig(
             db_type=DBType.POSTGRES,
             db_path=source.dsn,
-            prompt_prefix=(
-                f"PostgreSQL database: {source.display_name}\n"
-                "This is a user-provided PostgreSQL connection. Treat it as read-only. "
-                "Use the PostgreSQL tools to inspect schema, run read-only checks, "
-                "validate the final SQL, and answer with one SQL query."
-            ),
+            prompt_prefix=prefix,
         ),
     )
 

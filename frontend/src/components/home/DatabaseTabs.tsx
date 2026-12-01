@@ -5,6 +5,7 @@ import { DialectIcon, dialectLabel } from "./DialectIcon";
 
 function demoGroupLabel(id: string): string {
   if (id === "user_connection") return "My Connections";
+  if (id === "test_write") return "Test data (writable)";
   if (id === "bird") return "BIRD";
   if (id === "bird_interact_a") return "BIRD-Interact (SQLite Edition)";
   return id;

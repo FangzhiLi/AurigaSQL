@@ -14,7 +14,7 @@ class DataSource:
     engine: DataEngine
     display_name: str
     ready: bool
-    source_type: Literal["demo", "user_connection"] = "demo"
+    source_type: Literal["demo", "user_connection", "test_write"] = "demo"
     database: str | None = None
     db_path: Path | str | None = None
     schema_path: Path | None = None
