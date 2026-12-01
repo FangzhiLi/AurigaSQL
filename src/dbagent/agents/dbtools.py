@@ -134,10 +134,6 @@ def _nice_table(column_names: list[str], values: list[tuple]) -> str:
     return "\n".join(lines)
 
 
-def _format_readonly_rows(columns: list[str], rows: list[tuple]) -> list[dict[str, Any]]:
-    return [{column: value for column, value in zip(columns, row)} for row in rows]
-
-
 def _truncate_preview_value(value: Any) -> Any:
     if value is None:
         return None
@@ -182,19 +178,6 @@ def _capped_rows_payload(dialect: str, columns: list[str], rows: list[tuple], ro
         if len(text) <= READONLY_OUTPUT_CHARS or keep == 0:
             return text
         keep = min(keep - 1, keep * READONLY_OUTPUT_CHARS // len(text))
-
-
-def _readonly_payload(dialect: str, query: str, columns: list[str], rows: list[tuple]) -> str:
-    payload: dict[str, Any] = {
-        "dialect": dialect,
-        "query": query,
-        "columns": columns,
-        "returned_rows": len(rows),
-        "row_count": len(rows),
-        "truncated": False,
-        "rows": _format_readonly_rows(columns, rows),
-    }
-    return dump_json(payload)
 
 
 def _connect_duckdb_readonly(db_path: str):
@@ -429,9 +412,13 @@ def run_duckdb_readonly(db_path: str, sql_text: str) -> str:
         return query
     try:
         with _connect_duckdb_readonly(db_path) as conn:
-            rows = conn.execute(query).fetchall()
-            columns = [description[0] for description in conn.description] if conn.description else []
-        return _readonly_payload("duckdb", query, columns, rows)
+            result = conn.execute(query)
+            columns = [description[0] for description in result.description] if result.description else []
+            rows = result.fetchmany(READONLY_ROW_LIMIT) if columns else []
+            row_count = len(rows)
+            while columns and (batch := result.fetchmany(1000)):
+                row_count += len(batch)
+        return _capped_rows_payload("duckdb", columns, rows, row_count)
     except Exception as exc:
         return f"Error executing DuckDB SQL: {exc}"
 
@@ -872,7 +859,11 @@ def run_mysql_readonly(sql_text: str) -> str:
                 try:
                     cur.execute(query)
                     columns = [desc[0] for desc in cur.description] if cur.description else []
-                    rows = cur.fetchall() if cur.description else []
+                    rows, row_count = [], 0
+                    if cur.description:
+                        # The default PyMySQL cursor buffers the result, so rowcount is exact.
+                        rows = list(cur.fetchmany(READONLY_ROW_LIMIT))
+                        row_count = cur.rowcount if cur.rowcount >= 0 else len(rows) + len(cur.fetchall())
                 finally:
                     conn.rollback()
         finally:
@@ -881,14 +872,7 @@ def run_mysql_readonly(sql_text: str) -> str:
         if _is_mysql_timeout_error(exc):
             return f"Error: query timed out after {SQL_QUERY_TIMEOUT_SECS}s"
         return f"Error: {exc}"
-    return dump_json(
-        {
-            "dialect": "mysql",
-            "query": query,
-            "row_count": len(rows),
-            "rows": [dict(zip(columns, row)) for row in rows],
-        }
-    )
+    return _capped_rows_payload("mysql", columns, rows, row_count)
 
 
 def validate_mysql_query(sql_text: str) -> str:
@@ -1082,7 +1066,10 @@ def build_llm_tools(
             "type": "function",
             "function": {
                 "name": "run_duckdb_readonly",
-                "description": "Execute a read-only SQL query against DuckDB.",
+                "description": (
+                    "Execute a read-only SQL query against DuckDB. Returns at most 100 rows and "
+                    "shortens long values; the result always reports the total row count."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1234,7 +1221,10 @@ def build_llm_tools(
             "type": "function",
             "function": {
                 "name": "run_mysql_readonly",
-                "description": "Execute a read-only SQL query against MySQL.",
+                "description": (
+                    "Execute a read-only SQL query against MySQL. Returns at most 100 rows and "
+                    "shortens long values; the result always reports the total row count."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {"sql": {"type": "string", "description": "The SQL statement to execute."}},
