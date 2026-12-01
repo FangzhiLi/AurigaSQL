@@ -114,6 +114,10 @@ function estimateHeight(tn: CardContent): number {
       return tn.tools.length * TOOL_GROUP_ITEM_H + Math.max(0, tn.tools.length - 1) * TOOL_GROUP_ITEM_GAP;
     case "error":
       return 100;
+    case "write_confirm":
+      return 220;
+    case "revert_confirm":
+      return 240;
     case "answer":
       return 120 + (tn.result !== undefined ? 190 : 0);
   }
@@ -159,6 +163,20 @@ function isRedundantFinalTextNode(node: CardContent, nodes: CardContent[]): bool
   return nodes.some((candidate) => candidate.kind === "answer" && stripSqlFence(candidate.body) === sql);
 }
 
+/** A confirm node shows only while its write exists or its plan is the current one; a plan the
+ *  user started from a Revert button has no timeline item, so it gets a node at the end. */
+function confirmNodesFor(conv: Conversation, nodes: ThreadNode[]): ThreadNode[] {
+  const plan = conv.pendingRevert;
+  const kept = nodes.filter((node) =>
+    node.kind === "write_confirm" ? !!conv.writes?.[node.refId ?? ""]
+      : node.kind === "revert_confirm" ? !!plan && plan.revertId === node.refId
+        : true);
+  if (plan && !kept.some((node) => node.kind === "revert_confirm" && node.refId === plan.revertId)) {
+    kept.push({ id: "pending-revert", kind: "revert_confirm", body: "", refId: plan.revertId });
+  }
+  return kept;
+}
+
 function canvasNodeIdForThreadNode(threadId: string, groups: ThreadGroup[], nodeId: string) {
   const group = groups.find((item) => item.nodes.some((node) => node.id === nodeId));
   if (!group) return `${threadId}:${nodeId}`;
@@ -202,7 +220,7 @@ function isCardNode(node: CanvasNode): node is CardNode {
 }
 
 function opensInspector(tn: CardContent) {
-  return tn.kind !== "user_answer";
+  return tn.kind !== "user_answer" && tn.kind !== "write_confirm" && tn.kind !== "revert_confirm";
 }
 
 function syntheticTail(conv: Conversation): CardContent | null {
@@ -371,6 +389,9 @@ function CanvasInner(props: {
   canvasDb: string;
   activeId: string | null;
   onStart: (database: string, query: string, branchTarget?: BranchTarget | null, canvasTone?: CanvasToneId) => Promise<boolean | void>;
+  onAnswerWrite?: (id: string, writeId: string, decision: "apply" | "discard") => void | Promise<void>;
+  onAnswerRevert?: (id: string, revertId: string, decision: "revert" | "cancel") => void | Promise<void>;
+  onDismissRevert?: (id: string) => void;
   onAnswer: (id: string, text: string) => void | Promise<void>;
   onStop: (id: string) => void;
   onDeleteConversation: (id: string) => void;
@@ -435,7 +456,7 @@ function CanvasInner(props: {
   const canvasHostRef = useRef<HTMLElement | null>(null);
 
   const threadNodes = useCallback((conv: Conversation): CardContent[] => {
-    const base = buildNodes(conv.timeline, conv.title);
+    const base = confirmNodesFor(conv, buildNodes(conv.timeline, conv.title));
     if (conv.pendingQuestion && !base.some((node) => node.kind === "agent_question" && node.body === conv.pendingQuestion && node.answer === undefined)) {
       base.push({ id: "pending-question", kind: "agent_question", body: conv.pendingQuestion });
     }
@@ -1164,6 +1185,16 @@ function CanvasInner(props: {
                         label: cardLabel(tool),
                         mode: "manual",
                       }, toolHandleId(tool.id))
+                  : undefined,
+              confirm:
+                tn.kind === "write_confirm" || tn.kind === "revert_confirm"
+                  ? {
+                      write: tn.kind === "write_confirm" ? conv.writes?.[tn.refId ?? ""] : undefined,
+                      plan: tn.kind === "revert_confirm" ? conv.pendingRevert ?? undefined : undefined,
+                      onAnswerWrite: (decision) => props.onAnswerWrite?.(conv.id, tn.refId ?? "", decision),
+                      onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
+                      onDismissRevert: () => props.onDismissRevert?.(conv.id),
+                    }
                   : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined

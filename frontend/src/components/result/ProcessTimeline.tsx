@@ -1311,6 +1311,10 @@ function nodeLabel(n: ThreadNode): string {
       return "Final SQL";
     case "agent_text":
       return "Answer";
+    case "write_confirm":
+      return "Change data";
+    case "revert_confirm":
+      return "Revert a change";
   }
 }
 

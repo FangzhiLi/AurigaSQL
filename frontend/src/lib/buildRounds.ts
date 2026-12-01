@@ -17,6 +17,8 @@ export type Round = {
   sql: string | null;
   result: string | null;
   clarifications: RoundClarification[];
+  writeIds: string[]; // writes the agent asked to confirm this round, in order
+  revertIds: string[]; // revert plans it asked to confirm this round
 };
 
 function lastWhere(nodes: ThreadNode[], pred: (n: ThreadNode) => boolean): ThreadNode | null {
@@ -26,6 +28,10 @@ function lastWhere(nodes: ThreadNode[], pred: (n: ThreadNode) => boolean): Threa
 
 function isSqlExecutionNode(n: ThreadNode): boolean {
   return n.kind === "tool" && (n.title === "execute_sql" || n.title === "run_postgres_readonly");
+}
+
+function refIds(nodes: ThreadNode[], kind: ThreadNode["kind"]): string[] {
+  return nodes.flatMap((n) => (n.kind === kind && n.refId ? [n.refId] : []));
 }
 
 function distil(question: string, index: number, nodes: ThreadNode[]): Round {
@@ -54,6 +60,8 @@ function distil(question: string, index: number, nodes: ThreadNode[]): Round {
     sql: sql && sql.trim() ? sql : null,
     result: result && result.trim() ? result : null,
     clarifications,
+    writeIds: refIds(nodes, "write_confirm"),
+    revertIds: refIds(nodes, "revert_confirm"),
   };
 }
 

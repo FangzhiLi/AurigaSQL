@@ -13,18 +13,21 @@ import { stripSystemNote } from "./stripSystemNote";
  *   noise and do not emit a standalone node. Only orphaned trailing thinking
  *   remains visible.
  * - ask_user call/response become one "agent_question" node with an answer.
+ * - write and revert requests become "write_confirm"/"revert_confirm" nodes
+ *   carrying the write/revert id; the card itself reads live state by that id.
  * - submit_sql becomes the terminal "answer" node (ack response skipped),
  *   with the previously executed result attached when the SQL matches.
  */
 export type ThreadNode = {
   id: string;
-  kind: "question" | "thinking" | "tool" | "agent_question" | "user_answer" | "answer" | "agent_text";
+  kind: "question" | "thinking" | "tool" | "agent_question" | "user_answer" | "answer" | "agent_text" | "write_confirm" | "revert_confirm";
   title?: string; // tool name for "tool" nodes
   body: string;
   answer?: string;
   summary?: string;
   reasoning?: string;
   result?: string;
+  refId?: string; // write_confirm: the write id; revert_confirm: the revert id
 };
 
 type Draft = Omit<ThreadNode, "id"> & { callId?: string };
@@ -205,6 +208,14 @@ export function buildNodes(timeline: TimelineEvent[], title: string): ThreadNode
         if (e.text.trim()) {
           drafts.push({ kind: "agent_text", body: e.text });
         }
+        break;
+      }
+      case "write_request":
+      case "revert_request": {
+        pendingThinking = null;
+        const refId = e.kind === "write_request" ? e.writeId : e.revertId;
+        const kind = e.kind === "write_request" ? "write_confirm" : "revert_confirm";
+        if (!drafts.some((d) => d.kind === kind && d.refId === refId)) drafts.push({ kind, body: "", refId });
         break;
       }
       case "final":

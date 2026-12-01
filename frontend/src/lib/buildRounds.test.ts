@@ -86,4 +86,15 @@ describe("buildRounds", () => {
     const rounds = buildRounds(conv(timeline));
     expect(rounds[0].clarifications).toEqual([{ q: "which year?", a: "2024" }]);
   });
+
+  it("collects the write and revert ids of each round", () => {
+    const rounds = buildRounds(conv([
+      { kind: "write_request", writeId: "w1" },
+      { kind: "revert_request", revertId: "r1" },
+      { kind: "user_msg", text: "Q2" },
+      { kind: "write_request", writeId: "w2" },
+    ]));
+    expect(rounds.map((r) => r.writeIds)).toEqual([["w1"], ["w2"]]);
+    expect(rounds.map((r) => r.revertIds)).toEqual([["r1"], []]);
+  });
 });

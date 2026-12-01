@@ -35,6 +35,8 @@ import { ProcessTimeline, buildCheckpointGroups, buildCheckpoints, type Checkpoi
 import { RichText } from "./RichText";
 import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
+import { WriteConfirmCard } from "../writes/WriteConfirmCard";
+import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 
 type Clarification = { q: string; a: string | null };
 
@@ -52,7 +54,7 @@ function revertNodeIdsByRound(conversation: Conversation): Record<number, string
     if (roundIndex < 0) return;
     const answer = [...bucket].reverse().find((node) => node.kind === "answer");
     const executed = [...bucket].reverse().find((node) => isSqlExecutionNode(node) && node.result !== undefined);
-    const fallback = [...bucket].reverse().find((node) => node.kind !== "question");
+    const fallback = [...bucket].reverse().find((node) => node.kind !== "question" && node.kind !== "write_confirm" && node.kind !== "revert_confirm");
     const target = answer ?? executed ?? fallback;
     if (target) out[roundIndex] = target.id;
   };
@@ -298,6 +300,9 @@ export function AgentResultPage(props: {
   onDeleteConversation: (id: string) => void;
   onRevertConversation?: (id: string, nodeId: string) => void;
   onAnswer: (id: string, text: string) => void;
+  onAnswerWrite?: (id: string, writeId: string, decision: "apply" | "discard") => void | Promise<void>;
+  onAnswerRevert?: (id: string, revertId: string, decision: "revert" | "cancel") => void | Promise<void>;
+  onDismissRevert?: (id: string) => void;
   onFollowUp: (database: string, query: string) => Promise<void>;
   onConfirmStartupSource: (source: DataSource) => void;
   onStop: (id: string) => void;
@@ -692,6 +697,33 @@ export function AgentResultPage(props: {
                           items={clarItems}
                           onAnswer={(text) => props.onAnswer(conv.id, text)}
                         />
+                      )}
+
+                      {round.writeIds.map((writeId) => {
+                        const write = conv.writes?.[writeId];
+                        return write ? (
+                          <WriteConfirmCard
+                            key={writeId}
+                            variant="chat"
+                            write={write}
+                            onAnswer={(decision) => props.onAnswerWrite?.(conv.id, writeId, decision)}
+                          />
+                        ) : null;
+                      })}
+
+                      {conv.pendingRevert && (
+                        round.revertIds.includes(conv.pendingRevert.revertId)
+                        || (isLast && conv.pendingRevert.startedByButton && !rounds.some((r) => r.revertIds.includes(conv.pendingRevert!.revertId)))
+                      ) && (
+                        <>
+                          {conv.pendingRevert.startedByButton && <QuestionBubble text="Revert this change" />}
+                          <RevertConfirmCard
+                            variant="chat"
+                            plan={conv.pendingRevert}
+                            onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
+                            onDismiss={() => props.onDismissRevert?.(conv.id)}
+                          />
+                        </>
                       )}
 
                       {showProducts && (

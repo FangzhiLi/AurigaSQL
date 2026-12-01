@@ -19,6 +19,9 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import type { ThreadNode } from "../../lib/buildNodes";
+import type { RevertPlan, WriteSummary } from "../../state/types";
+import { WriteConfirmCard } from "../writes/WriteConfirmCard";
+import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { formatCell, parseResultTable } from "../../lib/parseResultTable";
 import { stripSystemNote } from "../../lib/stripSystemNote";
 import { getCanvasTone, type CanvasToneId } from "../../lib/canvasTones";
@@ -40,8 +43,18 @@ export type CardContent =
 
 export type ThreadFooter = { state: "ended" } | null;
 
+/** What a write_confirm / revert_confirm card needs: the live write or plan and its actions. */
+export type ConfirmData = {
+  write?: WriteSummary;
+  plan?: RevertPlan;
+  onAnswerWrite?: (decision: "apply" | "discard") => void | Promise<void>;
+  onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;
+  onDismissRevert?: () => void;
+};
+
 export type CardData = {
   tn: CardContent;
+  confirm?: ConfirmData;
   pulse: boolean;       // waiting for the user's answer — click to target the composer
   footer: ThreadFooter; // "— ended —" under the LAST node of a finished thread
   onHeightChange?: (height: number) => void;
@@ -825,6 +838,17 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             onInspectTool={onInspectTool}
             onFollowUpTool={onCreateToolBranchDraft}
           />
+        ) : tn.kind === "write_confirm" || tn.kind === "revert_confirm" ? (
+          tn.kind === "write_confirm" && data.confirm?.write ? (
+            <WriteConfirmCard variant="canvas" write={data.confirm.write} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
+          ) : tn.kind === "revert_confirm" && data.confirm?.plan ? (
+            <RevertConfirmCard
+              variant="canvas"
+              plan={data.confirm.plan}
+              onAnswer={(d) => data.confirm?.onAnswerRevert?.(d)}
+              onDismiss={() => data.confirm?.onDismissRevert?.()}
+            />
+          ) : null
         ) : foldable ? (
           <>
             {/* fold level 0: name only */}
