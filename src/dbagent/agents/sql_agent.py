@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
+
+_SQL_FENCE_RE = re.compile(r"```(?:sqlite|sql)?[ \t]*\n?(.*?)```", re.DOTALL | re.IGNORECASE)
 
 from dbagent.agents.dbtools import DBType, build_tool_handler_map, build_llm_tools, list_duckdb_tables, list_sqlite_tables
 from dbagent.agents.interaction_tools import (
@@ -282,6 +285,11 @@ class SQLAgent:
 
     @staticmethod
     def _extract_sql(text: str) -> str:
+        # Models often add a sentence before the ```sql block despite being told not to;
+        # take the last fenced block so that prose never reaches the executed SQL.
+        blocks = [block.strip() for block in _SQL_FENCE_RE.findall(text) if block.strip()]
+        if blocks:
+            return blocks[-1]
         return text.replace("```sql", "").replace("```", "").strip()
 
     @staticmethod
