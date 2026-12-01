@@ -1,7 +1,7 @@
 import { useCallback, useRef, type Dispatch } from "react";
 import { bff } from "../api/bff";
 import type { EventStreamHandle } from "../api/eventStream";
-import { revertStateForTurn } from "../lib/writeState";
+import { isLivePlan, revertStateForTurn } from "../lib/writeState";
 import { openTaskStream } from "../api/eventSocket";
 import type { Action, CanvasScope, Conversation, QueryMode } from "./types";
 import type { DataSource } from "../api/bff";
@@ -297,7 +297,7 @@ export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: strin
   const revertTurn = useCallback(
     async (taskId: string, turn: number) => {
       const conv = getConversation?.(taskId);
-      if (!conv?.source) return;
+      if (!conv?.source || isLivePlan(conv.pendingRevert)) return;
       const writeIds = revertStateForTurn(conv, turn).writeIds;
       if (writeIds.length === 0) return;
       const plan = await bff.revert(conv.source.id, writeIds);
@@ -314,7 +314,9 @@ export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: strin
       const sourceId = plan?.sourceId || conv?.source?.id;
       if (!sourceId) return;
       const planIds = plan?.writes.map((w) => w.writeId) ?? [];
-      if (decision === "cancel") dispatch({ type: "REVERT_SETTLED", id: taskId, writeIds: [], reverted: false });
+      dispatch(decision === "cancel"
+        ? { type: "REVERT_SETTLED", id: taskId, writeIds: [], reverted: false }
+        : { type: "REVERT_ANSWERING", id: taskId, answering: true });
       try {
         const result = await bff.confirmRevert(sourceId, revertId, decision);
         if (decision === "revert" && result.status === "reverted") {
@@ -322,8 +324,15 @@ export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: strin
         }
       } catch (error) {
         const status = httpStatus(error);
-        if (status === 404 || status === 409) dispatch({ type: "REVERT_SETTLED", id: taskId, writeIds: [], reverted: false });
-        else throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (status === 404) dispatch({ type: "REVERT_SETTLED", id: taskId, writeIds: [], reverted: false });
+        // Already running or decided: the first request (or the write_reverted event) settles it.
+        else if (status === 409 && /already/i.test(message)) return;
+        else if (status === 409) dispatch({ type: "REVERT_FAILED", id: taskId, message });
+        else {
+          dispatch({ type: "REVERT_ANSWERING", id: taskId, answering: false });
+          throw error;
+        }
       }
     },
     [dispatch, getConversation],

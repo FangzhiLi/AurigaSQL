@@ -48,7 +48,7 @@ describe("write events", () => {
       writes: [{ write_id: "w1", task_id: "t1", thread_label: "Chat", table: "t", kind: "update", rows }],
     });
     expect(conv(s).pendingRevert).toEqual({
-      revertId: "r1", sourceId: "src1", status: "cascade", reason: "", startedByButton: false,
+      revertId: "r1", sourceId: "src1", status: "cascade", reason: "", startedByButton: false, answering: false, blockedRows: [], sql: [],
       writes: [{ writeId: "w1", threadLabel: "Chat", table: "t", kind: "update", rows }],
     });
     expect(conv(s).timeline).toEqual([{ kind: "revert_request", revertId: "r1" }]);
@@ -101,7 +101,7 @@ describe("write actions", () => {
   it("a button-started revert leaves rawEvents unchanged", () => {
     let s = send(start(), request("w1"));
     const before = conv(s).rawEvents.length;
-    const plan: RevertPlan = { revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: true };
+    const plan: RevertPlan = { revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [] };
     s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan });
     expect(conv(s).rawEvents).toHaveLength(before);
     expect(conv(s).pendingRevert).toEqual(plan);
@@ -110,7 +110,7 @@ describe("write actions", () => {
   it("REVERT_SETTLED marks writes reverted only when reverted", () => {
     let s = reducer(start(), { type: "WRITES_SYNCED", id: "t1", writes: [summary("w1", 1, "applied")] });
     const plan: RevertPlan = {
-      revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true,
+      revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
       writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }],
     };
     s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan });
@@ -120,5 +120,72 @@ describe("write actions", () => {
     const done = reducer(s, { type: "REVERT_SETTLED", id: "t1", writeIds: ["w1"], reverted: true });
     expect(conv(done).writes.w1.status).toBe("reverted");
     expect(conv(done).pendingRevert).toBeNull();
+  });
+});
+
+const blockedRow = { table: "t", key: { id: 1 }, expected: { id: 1, n: "b" }, current: { id: 1, n: "x" }, found_by_write: null };
+const buttonPlan = (over: Partial<RevertPlan> = {}): RevertPlan => ({
+  revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false,
+  blockedRows: [], sql: [], writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }], ...over,
+});
+
+describe("fix round 1", () => {
+  it("an agent-started revert_blocked becomes a blocked plan with a synthetic id and a timeline item", () => {
+    let s = send(send(start(), request("w1")), applied("w1"));
+    s = send(s, { type: "revert_blocked", write_ids: ["w1", "w2"], reason: "changed outside", rows: [blockedRow], sql: ["UPDATE t"] });
+    expect(conv(s).pendingRevert).toMatchObject({
+      revertId: "blocked:w1,w2", status: "blocked", startedByButton: false, reason: "changed outside",
+      sql: ["UPDATE t"], blockedRows: [{ table: "t", key: { id: 1 }, expected: { id: 1, n: "b" }, current: { id: 1, n: "x" }, foundByWrite: null }],
+    });
+    expect(conv(s).timeline.at(-1)).toEqual({ kind: "revert_request", revertId: "blocked:w1,w2" });
+    // a later running status must not wipe the blocked card
+    s = send(s, { type: "runtime_status", status: "running" });
+    expect(conv(s).pendingRevert?.status).toBe("blocked");
+  });
+
+  it("DISMISS_REVERT clears a blocked plan but not a live one", () => {
+    let s = reducer(start(), { type: "REVERT_PLANNED", id: "t1", plan: buttonPlan({ status: "blocked" }) });
+    expect(conv(reducer(s, { type: "DISMISS_REVERT", id: "t1" })).pendingRevert).toBeNull();
+    s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan: buttonPlan() });
+    expect(conv(reducer(s, { type: "DISMISS_REVERT", id: "t1" })).pendingRevert).not.toBeNull();
+  });
+
+  it("REVERT_ANSWERING and REVERT_FAILED update the plan", () => {
+    let s = reducer(start(), { type: "REVERT_PLANNED", id: "t1", plan: buttonPlan() });
+    s = reducer(s, { type: "REVERT_ANSWERING", id: "t1", answering: true });
+    expect(conv(s).pendingRevert?.answering).toBe(true);
+    s = reducer(s, { type: "REVERT_FAILED", id: "t1", message: "changed" });
+    expect(conv(s).pendingRevert).toMatchObject({ answering: false, error: "changed" });
+  });
+
+  it("SYNC_SESSION_STATE folds write events from the snapshot into write state", () => {
+    const events = [request("w1"), applied("w1"), { type: "write_reverted", write_ids: ["w1"] }];
+    const s = reducer(start(), { type: "SYNC_SESSION_STATE", id: "t1", state: { agent_events: events } });
+    expect(conv(s).writes.w1).toMatchObject({ status: "reverted", turn: 1 });
+  });
+
+  it("SYNC_AGENT_EVENTS folds only the newly added events and never lowers a status", () => {
+    let s = send(send(start(), request("w1")), applied("w1"));
+    const events = [...conv(s).rawEvents, { type: "write_reverted", write_ids: ["w1"] }] as never[];
+    s = reducer(s, { type: "SYNC_AGENT_EVENTS", id: "t1", events });
+    expect(conv(s).writes.w1.status).toBe("reverted");
+  });
+
+  it("WRITES_SYNCED does not let an older snapshot overwrite a newer event", () => {
+    let s = send(send(start(), request("w1")), applied("w1"));
+    s = send(s, { type: "write_reverted", write_ids: ["w1"] });
+    const old: WriteSummary = { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" };
+    const other: WriteSummary = { ...old, writeId: "w2", status: "pending" };
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t1", writes: [old, other] });
+    expect(conv(s).writes.w1.status).toBe("reverted");
+    expect(conv(s).writes.w2.status).toBe("pending");
+  });
+
+  it("WRITES_SYNCED keeps writes the snapshot does not list and takes a higher status", () => {
+    let s = send(start(), request("w1"));
+    s = send(s, request("w2"));
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t1", writes: [{ writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" }] });
+    expect(conv(s).writes.w1.status).toBe("applied");
+    expect(conv(s).writes.w2.status).toBe("pending");
   });
 });

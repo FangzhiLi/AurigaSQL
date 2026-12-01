@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reducer } from "../state/reducer";
-import { initialState, type AppState } from "../state/types";
+import { initialState, type AppState, type RevertPlan } from "../state/types";
 import type { DataSource } from "../api/bff";
 import type { StreamEvent } from "../api/eventStream";
 import { revertStateForTurn } from "./writeState";
@@ -44,7 +44,7 @@ describe("revertStateForTurn", () => {
     let s = send(send(start(), request("w1")), applied("w1"));
     s = reducer(s, {
       type: "REVERT_PLANNED", id: "t1",
-      plan: { revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true,
+      plan: { revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
         writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }] },
     });
     expect(revertStateForTurn(conv(s), 1).status).toBe("waiting");
@@ -55,5 +55,26 @@ describe("revertStateForTurn", () => {
     s = send(send(s, request("w2")), applied("w2"));
     s = send(s, { type: "write_reverted", write_ids: ["w1"] });
     expect(revertStateForTurn(conv(s), 1)).toEqual({ status: "available", writeIds: ["w2"] });
+  });
+});
+
+describe("revertStateForTurn with plans", () => {
+  const plan = (over: Partial<RevertPlan>): RevertPlan => ({
+    revertId: "r1", sourceId: "src1", status: "ok", reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
+    writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }], ...over,
+  });
+  const withPlan = (p: RevertPlan) =>
+    reducer(send(send(start(), request("w1")), applied("w1")), { type: "REVERT_PLANNED", id: "t1", plan: p });
+
+  it("a blocked plan leaves the button available", () => {
+    expect(revertStateForTurn(conv(withPlan(plan({ status: "blocked" }))), 1).status).toBe("available");
+  });
+
+  it("a failed plan (error) leaves the button available", () => {
+    expect(revertStateForTurn(conv(withPlan(plan({ error: "changed" }))), 1).status).toBe("available");
+  });
+
+  it("an answering plan is waiting", () => {
+    expect(revertStateForTurn(conv(withPlan(plan({ answering: true }))), 1).status).toBe("waiting");
   });
 });

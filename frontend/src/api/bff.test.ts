@@ -247,4 +247,24 @@ describe("bff api contract", () => {
     const { models } = await bff.models();
     expect(models[0].label).toBe(expected);
   });
+
+  it("parses a blocked revert plan with its blocked rows and SQL", async () => {
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      revert_id: "r1", source_id: "src1", status: "blocked", target_ids: ["w1"], reason: "changed outside",
+      writes: [{ write_id: "w1", thread_label: "Chat", table: "t", kind: "update", rows: [{ before: { id: 1 }, after: { id: 2 } }] }],
+      blocked_rows: [{ table: "t", key: { id: 1 }, expected: { id: 2 }, current: { id: 9 }, found_by_write: null }],
+      sql: ["UPDATE t SET id = 1"],
+    }), { status: 200, statusText: "OK" })));
+    const { bff } = await import("./bff");
+    await expect(bff.revert("src1", ["w1"])).resolves.toMatchObject({
+      revertId: "r1", sourceId: "src1", status: "blocked", reason: "changed outside", answering: false, startedByButton: false,
+      blockedRows: [{ table: "t", key: { id: 1 }, expected: { id: 2 }, current: { id: 9 }, foundByWrite: null }],
+      sql: ["UPDATE t SET id = 1"],
+    });
+  });
 });

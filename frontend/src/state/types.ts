@@ -29,6 +29,13 @@ export type WriteSummary = {
   rows: WriteRow[];
   status: "pending" | "applied" | "discarded" | "reverted";
 };
+export type BlockedRow = {
+  table: string;
+  key: Record<string, unknown>;
+  expected: Record<string, unknown> | null;
+  current: Record<string, unknown> | null;
+  foundByWrite: string | null;
+};
 export type RevertPlan = {
   revertId: string;
   sourceId: string;
@@ -36,6 +43,10 @@ export type RevertPlan = {
   writes: { writeId: string; threadLabel: string; table: string; kind: string; rows: WriteRow[] }[];
   reason: string;
   startedByButton: boolean;
+  blockedRows: BlockedRow[]; // rows changed outside AurigaSQL (blocked plans)
+  sql: string[]; // the statements the revert runs or would have run
+  answering: boolean; // the user's answer is in flight
+  error?: string; // the server's reason a confirmed revert did not run
 };
 
 export type Conversation = {
@@ -142,6 +153,9 @@ export type Action =
   | { type: "WRITES_SYNCED"; id: string; writes: WriteSummary[] }
   | { type: "WRITE_ANSWERED"; id: string; writeId: string; status: WriteSummary["status"] }
   | { type: "REVERT_PLANNED"; id: string; plan: RevertPlan }
+  | { type: "REVERT_ANSWERING"; id: string; answering: boolean }
+  | { type: "REVERT_FAILED"; id: string; message: string }
+  | { type: "DISMISS_REVERT"; id: string }
   | { type: "REVERT_SETTLED"; id: string; writeIds: string[]; reverted: boolean }
   | { type: "SYNC_AGENT_EVENTS"; id: string; events: RawAgentEvent[] }
   | { type: "SYNC_SESSION_STATE"; id: string; state: Record<string, unknown> }

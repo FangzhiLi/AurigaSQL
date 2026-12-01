@@ -11,6 +11,7 @@ import {
 } from "./client";
 import type { OllamaModel } from "../components/settings/ollama";
 import type { RevertPlan, WriteRow, WriteSummary } from "../state/types";
+import { toBlockedRows } from "../lib/writeState";
 
 export type TaskItem = {
   instance_id: string;
@@ -425,6 +426,9 @@ function parseRevertPlan(value: unknown): RevertPlan {
     }),
     reason: typeof record.reason === "string" ? record.reason : "",
     startedByButton: false,
+    answering: false,
+    blockedRows: toBlockedRows(record.blocked_rows),
+    sql: Array.isArray(record.sql) ? record.sql.filter((q): q is string => typeof q === "string") : [],
   };
 }
 

@@ -56,6 +56,11 @@ const WRITE_EVENT_TYPES = new Set([
   "revert_confirmation_request", "revert_blocked", "write_reverted",
 ]);
 
+/** Id of the card for an agent-started revert that was blocked (the plan itself has none). */
+export function blockedRevertId(writeIds: string[]): string {
+  return `blocked:${writeIds.join(",")}`;
+}
+
 export function isWriteEvent(e: { type: string }): e is WriteEvent {
   return WRITE_EVENT_TYPES.has(e.type);
 }
@@ -105,6 +110,8 @@ export function buildTimeline(events: RawAgentEvent[] | undefined | null): Timel
         timeline.push({ kind: "write_request", writeId: e.write_id });
       } else if (e.type === "revert_confirmation_request") {
         timeline.push({ kind: "revert_request", revertId: e.revert_id });
+      } else if (e.type === "revert_blocked") {
+        timeline.push({ kind: "revert_request", revertId: blockedRevertId(e.write_ids) });
       } else if (e.type === "assistant_text") {
         const text = (e.text ?? "").trim();
         if (text) timeline.push(e.final ? { kind: "final", text } : { kind: "thinking", text });

@@ -75,10 +75,10 @@ describe("useChat writes", () => {
     state = reducer(state, { type: "WRITES_SYNCED", id: "t1", writes: [
       { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" },
     ] });
-    vi.mocked(bff.revert).mockResolvedValue({ revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: false });
+    vi.mocked(bff.revert).mockResolvedValue({ revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: false, answering: false, blockedRows: [], sql: [] });
     await chat.revertTurn("t1", 1);
     expect(bff.revert).toHaveBeenCalledWith("src1", ["w1"]);
-    expect(conv().pendingRevert).toMatchObject({ revertId: "r1", sourceId: "src1", startedByButton: true });
+    expect(conv().pendingRevert).toMatchObject({ revertId: "r1", sourceId: "src1", startedByButton: true, answering: false, blockedRows: [], sql: [] });
     expect(conv().rawEvents).toHaveLength(0);
   });
 
@@ -88,7 +88,7 @@ describe("useChat writes", () => {
       { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" },
     ] });
     state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: {
-      revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: true } });
+      revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [] } });
     vi.mocked(bff.confirmRevert).mockResolvedValue({ status: "reverted", writeIds: ["w1"] });
     await chat.answerRevert("t1", "r1", "revert");
     expect(bff.confirmRevert).toHaveBeenCalledWith("src1", "r1", "revert");
@@ -105,5 +105,58 @@ describe("useChat writes", () => {
     await setup("test_write").syncWrites("t1");
     expect(bff.listWrites).toHaveBeenCalledWith("t1", "src1");
     expect(conv().writes.w1.status).toBe("pending");
+  });
+
+  const plan = (over = {}) => ({
+    revertId: "r1", sourceId: "src1", status: "ok" as const, writes: [], reason: "", startedByButton: true,
+    answering: false, blockedRows: [], sql: [], ...over,
+  });
+  const appliedWrite = { writeId: "w1", turn: 1, table: "t", kind: "update" as const, rowCount: 1, rows, status: "applied" as const };
+
+  it("answerRevert marks the plan answering before the request settles", async () => {
+    const chat = setup();
+    state = reducer(state, { type: "WRITES_SYNCED", id: "t1", writes: [appliedWrite] });
+    state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: plan() });
+    let release!: () => void;
+    vi.mocked(bff.confirmRevert).mockReturnValue(new Promise((r) => { release = () => r({ status: "reverted", writeIds: ["w1"] }); }));
+    const done = chat.answerRevert("t1", "r1", "revert");
+    expect(conv().pendingRevert?.answering).toBe(true);
+    release();
+    await done;
+    expect(conv().pendingRevert).toBeNull();
+  });
+
+  it("a 409 'already running' keeps the plan answering", async () => {
+    const chat = setup();
+    state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: plan() });
+    vi.mocked(bff.confirmRevert).mockRejectedValue(Object.assign(new Error("Revert r1 is already running."), { status: 409 }));
+    await chat.answerRevert("t1", "r1", "revert");
+    expect(conv().pendingRevert).toMatchObject({ answering: true });
+    expect(conv().pendingRevert?.error).toBeUndefined();
+  });
+
+  it("a 409 conflict keeps the plan with the server message", async () => {
+    const chat = setup();
+    state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: plan() });
+    vi.mocked(bff.confirmRevert).mockRejectedValue(Object.assign(new Error("Row 3 changed. Nothing was reverted."), { status: 409 }));
+    await chat.answerRevert("t1", "r1", "revert");
+    expect(conv().pendingRevert).toMatchObject({ answering: false, error: "Row 3 changed. Nothing was reverted." });
+  });
+
+  it("revertTurn does nothing while a live revert is pending", async () => {
+    const chat = setup();
+    state = reducer(state, { type: "WRITES_SYNCED", id: "t1", writes: [appliedWrite] });
+    state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: plan({ writes: [{ writeId: "w9", threadLabel: "", table: "t", kind: "update", rows }] }) });
+    await chat.revertTurn("t1", 1);
+    expect(bff.revert).not.toHaveBeenCalled();
+  });
+
+  it("revertTurn plans again over a blocked plan", async () => {
+    const chat = setup();
+    state = reducer(state, { type: "WRITES_SYNCED", id: "t1", writes: [appliedWrite] });
+    state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: plan({ status: "blocked" }) });
+    vi.mocked(bff.revert).mockResolvedValue(plan({ revertId: "r2", startedByButton: false }));
+    await chat.revertTurn("t1", 1);
+    expect(conv().pendingRevert).toMatchObject({ revertId: "r2", startedByButton: true });
   });
 });
