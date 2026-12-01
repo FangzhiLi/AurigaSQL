@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { WriteNote, WriteNoteGate } from "../result/WriteNote";
+import { RevertedTag, WriteNote, WriteNoteGate } from "../result/WriteNote";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
   ArrowUp,
@@ -68,6 +68,7 @@ export type CardData = {
   onCreateBranchDraft?: () => void;
   revert?: { status: RevertButtonState["status"]; onRevert: () => void };
   actionGap?: number; // vertical gap to the next card; the action pills centre in it
+  reverted?: boolean; // write_confirm and answer cards of a reverted turn: dimmed, answer card tagged
   hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
   writeNote?: string | null; // why nothing changed (answer cards only), shown at the top of the card
   onAnswer?: (text: string) => void | Promise<void>;
@@ -581,7 +582,7 @@ function ToolGroupCard(props: {
 }
 
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
-  const { tn, pulse, footer, writeNote, hideResult, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
+  const { tn, pulse, footer, writeNote, hideResult, reverted, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
   const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
   const [answerDraft, setAnswerDraft] = useState("");
@@ -615,6 +616,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
   const groupTargetHandleStyle = tn.kind === "tool_group" ? { left: 160 } : undefined;
   const groupSourceHandleStyle =
     tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 44 } : undefined;
+  const dimmed = !!reverted && (isAnswer || tn.kind === "write_confirm");
   const cardClassName =
     tn.kind === "tool_group"
       ? cn(cardWidthClass, "transition-shadow")
@@ -627,6 +629,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           detailsOpen ? "shadow-lg" : "shadow-sm",
           selected && "border-accent shadow-[0_0_0_4px_var(--accent-soft)]",
           pulse && "animate-pulse border-accent",
+          dimmed && "opacity-60",
+          dimmed && !selected && "!border-line",
         );
 
   useEffect(() => {
@@ -802,7 +806,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         ref={cardRef}
         className={cardClassName}
         style={
-          canvasTone
+          canvasTone && !(dimmed && !selected)
             ? {
                 borderColor: canvasTone.border,
                 boxShadow: selected
@@ -913,6 +917,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
               <div className="mb-1 flex items-center gap-1">
                 <CardCopyButton card={tn} compact={compact} />
                 <span className="text-[11px] font-medium text-accent">Final Result</span>
+                {dimmed && <RevertedTag className="ml-auto" />}
               </div>
             )}
             {tn.kind === "agent_question" && (

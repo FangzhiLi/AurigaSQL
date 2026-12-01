@@ -10,3 +10,23 @@ export function WriteNote({ text }: { text: string | null | undefined }) {
 export function WriteNoteGate({ hide, children }: { hide: boolean; children: ReactNode }) {
   return hide ? null : <>{children}</>;
 }
+
+/** Small tag marking a result whose changes were reverted. */
+export function RevertedTag({ className }: { className?: string }) {
+  return (
+    <span className={`shrink-0 rounded-full border border-line bg-card px-2 py-px text-[10.5px] font-medium text-muted ${className ?? ""}`}>
+      Reverted
+    </span>
+  );
+}
+
+/** Dims a result (chat) and tags it "Reverted" at its top-right when its turn was reverted. */
+export function RevertedResult({ reverted, children }: { reverted: boolean; children: ReactNode }) {
+  if (!reverted) return <>{children}</>;
+  return (
+    <div className="relative opacity-60">
+      {children}
+      <RevertedTag className="absolute right-2 top-2" />
+    </div>
+  );
+}

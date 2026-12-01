@@ -58,3 +58,8 @@ export function revertTooltip(status: RevertButtonState["status"]): string {
     default: return "Revert this change";
   }
 }
+
+/** True once every applied write of the turn has been reverted (and there is at least one). */
+export function isTurnReverted(conv: Conversation, turn: number): boolean {
+  return revertStateForTurn(conv, turn).status === "reverted";
+}

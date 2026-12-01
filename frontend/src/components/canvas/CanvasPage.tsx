@@ -36,7 +36,7 @@ import { cn } from "../../lib/cn";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
-import { revertStateForTurn } from "../../lib/writeState";
+import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
 import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
@@ -1209,6 +1209,7 @@ function CanvasInner(props: {
                     }
                   : undefined,
               actionGap: rowGapY,
+              reverted: tn.kind === "answer" || tn.kind === "write_confirm" ? isTurnReverted(conv, tn.kind === "write_confirm" ? conv.writes?.[tn.refId ?? ""]?.turn ?? turn : turn) : undefined,
               hideResult: tn.kind === "answer" ? hideResultFor(conv, turn, roundTexts[turn]) : undefined,
               writeNote: tn.kind === "answer" ? writeNoteFor(conv, turn, roundTexts[turn]) : undefined,
               onAnswer:

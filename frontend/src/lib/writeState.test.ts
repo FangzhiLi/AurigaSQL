@@ -3,7 +3,7 @@ import { reducer } from "../state/reducer";
 import { initialState, type AppState, type RevertPlan } from "../state/types";
 import type { DataSource } from "../api/bff";
 import type { StreamEvent } from "../api/eventStream";
-import { revertStateForTurn } from "./writeState";
+import { isTurnReverted, revertStateForTurn } from "./writeState";
 
 const source = { id: "src1", source_type: "test_write" } as DataSource;
 const rows = [{ before: { id: 1, n: "a" }, after: { id: 1, n: "b" } }];
@@ -76,5 +76,29 @@ describe("revertStateForTurn with plans", () => {
 
   it("an answering plan is waiting", () => {
     expect(revertStateForTurn(conv(withPlan(plan({ answering: true }))), 1).status).toBe("waiting");
+  });
+});
+
+describe("isTurnReverted", () => {
+  const w = (id: string, status: "applied" | "reverted" | "discarded" | "pending", turn = 0) =>
+    ({ writeId: id, turn, table: "t", kind: "update" as const, rowCount: 1, rows: [], status });
+  const c = (writes: Record<string, ReturnType<typeof w>>) => ({ writes, pendingRevert: null } as never);
+
+  it("is false without writes or while an applied write remains", () => {
+    expect(isTurnReverted(c({}), 0)).toBe(false);
+    expect(isTurnReverted(c({ a: w("a", "reverted"), b: w("b", "applied") }), 0)).toBe(false);
+  });
+  it("is true when every applied write of the turn is reverted (discarded ones ignored)", () => {
+    expect(isTurnReverted(c({ a: w("a", "reverted"), b: w("b", "reverted"), d: w("d", "discarded") }), 0)).toBe(true);
+    expect(isTurnReverted(c({ a: w("a", "reverted", 1) }), 0)).toBe(false);
+  });
+  it("is true for a write another conversation's cascade marked reverted", () => {
+    let s = reducer(initialState, {
+      type: "CONVERSATION_STARTED", id: "t2", source: { id: "src1", source_type: "test_write" } as never,
+      database: "db", databases: ["db"], title: "q", createdAt: 1, mode: "agent",
+    });
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t2", writes: [w("w9", "applied")] });
+    s = reducer(s, { type: "REVERT_SETTLED", id: "other", reverted: true, writeIds: ["w9"], sourceId: "src1", outcome: undefined } as never);
+    expect(isTurnReverted(s.conversations[0], 0)).toBe(true);
   });
 });

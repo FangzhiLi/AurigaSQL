@@ -35,12 +35,12 @@ import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
 import { IconHint } from "./IconHint";
 import { RevertIcon } from "./RevertIcon";
-import { revertStateForTurn } from "../../lib/writeState";
+import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
-import { WriteNote, WriteNoteGate } from "./WriteNote";
+import { RevertedResult, WriteNote, WriteNoteGate } from "./WriteNote";
 import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 
 type Clarification = { q: string; a: string | null };
@@ -696,7 +696,9 @@ export function AgentResultPage(props: {
 
                           <WriteNote text={writeNoteFor(conv, i, round.finalText)} />
                           <WriteNoteGate hide={hideResultFor(conv, i, round.finalText)}>
-                          <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
+                          <RevertedResult reverted={isTurnReverted(conv, i)}>
+                            <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
+                          </RevertedResult>
                           {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />
                           )}
