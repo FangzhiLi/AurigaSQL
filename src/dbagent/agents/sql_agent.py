@@ -53,6 +53,7 @@ class SQLAgent:
         ask_callback: Callable[[str], str] | None = None,
         on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
         on_progress: Callable[[str, str | None], None] | None = None,
+        enable_writes: bool = False,
     ) -> AgentRunOutput:
         tool_handler_map = build_tool_handler_map()
         # Product interaction tools are optional: knowledge appears only when a
@@ -62,14 +63,19 @@ class SQLAgent:
         has_kb = bool(kb_entries)
         has_column_meanings = bool(column_meanings)
         has_ask = bool(ipc_dir) or ask_callback is not None
-        if has_kb or has_column_meanings or has_ask:
+        has_writes = bool(enable_writes and ipc_dir)
+        if has_kb or has_column_meanings or has_ask or has_writes:
             extra_tools = build_interaction_tool_schemas(
                 include_ask=has_ask,
                 include_column_meanings=has_column_meanings,
                 include_knowledge=has_kb,
+                include_writes=has_writes,
             )
             tool_handler_map.update(
-                build_interaction_handlers(kb_entries, column_meanings, ipc_dir, ask_callback)
+                build_interaction_handlers(
+                    kb_entries, column_meanings, ipc_dir, ask_callback,
+                    include_writes=has_writes,
+                )
             )
         tools = build_llm_tools(db_type=db_type, extra_tools=extra_tools)
         system_prompt = self._build_system_prompt(

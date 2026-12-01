@@ -29,42 +29,75 @@ ASK_STUB_RESPONSE = (
 ASK_IPC_TIMEOUT_SECS = 180.0
 ASK_IPC_POLL_SECS = 0.2
 
-def ask_via_ipc(ipc_dir: str, question: str) -> str:
-    """Round-trip one clarifying question to the host user simulator."""
+# Writes wait for a user preview/approval, which can take far longer.
+WRITE_IPC_TIMEOUT_SECS = 630
+WRITE_EXPIRED_MESSAGE = (
+    "The request expired before the user responded. Nothing was applied."
+)
+
+
+def ipc_request(ipc_dir: str, payload: dict[str, Any], timeout_secs: float) -> dict[str, Any] | None:
+    """Send one request over the file IPC channel and wait for its response.
+
+    Returns the parsed response dict, ``{}`` if the response was unreadable, or
+    ``None`` if the wait timed out. Raises OSError if the directory is unusable.
+    """
     ipc_path = Path(ipc_dir)
-    try:
-        ipc_path.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        return ASK_STUB_RESPONSE
+    ipc_path.mkdir(parents=True, exist_ok=True)
     token = uuid.uuid4().hex
     req_path = ipc_path / f"req_{token}.json"
     resp_path = ipc_path / f"resp_{token}.json"
     tmp_path = req_path.with_suffix(req_path.suffix + ".tmp")
-    tmp_path.write_text(
-        json.dumps({"kind": "ask", "question": question}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp_path, req_path)
 
-    deadline = time.monotonic() + ASK_IPC_TIMEOUT_SECS
+    deadline = time.monotonic() + timeout_secs
     while time.monotonic() < deadline:
         if resp_path.exists():
             try:
-                answer = json.loads(resp_path.read_text(encoding="utf-8")).get("answer")
+                data = json.loads(resp_path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    data = {}
             except Exception:
-                answer = None
+                data = {}
             for path in (resp_path, req_path):
                 try:
                     path.unlink()
                 except FileNotFoundError:
                     pass
-            return answer if answer else ASK_STUB_RESPONSE
+            return data
         time.sleep(ASK_IPC_POLL_SECS)
     try:
         req_path.unlink()
     except FileNotFoundError:
         pass
-    return ASK_STUB_RESPONSE
+    return None
+
+
+def ask_via_ipc(ipc_dir: str, question: str) -> str:
+    """Round-trip one clarifying question to the host user simulator."""
+    try:
+        resp = ipc_request(ipc_dir, {"kind": "ask", "question": question}, ASK_IPC_TIMEOUT_SECS)
+    except Exception:
+        return ASK_STUB_RESPONSE
+    answer = (resp or {}).get("answer")
+    return answer if answer else ASK_STUB_RESPONSE
+
+
+def _write_request_via_ipc(ipc_dir: str | None, payload: dict[str, Any]) -> str:
+    if not ipc_dir:
+        return "Writes are not available in this run."
+    try:
+        resp = ipc_request(ipc_dir, payload, WRITE_IPC_TIMEOUT_SECS)
+    except Exception as exc:
+        return f"Could not send the request: {exc}"
+    if resp is None:
+        return WRITE_EXPIRED_MESSAGE
+    if resp.get("message"):
+        return str(resp["message"])
+    if resp.get("error"):
+        return str(resp["error"])
+    return "The request returned no outcome; assume nothing was applied."
 
 
 def _visible_fields(entry: dict[str, Any]) -> dict[str, Any]:
@@ -119,6 +152,7 @@ def build_interaction_tool_schemas(
     include_ask: bool = True,
     include_column_meanings: bool = True,
     include_knowledge: bool = True,
+    include_writes: bool = False,
 ) -> list[dict[str, Any]]:
     """LLM tool schemas for optional knowledge and product clarification."""
     tools: list[dict[str, Any]] = []
@@ -200,6 +234,44 @@ def build_interaction_tool_schemas(
                 },
             },
         })
+    if include_writes:
+        tools.extend([
+            {
+                "type": "function",
+                "function": {
+                    "name": "write_data",
+                    "description": (
+                        "Propose ONE single-table INSERT, UPDATE or DELETE. The user sees a "
+                        "preview and must approve it; the call returns whether it was applied "
+                        "(with its write id) or not. Never put writes in the final SQL."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "sql": {"type": "string", "description": "A single INSERT, UPDATE or DELETE statement."},
+                        },
+                        "required": ["sql"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "revert_data",
+                    "description": (
+                        "Ask to revert a previously applied write by its write id (e.g. W3). "
+                        "The user must confirm; returns the outcome."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "write_id": {"type": "string", "description": "Write id, e.g. W3."},
+                        },
+                        "required": ["write_id"],
+                    },
+                },
+            },
+        ])
     return tools
 
 
@@ -208,6 +280,7 @@ def build_interaction_handlers(
     column_meanings: dict[str, str] | None,
     ipc_dir: str | None = None,
     ask_callback: Callable[[str], str] | None = None,
+    include_writes: bool = False,
 ) -> dict[str, Callable[..., str]]:
     """Handlers bound to the per-case visible knowledge and column meanings."""
     kb = kb_entries or []
@@ -221,7 +294,7 @@ def build_interaction_handlers(
             return ASK_STUB_RESPONSE
         return ask_via_ipc(ipc_dir, question)
 
-    return {
+    handlers: dict[str, Callable[..., str]] = {
         "get_all_column_meanings": lambda **_: get_all_column_meanings(cols),
         "get_column_meaning": lambda **kw: get_column_meaning(
             cols, kw["table_name"], kw["column_name"]
@@ -233,3 +306,11 @@ def build_interaction_handlers(
         "get_all_knowledge_definitions": lambda **_: get_all_knowledge_definitions(kb),
         "ask": ask_handler,
     }
+    if include_writes:
+        handlers["write_data"] = lambda **kw: _write_request_via_ipc(
+            ipc_dir, {"kind": "write", "sql": str(kw.get("sql", ""))}
+        )
+        handlers["revert_data"] = lambda **kw: _write_request_via_ipc(
+            ipc_dir, {"kind": "revert", "write_id": str(kw.get("write_id", ""))}
+        )
+    return handlers
