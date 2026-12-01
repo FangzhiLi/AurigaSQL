@@ -211,7 +211,7 @@ class WriteBridge:
         state.pending_revert_id = plan.id
         self._rt._publish_event(state, {
             "type": "revert_confirmation_request", "revert_id": plan.id, "status": plan.status,
-            "writes": _plan_writes(plan),
+            "target_ids": plan.target_ids, "writes": _plan_writes(plan),
         })
         self._rt._publish_event(state, {"type": "runtime_status", "status": "waiting_user"})
         try:

@@ -364,6 +364,7 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
                 {k: request[k] for k in ("type", "revert_id", "status")},
                 {"type": "revert_confirmation_request", "revert_id": "R1", "status": "ok"},
             )
+            self.assertEqual(request["target_ids"], ["W1"])
             self.assertEqual(
                 {k: request["writes"][0][k] for k in ("write_id", "task_id", "thread_label", "table", "kind")},
                 {"write_id": "W1", "task_id": "a", "thread_label": "ship order 1", "table": "orders", "kind": "update"},

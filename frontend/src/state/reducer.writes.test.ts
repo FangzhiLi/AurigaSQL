@@ -54,6 +54,17 @@ describe("write events", () => {
     expect(conv(s).timeline).toEqual([{ kind: "revert_request", revertId: "r1" }]);
   });
 
+  it("an SSE cascade request carries its targets so the card counts later writes", () => {
+    const w = (id: string) => ({ write_id: id, thread_label: id, table: "t", kind: "update", rows });
+    const s = send(start(), {
+      type: "revert_confirmation_request", revert_id: "r1", status: "cascade", target_ids: ["w1", "w2"],
+      writes: [w("w3"), w("w2"), w("w1")],
+    });
+    const plan = conv(s).pendingRevert!;
+    expect(plan.targetIds).toEqual(["w1", "w2"]);
+    expect(plan.writes.length - plan.targetIds.length).toBe(1);
+  });
+
   it("write_reverted marks writes reverted and clears the pending revert", () => {
     let s = send(start(), request("w1"));
     s = send(s, applied("w1"));
