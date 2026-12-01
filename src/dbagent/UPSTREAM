@@ -1,0 +1,10 @@
+This package is a trimmed copy of the agent harness in FangzhiLi/dbAgent
+(branch bird1). AurigaSQL keeps agents/, connectors/ and config.py and has
+product-only changes (MySQL, per-turn connection scope, interaction tools).
+
+Synced up to: FangzhiLi/dbAgent@38b4b00
+
+To sync again, list upstream commits after that hash and port the ones that
+touch agents/, connectors/ or config.py, one commit each, with
+"Ported from FangzhiLi/dbAgent@<hash>" in the message. Then update the hash
+above.
