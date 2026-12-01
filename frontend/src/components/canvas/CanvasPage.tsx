@@ -1208,6 +1208,7 @@ function CanvasInner(props: {
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),
                     }
                   : undefined,
+              actionGap: rowGapY,
               writeNote: tn.kind === "answer" ? writeNoteFor(conv, turn, roundTexts[turn]) : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined

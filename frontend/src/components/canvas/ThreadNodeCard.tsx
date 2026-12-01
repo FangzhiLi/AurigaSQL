@@ -33,7 +33,7 @@ import { cardLabel, toolActionLabel, toolGroupButtonLabel } from "./cardKind";
 import { isRunSqlTool, isSqlInputTool, isValidationTool } from "../../lib/toolLabels";
 import { cardCopyPayload, writeCopyPayload, type CopyableCard } from "../../lib/cardCopy";
 import { ToolResultView } from "./ToolPresentation";
-import { RevertPill } from "./RevertPill";
+import { RevertPill, pillClass, pillRowStyle } from "./RevertPill";
 import type { RevertButtonState } from "../../lib/writeState";
 
 /** Real action nodes come from buildNodes; "working" (ghost while the agent
@@ -67,6 +67,7 @@ export type CardData = {
   onCreateToolBranchDraft?: (tool: ThreadNode) => void;
   onCreateBranchDraft?: () => void;
   revert?: { status: RevertButtonState["status"]; onRevert: () => void };
+  actionGap?: number; // vertical gap to the next card; the action pills centre in it
   writeNote?: string | null; // why nothing changed (answer cards only), shown at the top of the card
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
@@ -579,7 +580,7 @@ function ToolGroupCard(props: {
 }
 
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
-  const { tn, pulse, footer, writeNote, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
+  const { tn, pulse, footer, writeNote, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
   const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
   const [answerDraft, setAnswerDraft] = useState("");
@@ -775,10 +776,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
 
       {selected && branchable && onCreateBranchDraft && (
         <div
-          className={cn(
-            "absolute left-1/2 z-20 flex -translate-x-1/2 items-center",
-            compact ? "top-[calc(100%+7px)] gap-1.5" : "top-[calc(100%+10px)] gap-2",
-          )}
+          className={cn("absolute left-1/2 z-20 flex items-center", compact ? "gap-1.5" : "gap-2")}
+          style={pillRowStyle(actionGap ?? 50)}
         >
         <button
           type="button"
@@ -786,15 +785,10 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             e.stopPropagation();
             onCreateBranchDraft();
           }}
-          className={cn(
-            "nodrag nopan flex items-center gap-2 border border-line bg-card/95 font-semibold text-ink shadow-[0_14px_34px_rgba(15,23,42,0.12)] transition hover:bg-card",
-            compact
-              ? "rounded-[13px] px-2.5 py-1 text-[11px]"
-              : "rounded-[15px] px-3 py-1.5 text-[13px]",
-          )}
+          className={cn(pillClass(compact), "hover:bg-card")}
           aria-label="Follow up from this card"
         >
-          <GitBranch className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
+          <GitBranch className={cn("shrink-0", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
           Follow Up
           <span className="text-muted">F</span>
         </button>
