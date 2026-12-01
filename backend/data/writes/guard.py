@@ -52,6 +52,9 @@ def parse_write_statement(sql: str, dialect: Dialect) -> WriteStatement:
             "Upserts (ON CONFLICT, INSERT OR REPLACE/IGNORE) are not allowed; use a plain INSERT."
         )
 
+    if kind == "insert" and stmt.expression is not None and not isinstance(stmt.expression, exp.Values):
+        raise WriteRejected("INSERT ... SELECT is not allowed; list the rows with VALUES.")
+
     tables = {_table_name(t) for t in stmt.find_all(exp.Table)}
     target = stmt.this.this if isinstance(stmt.this, exp.Schema) else stmt.this
     if not isinstance(target, exp.Table):

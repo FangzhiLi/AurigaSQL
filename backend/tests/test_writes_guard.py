@@ -18,6 +18,15 @@ class GuardTests(unittest.TestCase):
             "delete",
         )
 
+    def test_rejects_insert_select(self):
+        for sql in [
+            "INSERT INTO orders (status) SELECT status FROM orders",
+            "INSERT INTO orders SELECT * FROM orders",
+        ]:
+            for dialect in ("sqlite", "postgres"):
+                with self.assertRaisesRegex(WriteRejected, "INSERT ... SELECT"):
+                    parse_write_statement(sql, dialect)
+
     def test_quoted_table_keeps_case(self):
         self.assertEqual(parse_write_statement('DELETE FROM "Orders" WHERE id=1', "postgres").table, "Orders")
         self.assertEqual(parse_write_statement("DELETE FROM Orders WHERE id=1", "postgres").table, "orders")
