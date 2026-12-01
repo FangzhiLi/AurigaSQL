@@ -42,6 +42,7 @@ the end it prints the variables to export, including both DSNs (with their passw
 | `AURIGASQL_TEST_WRITE_PG_DSN=<writer DSN>` | Defines the Postgres test source (id `test-write:postgres`). Use the `writer` DSN printed by the builder, not the admin DSN. Only the approved write path and the schema panel use it; the agent's own tools always connect with `default_transaction_read_only=on` and a 60 s statement timeout added, and take one statement at a time. |
 | `AURIGASQL_TEST_WRITE_PG_RO_DSN=<reader DSN>` | Optional, recommended. The agent's read tools and the final SQL connect with this DSN (the `reader` role) instead of the writer DSN, so even a bypass of the read-only session setting cannot write. |
 | `AURIGASQL_TEST_WRITE_LABEL=<name>` | Optional. Display name of the SQLite source. Default: `<file stem> · test, writable`. |
+| `AURIGASQL_TEST_WRITE_MAX_ROWS=<n>` | Optional. Most rows one write may change (a positive integer). Default: `1000`. |
 
 Set either source variable, or both. Example:
 
@@ -65,8 +66,12 @@ or by asking the agent to revert.
 - The SQLite source uses the file in place (it is not copied per chat), so every chat
   and canvas thread sees the same data.
 - Writes are limited to one INSERT, UPDATE or DELETE on one table that has a primary key,
-  touching at most 1000 rows. DDL, multi-statement and multi-table SQL is rejected, and
-  Temporary Chat never gets the write tools.
+  touching at most 1000 rows (`AURIGASQL_TEST_WRITE_MAX_ROWS`). An UPDATE that would not
+  change any value is rejected. DDL, multi-statement and multi-table SQL is rejected, a
+  write or revert may run for at most 60 seconds, and Temporary Chat never gets the write
+  tools.
+- A change still waiting for Apply when the backend stops can never be applied: on the
+  next start it is marked discarded.
 - The record of writes, used for reverts, is kept per source in
   `<AURIGASQL_USER_DATA_DIR>/write_logs/`. After rebuilding the fixture, delete that
   folder (with the backend stopped) so old records don't refer to rows that changed

@@ -27,12 +27,23 @@ class WriteLogTests(unittest.TestCase):
         self.assertEqual(log.next_write_id(), "W1")
         self.assertEqual(log.next_write_id(), "W2")
         self.assertEqual(log.next_revert_id(), "R1")
-        rec = make(log)
+        rec = make(log, status="applied", applied_at=2.0)
         log.add(rec)
         again = WriteLog(self.path)
         self.assertEqual(again.next_write_id(), "W4")
         self.assertEqual(again.next_revert_id(), "R2")
         self.assertEqual(again.get(rec.id), rec)
+
+    def test_pending_records_are_discarded_when_loaded_from_disk(self):
+        # No one can be waiting on a pending write after the process (re)starts.
+        log = WriteLog(self.path)
+        pending, applied = make(log), make(log, status="applied", applied_at=2.0)
+        log.add(pending)
+        log.add(applied)
+        again = WriteLog(self.path)
+        self.assertEqual(again.get(pending.id).status, "discarded")
+        self.assertEqual(again.get(applied.id).status, "applied")
+        self.assertIn('"discarded"', self.path.read_text())  # persisted, not only in memory
 
     def test_get_missing_raises_key_error(self):
         with self.assertRaises(KeyError):

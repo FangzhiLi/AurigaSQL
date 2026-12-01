@@ -7,6 +7,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from data.models import DataSource
+from unittest import mock
+
+from data.writes import adapters as adapters_mod
 from data.writes.adapters import (
     PostgresWriteAdapter,
     SqliteWriteAdapter,
@@ -14,7 +17,7 @@ from data.writes.adapters import (
     decode_value,
     encode_value,
 )
-from data.writes.guard import WriteRejected, parse_write_statement
+from data.writes.guard import WriteRejected, WriteStatement, parse_write_statement
 
 PG_DSN = os.environ.get("AURIGASQL_TEST_PG_ADMIN_DSN")
 
@@ -91,6 +94,25 @@ class AdapterCases:
 
     def test_primary_key(self):
         self.assertEqual(self.adapter.primary_key("orders"), ["id"])
+
+    def test_multiple_statements_are_refused_even_past_the_guard(self):
+        sql = "UPDATE orders SET status='x' WHERE id=1; UPDATE orders SET status='y' WHERE id=2"
+        with self.assertRaises(Exception):
+            self.adapter.run_captured(WriteStatement("update", "orders", ("status",), sql), commit=True)
+        self.assertEqual((self.status_of(1), self.status_of(2)), ("pending", "pending"))
+        self.assertEqual(self.trigger_count(), 0)
+
+    def test_percent_sign_in_sql_is_literal(self):
+        self.adapter.run_captured(self.parse("UPDATE orders SET note='50%' WHERE id=1 AND status LIKE 'pend%'"), commit=True)
+        self.assertEqual(self.row(1)[4], "50%")
+
+    def test_slow_write_hits_the_statement_timeout(self):
+        stmt = WriteStatement("update", "orders", ("note",), self.slow_update_sql)
+        with mock.patch.object(adapters_mod, "WRITE_TIMEOUT_SECS", 0.2):
+            with self.assertRaises(Exception) as ctx:
+                self.adapter.run_captured(stmt, commit=True)
+        self.assertRegex(str(ctx.exception).lower(), "interrupt|timeout")
+        self.assertIsNone(self.row(1)[4])
 
     def test_transaction_fetch_delete_insert_update(self):
         with self.adapter.transaction() as tx:
@@ -197,6 +219,11 @@ class AdapterCases:
 
 
 class SqliteAdapterTests(AdapterCases, unittest.TestCase):
+    slow_update_sql = (
+        "UPDATE orders SET note = (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c "
+        "WHERE x < 500000000) SELECT count(*) FROM c) WHERE id = 1"
+    )
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.tmp.name) / "t.db")
@@ -297,6 +324,7 @@ class SqliteAdapterTests(AdapterCases, unittest.TestCase):
 @unittest.skipUnless(PG_DSN, "AURIGASQL_TEST_PG_ADMIN_DSN not set")
 class PostgresAdapterTests(AdapterCases, unittest.TestCase):
     dialect = "postgres"
+    slow_update_sql = "UPDATE orders SET note = (SELECT 'x' FROM pg_sleep(3)) WHERE id = 1"
 
     def ddl(self, sql):
         with self.psycopg.connect(PG_DSN, autocommit=True) as conn:

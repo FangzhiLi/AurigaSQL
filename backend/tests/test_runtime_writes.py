@@ -158,7 +158,7 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
             request = await self.wait_for_event("a", "write_confirmation_request")
             self.assertEqual(request, {
                 "type": "write_confirmation_request", "write_id": "W1", "turn": 0, "table": "orders",
-                "kind": "update", "row_count": 1,
+                "kind": "update", "pk": ["id"], "row_count": 1,
                 "rows": [{"before": {"id": 1, "status": "pending", "qty": 1},
                           "after": {"id": 1, "status": "shipped", "qty": 2}}],
             })
@@ -294,6 +294,7 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         plan = (await self.client.post("/revert", json={"source_id": SOURCE_ID, "write_ids": ["W1"]})).json()
         self.assertEqual((plan["revert_id"], plan["status"], plan["target_ids"]), ("R1", "ok", ["W1"]))
         self.assertEqual([w["write_id"] for w in plan["writes"]], ["W1"])
+        self.assertEqual(plan["writes"][0]["pk"], ["id"])
         self.assertEqual(plan["writes"][0]["rows"][0]["before"]["status"], "pending")
         self.assertEqual(self.row(1), ("shipped", 2))
         response = await self.client.post(
@@ -312,6 +313,25 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
             "/confirm_revert", json={"source_id": SOURCE_ID, "revert_id": "R1", "decision": "revert"}
         )
         self.assertEqual(again.status_code, 409)
+
+    async def test_rejected_revert_is_a_409_not_a_500(self):
+        await self.add_session("a")
+        with patch("runtime.runtime.RegistryLiteLLMConnector", scripted(tool_call("write_data", {"sql": BUMP_SQL}), final())):
+            await self.applied_turn()
+        plan = (await self.client.post("/revert", json={"source_id": SOURCE_ID, "write_ids": ["W1"]})).json()
+        with sqlite3.connect(self.db) as conn:  # a trigger makes the table unsafe to write
+            conn.execute("CREATE TRIGGER user_trg AFTER UPDATE ON orders BEGIN SELECT 1; END")
+        conn.close()
+        response = await self.client.post(
+            "/confirm_revert", json={"source_id": SOURCE_ID, "revert_id": plan["revert_id"], "decision": "revert"}
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("triggers", response.json()["detail"])
+        self.assertEqual(self.row(1), ("shipped", 2))
+        service = registry.service_for(self.source)
+        with patch.object(service, "plan_revert", side_effect=writes_bridge.WriteRejected("not allowed here")):
+            response = await self.client.post("/revert", json={"source_id": SOURCE_ID, "write_ids": ["W1"]})
+        self.assertEqual((response.status_code, response.json()["detail"]), (409, "not allowed here"))
 
     async def test_revert_works_without_a_live_session(self):
         await self.add_session("a")

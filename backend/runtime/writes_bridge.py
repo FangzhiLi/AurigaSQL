@@ -41,7 +41,8 @@ def write_summary(rec: WriteRecord) -> dict[str, Any]:
     rows = rec.changes if rec.status in ("applied", "reverted") else rec.preview
     return {
         "write_id": rec.id, "source_id": rec.source_id, "task_id": rec.task_id, "turn": rec.turn,
-        "table": rec.table, "kind": rec.kind, "sql": rec.sql, "row_count": len(rows), "rows": _rows(rows),
+        "table": rec.table, "kind": rec.kind, "pk": list(rec.pk), "sql": rec.sql, "row_count": len(rows),
+        "rows": _rows(rows),
         "status": rec.status, "created_at": rec.created_at, "applied_at": rec.applied_at,
         "reverted_by": rec.reverted_by, "thread_label": rec.thread_label,
     }
@@ -50,7 +51,7 @@ def write_summary(rec: WriteRecord) -> dict[str, Any]:
 def _plan_writes(plan: RevertPlan) -> list[dict[str, Any]]:
     return [
         {"write_id": r.id, "task_id": r.task_id, "thread_label": r.thread_label, "table": r.table,
-         "kind": r.kind, "rows": _rows(r.changes)}
+         "kind": r.kind, "pk": list(r.pk), "rows": _rows(r.changes)}
         for r in plan.writes
     ]
 
@@ -124,7 +125,7 @@ class WriteBridge:
             state.pending_write_id = rec.id
             self._rt._publish_event(state, {
                 "type": "write_confirmation_request", "write_id": rec.id, "turn": rec.turn, "table": rec.table,
-                "kind": rec.kind, "row_count": len(rec.preview), "rows": _rows(rec.preview),
+                "kind": rec.kind, "pk": list(rec.pk), "row_count": len(rec.preview), "rows": _rows(rec.preview),
             })
             self._rt._publish_event(state, {"type": "runtime_status", "status": "waiting_user"})
         try:

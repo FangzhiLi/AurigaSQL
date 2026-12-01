@@ -25,6 +25,7 @@ from data.models import DataSource
 from data.registry import list_data_sources, list_demo_data_sources, resolve_data_source
 from data.sources_test_write import is_writable
 from data.writes.registry import service_for
+from data.writes.guard import WriteRejected
 from data.writes.service import WriteConflict
 from data.engines.session import cleanup_data_session, create_data_session
 from data.connections.demo import (
@@ -1600,7 +1601,7 @@ async def revert_writes(req: RevertRequest):
         plan = await asyncio.to_thread(service.plan_revert, req.write_ids)
     except KeyError as exc:
         raise HTTPException(404, f"Unknown write: {exc.args[0] if exc.args else ''}") from None
-    except ValueError as exc:
+    except (ValueError, WriteRejected) as exc:
         raise HTTPException(409, str(exc)) from None
     if plan.status == "blocked":
         service.forget_plan(plan.id)  # it can never be executed
@@ -1613,7 +1614,7 @@ async def confirm_revert(req: ConfirmRevertRequest):
         return await AGENT_RUNTIME.confirm_revert(source, req.revert_id, req.decision)
     except KeyError:
         raise HTTPException(404, f"Revert {req.revert_id} is not waiting for confirmation.") from None
-    except (ValueError, WriteConflict) as exc:
+    except (ValueError, WriteConflict, WriteRejected) as exc:
         raise HTTPException(409, str(exc)) from None
 
 

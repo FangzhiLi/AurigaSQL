@@ -1,6 +1,7 @@
 """Preview, apply and discard agent writes; the apply is checked against what the user approved."""
 
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -11,7 +12,16 @@ from data.writes.adapters import RowChange, RowTxn, WriteAdapter, decode_value
 from data.writes.guard import WriteRejected, WriteStatement, parse_write_statement
 from data.writes.log import WriteLog, WriteRecord
 
-MAX_WRITE_ROWS = 1000
+MAX_WRITE_ROWS = 1000  # default; AURIGASQL_TEST_WRITE_MAX_ROWS overrides it
+
+
+def max_write_rows() -> int:
+    """The most rows one write may change: AURIGASQL_TEST_WRITE_MAX_ROWS when a positive integer."""
+    try:
+        value = int(os.environ.get("AURIGASQL_TEST_WRITE_MAX_ROWS", ""))
+    except ValueError:
+        return MAX_WRITE_ROWS
+    return value if value > 0 else MAX_WRITE_ROWS
 
 
 class WriteConflict(Exception):
@@ -199,9 +209,12 @@ class WriteService:
         changes = self.adapter.run_captured(stmt, commit=False)
         if not changes:
             raise WriteRejected("The statement would not change any rows.")
-        if len(changes) > MAX_WRITE_ROWS:
+        if stmt.kind == "update" and all(c.before == c.after for c in changes):
+            raise WriteRejected("This change would not modify any rows.")
+        limit = max_write_rows()
+        if len(changes) > limit:
             raise WriteRejected(
-                f"The statement would change {len(changes)} rows; the limit is {MAX_WRITE_ROWS}. Narrow it with a WHERE clause."
+                f"The statement would change {len(changes)} rows; the limit is {limit}. Narrow it with a WHERE clause."
             )
         rec = WriteRecord(
             id=self.log.next_write_id(), source_id=self.source.id, task_id=task_id, turn=turn,

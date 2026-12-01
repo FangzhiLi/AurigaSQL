@@ -65,6 +65,13 @@ class WriteLog:
             self._records = {r["id"]: _record_from_dict(r) for r in data["records"]}
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise WriteLogCorrupt(f"Write log {self._path} is unreadable ({exc}); not resetting it.") from exc
+        # A log is loaded once per process, so nothing can still be waiting on a pending write
+        # (e.g. one left by a backend restart): it can never be applied.
+        stale = [r for r in self._records.values() if r.status == "pending"]
+        for rec in stale:
+            rec.status = "discarded"
+        if stale:
+            self._save()
 
     def _save(self) -> None:
         data = {

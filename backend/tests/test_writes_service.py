@@ -175,6 +175,22 @@ class ServiceCases:
                 self.preview("UPDATE items SET status='x'")
         self.assertEqual(self.rows(), [(1, "a"), (2, "b"), (3, "c")])
 
+    def test_rejects_update_that_changes_nothing(self):
+        with self.assertRaisesRegex(WriteRejected, "^This change would not modify any rows.$"):
+            self.preview("UPDATE items SET status='a' WHERE id = 1")
+        self.assertEqual(self.log.for_task("t1"), [])
+        # One row really changing is enough.
+        self.assertEqual(self.preview("UPDATE items SET status='a' WHERE id IN (1, 2)").status, "pending")
+
+    def test_row_limit_comes_from_env(self):
+        with mock.patch.dict(os.environ, {"AURIGASQL_TEST_WRITE_MAX_ROWS": "2"}):
+            with self.assertRaisesRegex(WriteRejected, "the limit is 2"):
+                self.preview("UPDATE items SET status='x'")
+            self.assertEqual(self.preview("UPDATE items SET status='x' WHERE id IN (1, 2)").status, "pending")
+        for bad in ("", "zero", "0", "-5"):
+            with mock.patch.dict(os.environ, {"AURIGASQL_TEST_WRITE_MAX_ROWS": bad}):
+                self.assertEqual(service_mod.max_write_rows(), service_mod.MAX_WRITE_ROWS, bad)
+
     def test_rejects_table_without_primary_key(self):
         with self.assertRaisesRegex(WriteRejected, "primary key"):
             self.preview("UPDATE nopk SET v = 2")
@@ -267,6 +283,21 @@ class PostgresServiceTests(ServiceCases, unittest.TestCase):
 
     def rows(self):
         return self.conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
+
+    def test_payloads_name_the_primary_key_columns(self):
+        """to_jsonb puts shorter column names first, so the first key of a row is not the key column."""
+        from runtime.writes_bridge import plan_payload, write_summary
+
+        self.conn.execute("DROP TABLE IF EXISTS customers")
+        self.addCleanup(lambda: self.conn.execute("DROP TABLE IF EXISTS customers"))
+        self.conn.execute("CREATE TABLE customers (customer_id INT PRIMARY KEY, name TEXT)")
+        self.conn.execute("INSERT INTO customers VALUES (7, 'Ann')")
+        rec = self.preview("UPDATE customers SET name = 'Bo' WHERE customer_id = 7")
+        self.assertEqual(next(iter(rec.preview[0].after)), "name")
+        self.assertEqual(write_summary(rec)["pk"], ["customer_id"])
+        applied = self.service.apply(rec.id)
+        plan = self.service.plan_revert([applied.id])
+        self.assertEqual(plan_payload(plan, "s")["writes"][0]["pk"], ["customer_id"])
 
     def test_serial_insert_preview_id_differs_but_apply_succeeds(self):
         rec = self.preview("INSERT INTO items (status) VALUES ('n')")

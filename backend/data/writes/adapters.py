@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -14,6 +15,8 @@ from data.writes.guard import WriteRejected, WriteStatement
 _CHUNK = 200
 _SQLITE_MAX_VARS = 900
 _FK_SIDE_EFFECTS = {"CASCADE", "SET NULL", "SET DEFAULT"}
+# Like the agent's read paths: a write (or revert) transaction may not run longer than this.
+WRITE_TIMEOUT_SECS = 60
 
 
 @dataclass
@@ -190,6 +193,9 @@ class SqliteWriteAdapter:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, isolation_level=None, timeout=30)
         conn.execute("PRAGMA busy_timeout = 30000")
+        # Interrupt the connection's statements once WRITE_TIMEOUT_SECS have passed.
+        deadline = time.monotonic() + WRITE_TIMEOUT_SECS
+        conn.set_progress_handler(lambda: 1 if time.monotonic() >= deadline else 0, 10000)
         return conn
 
     @staticmethod
@@ -420,6 +426,11 @@ class PostgresWriteAdapter:
 
         return psycopg.connect(self.dsn)
 
+    @staticmethod
+    def _set_timeout(conn) -> None:
+        """Bound the current transaction's statements by WRITE_TIMEOUT_SECS."""
+        conn.execute(f"SET LOCAL statement_timeout = '{max(1, int(WRITE_TIMEOUT_SECS * 1000))}ms'")
+
     def check_table(self, table: str) -> None:
         with self._connect() as conn:
             row = conn.execute(
@@ -487,6 +498,7 @@ class PostgresWriteAdapter:
         types = _pg_column_types(conn, table)
         _pg_require_supported_types(table, types)
         norm = _pg_normaliser(types)
+        self._set_timeout(conn)
         conn.execute(
             "CREATE TEMP TABLE _aw_changes (seq bigserial PRIMARY KEY, op text, before jsonb, after jsonb) "
             "ON COMMIT DROP"
@@ -503,7 +515,8 @@ class PostgresWriteAdapter:
             f"CREATE TRIGGER _aw_capture AFTER INSERT OR UPDATE OR DELETE ON {_qi(table)} "
             "FOR EACH ROW EXECUTE FUNCTION pg_temp._aw_capture()"
         )
-        conn.execute(_strip_sql(stmt.sql))
+        # The extended protocol (prepare=True) makes the server refuse more than one command.
+        conn.execute(_strip_sql(stmt.sql), prepare=True)
         raw = conn.execute("SELECT op, before::text, after::text FROM pg_temp._aw_changes ORDER BY seq").fetchall()
         conn.execute(f"DROP TRIGGER _aw_capture ON {_qi(table)}")
         conn.execute("DROP FUNCTION pg_temp._aw_capture()")
@@ -514,6 +527,7 @@ class PostgresWriteAdapter:
         conn = self._connect()
         try:
             try:
+                self._set_timeout(conn)
                 yield _PgTxn(conn)
             except BaseException:
                 with suppress(Exception):
