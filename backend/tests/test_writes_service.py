@@ -195,6 +195,18 @@ class ServiceCases:
         with self.assertRaisesRegex(WriteRejected, "primary key"):
             self.preview("UPDATE nopk SET v = 2")
 
+    def test_rejection_categories(self):
+        def category(sql):
+            with self.assertRaises(WriteRejected) as ctx:
+                self.preview(sql)
+            return ctx.exception
+        self.assertEqual(category("UPDATE items SET status='a' WHERE id = 1").category, "already_matches")
+        self.assertEqual(category("UPDATE items SET status='x' WHERE id = 99").category, "no_rows")
+        self.assertEqual(category("UPDATE nopk SET v = 2").category, "unsafe_table")
+        with mock.patch.dict(os.environ, {"AURIGASQL_TEST_WRITE_MAX_ROWS": "2"}):
+            exc = category("UPDATE items SET status='x'")
+        self.assertEqual((exc.category, exc.rows, exc.limit), ("too_many_rows", 3, 2))
+
     def test_rejects_non_write_statement(self):
         with self.assertRaises(WriteRejected):
             self.preview("DROP TABLE items")

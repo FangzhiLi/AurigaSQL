@@ -21,7 +21,9 @@ WRITABLE_PROMPT_RULES = (
     "This is a writable test database. Inspect the schema and validate your SQL first. "
     "Data changes are allowed ONLY through the write_data tool, never in the final SQL. "
     "After a write, the final answer must be one SELECT returning the changed rows by primary key; "
-    "for a DELETE, give a SELECT that returns an empty result plus a one-sentence note saying what was deleted."
+    "for a DELETE, give a SELECT that returns an empty result plus a one-sentence note saying what was deleted. "
+    "If you cannot do what the user asked, say why in one short sentence a non-technical user understands "
+    "— don't mention tool names or SQL keywords."
 )
 
 

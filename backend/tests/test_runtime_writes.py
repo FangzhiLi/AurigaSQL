@@ -177,6 +177,16 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("shipped", result["state"]["_freechat_result"])
         self.assertIsNone(result["state"]["pending_write_id"])
 
+    async def test_rejected_write_publishes_write_rejected_with_turn(self):
+        await self.add_session("a")
+        steps = (tool_call("write_data", {"sql": "DROP TABLE orders"}), final())
+        with patch("runtime.runtime.RegistryLiteLLMConnector", scripted(*steps)):
+            result = await asyncio.wait_for(self.start_turn("a"), 5)
+        self.assertEqual(self.events("a", "write_rejected"), [
+            {"type": "write_rejected", "turn": 0, "category": "unsupported", "rows": None, "limit": None},
+        ])
+        self.assertEqual(self.tool_messages(result, "write_data"), ["Only INSERT, UPDATE and DELETE statements are allowed."])
+
     async def test_discard_leaves_data_unchanged(self):
         await self.add_session("a")
         with patch("runtime.runtime.RegistryLiteLLMConnector", scripted(tool_call("write_data", {"sql": BUMP_SQL}), final())):

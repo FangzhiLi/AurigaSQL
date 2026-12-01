@@ -205,16 +205,17 @@ class WriteService:
         stmt = parse_write_statement(sql, self.source.engine)
         pk = self.adapter.primary_key(stmt.table)
         if not pk:
-            raise WriteRejected(f"Table {stmt.table} has no primary key, so its changes cannot be previewed or reverted.")
+            raise WriteRejected(f"Table {stmt.table} has no primary key, so its changes cannot be previewed or reverted.", "unsafe_table")
         changes = self.adapter.run_captured(stmt, commit=False)
         if not changes:
-            raise WriteRejected("The statement would not change any rows.")
+            raise WriteRejected("The statement would not change any rows.", "no_rows")
         if stmt.kind == "update" and all(c.before == c.after for c in changes):
-            raise WriteRejected("This change would not modify any rows.")
+            raise WriteRejected("This change would not modify any rows.", "already_matches")
         limit = max_write_rows()
         if len(changes) > limit:
             raise WriteRejected(
-                f"The statement would change {len(changes)} rows; the limit is {limit}. Narrow it with a WHERE clause."
+                f"The statement would change {len(changes)} rows; the limit is {limit}. Narrow it with a WHERE clause.",
+                "too_many_rows", rows=len(changes), limit=limit,
             )
         rec = WriteRecord(
             id=self.log.next_write_id(), source_id=self.source.id, task_id=task_id, turn=turn,

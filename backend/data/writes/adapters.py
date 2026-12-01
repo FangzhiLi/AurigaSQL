@@ -30,7 +30,7 @@ class RowChange:
 
 def encode_value(v: Any) -> Any:
     if isinstance(v, (bytes, bytearray, memoryview)):
-        raise WriteRejected("Binary column values are not supported for previewable writes.")
+        raise WriteRejected("Binary column values are not supported for previewable writes.", "unsafe_table")
     if isinstance(v, Decimal):
         return {"$decimal": str(v)}
     if isinstance(v, datetime):
@@ -83,7 +83,7 @@ def _chunks(items: list, size: int = _CHUNK) -> Iterator[list]:
 
 def _key_filter(pk: list[str], keys: list[tuple], ph: str) -> tuple[str, list]:
     if not pk:
-        raise WriteRejected("The table has no primary key, so its rows cannot be addressed.")
+        raise WriteRejected("The table has no primary key, so its rows cannot be addressed.", "unsafe_table")
     one = "(" + " AND ".join(f"{_qi(c)} = {ph}" for c in pk) + ")"
     params: list = []
     for key in keys:
@@ -209,20 +209,21 @@ class SqliteWriteAdapter:
         try:
             xinfo = conn.execute(f"PRAGMA table_xinfo({_qi(table)})").fetchall()
             if not xinfo:
-                raise WriteRejected(f"Table {table} does not exist.")
+                raise WriteRejected(f"Table {table} does not exist.", "unsafe_table")
             if any(r[6] in (2, 3) for r in xinfo):
-                raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.")
+                raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.", "unsafe_table")
             if conn.execute(
                 "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name = ? COLLATE NOCASE", (table,)
             ).fetchone()[0]:
-                raise WriteRejected(f"Table {table} has triggers, which can change other rows.")
+                raise WriteRejected(f"Table {table} has triggers, which can change other rows.", "unsafe_table")
             for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
                 for fk in conn.execute(f"PRAGMA foreign_key_list({_qi(name)})").fetchall():
                     actions = {str(fk[5]).upper(), str(fk[6]).upper()}
                     if str(fk[2]).lower() == table.lower() and actions & _FK_SIDE_EFFECTS:
                         raise WriteRejected(
                             f"Table {name} references {table} with a cascading foreign key, "
-                            "so a write could change other tables."
+                            "so a write could change other tables.",
+                            "unsafe_table",
                         )
         finally:
             conn.close()
@@ -256,7 +257,7 @@ class SqliteWriteAdapter:
         table = stmt.table
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({_qi(table)})").fetchall()]
         if not cols:
-            raise WriteRejected(f"Table {table} does not exist.")
+            raise WriteRejected(f"Table {table} does not exist.", "unsafe_table")
         n = len(cols)
         # Untyped temp columns keep raw storage values, so REAL keeps full precision (no JSON text).
         slots = [f"b{i}" for i in range(n)] + [f"a{i}" for i in range(n)]
@@ -319,7 +320,7 @@ WHERE a.attrelid = to_regclass(%s) AND a.attnum > 0 AND NOT a.attisdropped
 def _pg_column_types(conn, table: str) -> dict[str, str]:
     rows = conn.execute(_PG_COLUMNS_SQL, (_qi(table),)).fetchall()
     if not rows:
-        raise WriteRejected(f"Table {table} does not exist.")
+        raise WriteRejected(f"Table {table} does not exist.", "unsafe_table")
     return dict(rows)
 
 
@@ -332,7 +333,7 @@ _PG_SUPPORTED_TYPES = {
 def _pg_require_supported_types(table: str, types: dict[str, str]) -> None:
     for name, typ in types.items():
         if typ not in _PG_SUPPORTED_TYPES:
-            raise WriteRejected(f"Column {table}.{name} has type {typ.lstrip('_')}, which cannot be previewed or reverted.")
+            raise WriteRejected(f"Column {table}.{name} has type {typ.lstrip('_')}, which cannot be previewed or reverted.", "unsafe_table")
 
 
 def _pg_normaliser(types: dict[str, str]) -> Callable[[Any], dict | None]:
@@ -449,17 +450,18 @@ class PostgresWriteAdapter:
             ).fetchone()
         exists, generated, triggers, cascading, inherited = row
         if not exists:
-            raise WriteRejected(f"Table {table} does not exist.")
+            raise WriteRejected(f"Table {table} does not exist.", "unsafe_table")
         if generated:
-            raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.")
+            raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.", "unsafe_table")
         if triggers:
-            raise WriteRejected(f"Table {table} has triggers, which can change other rows.")
+            raise WriteRejected(f"Table {table} has triggers, which can change other rows.", "unsafe_table")
         if cascading:
             raise WriteRejected(
-                f"Table {table} is referenced by a cascading foreign key, so a write could change other tables."
+                f"Table {table} is referenced by a cascading foreign key, so a write could change other tables.",
+                "unsafe_table",
             )
         if inherited:
-            raise WriteRejected(f"Table {table} is partitioned or has inheritance children.")
+            raise WriteRejected(f"Table {table} is partitioned or has inheritance children.", "unsafe_table")
 
     def primary_key(self, table: str) -> list[str]:
         with self._connect() as conn:
@@ -544,4 +546,4 @@ def adapter_for(source: DataSource) -> WriteAdapter:
         return SqliteWriteAdapter(str(source.db_path))
     if source.engine == "postgres" and source.dsn:
         return PostgresWriteAdapter(source.dsn)
-    raise WriteRejected(f"Writes are not supported for {source.engine} sources.")
+    raise WriteRejected(f"Writes are not supported for {source.engine} sources.", "read_only")

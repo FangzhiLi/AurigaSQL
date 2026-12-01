@@ -106,13 +106,17 @@ class WriteBridge:
         self, state: SessionState, sql: str, req_path: Optional[Path], stop: Optional[asyncio.Event]
     ) -> str:
         source = state.data_session.source
-        service = service_for(source)
         try:
+            service = service_for(source)
             rec = await asyncio.to_thread(
                 service.preview, task_id=state.task_id, turn=state.turn, sql=sql,
                 thread_label=state.user_query[:_THREAD_LABEL_CHARS],
             )
         except WriteRejected as exc:
+            self._rt._publish_event(state, {
+                "type": "write_rejected", "turn": state.turn, "category": exc.category,
+                "rows": exc.rows, "limit": exc.limit,
+            })
             return str(exc)
         except Exception as exc:
             return f"Could not preview the statement: {exc}"
