@@ -26,6 +26,8 @@ function conv(timeline: TimelineEvent[]): Conversation {
     sseConnected: false,
     error: null,
     createdAt: 1,
+    writes: {},
+    pendingRevert: null,
   };
 }
 

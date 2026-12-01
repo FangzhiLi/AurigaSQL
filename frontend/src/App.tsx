@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { HomePage } from "./components/home/HomePage";
 import { WorkspaceSetupPage } from "./components/workspace/WorkspaceSetupPage";
 import { CanvasPage } from "./components/canvas/CanvasPage";
@@ -60,7 +60,10 @@ function canvasWorkIdForStart(
 
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState, loadAppState);
-  const chat = useChat(dispatch);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const getConversation = useCallback((id: string) => stateRef.current.conversations.find((c) => c.id === id), []);
+  const chat = useChat(dispatch, getConversation);
   const startingChats = useRef(new Map<string, ChatStartup>());
   const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
   const [temporarySession, setTemporarySession] = useState<TemporarySession | null>(null);
@@ -143,6 +146,11 @@ export default function App() {
   }, [chat.subscribe, state.conversations]);
 
   const activeConversation = state.conversations.find((c) => c.id === state.activeId) ?? null;
+  // Opening (or reloading into) a conversation on a writable source rebuilds its write cards.
+  const activeWritableId = activeConversation?.source?.source_type === "test_write" ? activeConversation.id : null;
+  useEffect(() => {
+    if (activeWritableId) void chat.syncWrites(activeWritableId);
+  }, [activeWritableId, chat.syncWrites]);
   useEffect(() => {
     if (!temporarySession) return;
     const onPageHide = (event: PageTransitionEvent) => {

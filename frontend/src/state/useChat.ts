@@ -1,8 +1,9 @@
 import { useCallback, useRef, type Dispatch } from "react";
 import { bff } from "../api/bff";
 import type { EventStreamHandle } from "../api/eventStream";
+import { revertStateForTurn } from "../lib/writeState";
 import { openTaskStream } from "../api/eventSocket";
-import type { Action, CanvasScope, QueryMode } from "./types";
+import type { Action, CanvasScope, Conversation, QueryMode } from "./types";
 import type { DataSource } from "../api/bff";
 import type { CanvasToneId } from "../lib/canvasTones";
 
@@ -25,7 +26,12 @@ function isSessionNotFound(error: unknown): boolean {
   return /^404(?:\s|:|$)/.test(message);
 }
 
-export function useChat(dispatch: Dispatch<Action>) {
+function httpStatus(error: unknown): number | undefined {
+  return error && typeof error === "object" && "status" in error ? Number((error as { status: unknown }).status) : undefined;
+}
+
+/** `getConversation` lets actions that need the conversation's source and writes read the current state. */
+export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: string) => Conversation | undefined) {
   const streams = useRef(new Map<string, TaskStream>());
 
   const unsubscribe = useCallback(
@@ -267,6 +273,77 @@ export function useChat(dispatch: Dispatch<Action>) {
     [dispatch],
   );
 
+  /** The user's answer to a write the agent is waiting on. The card disables at once. */
+  const answerWrite = useCallback(
+    async (taskId: string, writeId: string, decision: "apply" | "discard") => {
+      dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: decision === "apply" ? "applied" : "discarded" });
+      try {
+        await bff.confirmWrite(taskId, writeId, decision);
+      } catch (error) {
+        const status = httpStatus(error);
+        // 404: nothing is waiting any more (e.g. the backend restarted), so the write is gone.
+        if (status === 404) dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: "discarded" });
+        // 409: already decided or a conflict; the next event or sync settles the real state.
+        else if (status !== 409) {
+          dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: "pending" });
+          throw error;
+        }
+      }
+    },
+    [dispatch],
+  );
+
+  /** Plan reverting a turn's applied writes from its Revert button. */
+  const revertTurn = useCallback(
+    async (taskId: string, turn: number) => {
+      const conv = getConversation?.(taskId);
+      if (!conv?.source) return;
+      const writeIds = revertStateForTurn(conv, turn).writeIds;
+      if (writeIds.length === 0) return;
+      const plan = await bff.revert(conv.source.id, writeIds);
+      dispatch({ type: "REVERT_PLANNED", id: taskId, plan: { ...plan, sourceId: conv.source.id, startedByButton: true } });
+    },
+    [dispatch, getConversation],
+  );
+
+  /** The user's answer to a revert plan, from the agent's request or from the Revert button. */
+  const answerRevert = useCallback(
+    async (taskId: string, revertId: string, decision: "revert" | "cancel") => {
+      const conv = getConversation?.(taskId);
+      const plan = conv?.pendingRevert?.revertId === revertId ? conv.pendingRevert : null;
+      const sourceId = plan?.sourceId || conv?.source?.id;
+      if (!sourceId) return;
+      const planIds = plan?.writes.map((w) => w.writeId) ?? [];
+      if (decision === "cancel") dispatch({ type: "REVERT_SETTLED", id: taskId, writeIds: [], reverted: false });
+      try {
+        const result = await bff.confirmRevert(sourceId, revertId, decision);
+        if (decision === "revert" && result.status === "reverted") {
+          dispatch({ type: "REVERT_SETTLED", id: taskId, writeIds: result.writeIds.length ? result.writeIds : planIds, reverted: true });
+        }
+      } catch (error) {
+        const status = httpStatus(error);
+        if (status === 404 || status === 409) dispatch({ type: "REVERT_SETTLED", id: taskId, writeIds: [], reverted: false });
+        else throw error;
+      }
+    },
+    [dispatch, getConversation],
+  );
+
+  /** Rebuild a reloaded conversation's write cards from the backend's log (writable sources only). */
+  const syncWrites = useCallback(
+    async (taskId: string) => {
+      const source = getConversation?.(taskId)?.source;
+      if (!source || source.source_type !== "test_write") return;
+      try {
+        const { writes } = await bff.listWrites(taskId, source.id);
+        dispatch({ type: "WRITES_SYNCED", id: taskId, writes });
+      } catch {
+        // Best-effort: write events and the next open retry the sync.
+      }
+    },
+    [dispatch, getConversation],
+  );
+
   const deleteConversation = useCallback(
     async (taskId: string) => {
       streams.current.get(taskId)?.handle?.close();
@@ -305,6 +382,10 @@ export function useChat(dispatch: Dispatch<Action>) {
     answerLocalBranch,
     sendMessage,
     answerPending,
+    answerWrite,
+    revertTurn,
+    answerRevert,
+    syncWrites,
     cancel,
     subscribe,
     deleteConversation,

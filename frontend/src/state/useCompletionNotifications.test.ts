@@ -8,7 +8,7 @@ function conv(id: string, status: ConversationStatus, extra: Partial<Conversatio
     id, database: "db", databases: ["db"], mode: "agent", canvasWorkId: null,
     parentThreadId: null, parentNodeId: null, title: `Question ${id}`, summary: null,
     rawEvents: [], timeline: [], pendingQuestion: null, status, turnInFlight: false,
-    sseConnected: true, error: null, createdAt: 0, ...extra,
+    sseConnected: true, error: null, createdAt: 0, writes: {}, pendingRevert: null, ...extra,
   };
 }
 

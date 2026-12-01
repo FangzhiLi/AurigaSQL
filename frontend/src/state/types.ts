@@ -19,6 +19,25 @@ export type SourceMismatch = {
   suggestedSource: DataSource;
 };
 
+export type WriteRow = { before: Record<string, unknown> | null; after: Record<string, unknown> | null };
+export type WriteSummary = {
+  writeId: string;
+  turn: number;
+  table: string;
+  kind: "insert" | "update" | "delete";
+  rowCount: number;
+  rows: WriteRow[];
+  status: "pending" | "applied" | "discarded" | "reverted";
+};
+export type RevertPlan = {
+  revertId: string;
+  sourceId: string;
+  status: "ok" | "cascade" | "blocked";
+  writes: { writeId: string; threadLabel: string; table: string; kind: string; rows: WriteRow[] }[];
+  reason: string;
+  startedByButton: boolean;
+};
+
 export type Conversation = {
   id: string; // backend task_id
   historyAvatar?: number; // legacy/default shape index; per-collection assignments take precedence
@@ -45,6 +64,8 @@ export type Conversation = {
   sseConnected: boolean;
   error: string | null;
   createdAt: number;
+  writes: Record<string, WriteSummary>; // database writes the agent proposed, by write id
+  pendingRevert: RevertPlan | null; // a revert plan waiting for the user's confirmation
 };
 
 export type View = "home" | "workspace_setup" | "result" | "canvas";
@@ -118,6 +139,10 @@ export type Action =
       answer: string;
     }
   | { type: "SSE_EVENT"; id: string; event: StreamEvent; eventIndex?: number }
+  | { type: "WRITES_SYNCED"; id: string; writes: WriteSummary[] }
+  | { type: "WRITE_ANSWERED"; id: string; writeId: string; status: WriteSummary["status"] }
+  | { type: "REVERT_PLANNED"; id: string; plan: RevertPlan }
+  | { type: "REVERT_SETTLED"; id: string; writeIds: string[]; reverted: boolean }
   | { type: "SYNC_AGENT_EVENTS"; id: string; events: RawAgentEvent[] }
   | { type: "SYNC_SESSION_STATE"; id: string; state: Record<string, unknown> }
   | { type: "SSE_STATUS"; id: string; connected: boolean }

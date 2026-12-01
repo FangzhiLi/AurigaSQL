@@ -1,7 +1,7 @@
-import { buildTimeline, type RawAgentEvent } from "../lib/buildTimeline";
+import { buildTimeline, isWriteEvent, type RawAgentEvent, type WriteEvent } from "../lib/buildTimeline";
 import { buildNodes } from "../lib/buildNodes";
 import { conversationWorkId } from "../lib/conversationHistory";
-import type { Action, AppState, Conversation } from "./types";
+import type { Action, AppState, Conversation, RevertPlan, WriteSummary } from "./types";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
 import { assignHistoryAvatar } from "../lib/historyAvatar";
 
@@ -50,6 +50,65 @@ function statusFromEvents(events: RawAgentEvent[], fallback: Conversation["statu
   return events.length > 0 ? "active" : fallback;
 }
 
+function markWrites(writes: Record<string, WriteSummary>, ids: string[], status: WriteSummary["status"]) {
+  const next = { ...writes };
+  for (const id of ids) if (next[id]) next[id] = { ...next[id], status };
+  return next;
+}
+
+/** Applies a write event to the write state. Never touches the conversation status. */
+function applyWriteEvent(c: Conversation, evt: WriteEvent): Pick<Conversation, "writes" | "pendingRevert"> {
+  const { writes, pendingRevert } = c;
+  switch (evt.type) {
+    case "write_confirmation_request":
+      return {
+        pendingRevert,
+        writes: {
+          ...writes,
+          [evt.write_id]: {
+            writeId: evt.write_id, turn: evt.turn, table: evt.table, kind: evt.kind,
+            rowCount: evt.row_count, rows: evt.rows, status: "pending",
+          },
+        },
+      };
+    case "write_applied": {
+      const known = writes[evt.write_id];
+      return {
+        pendingRevert,
+        writes: {
+          ...writes,
+          [evt.write_id]: {
+            writeId: evt.write_id, turn: evt.turn, table: evt.table, kind: evt.kind,
+            rows: known?.rows ?? [], rowCount: evt.row_count, status: "applied",
+          },
+        },
+      };
+    }
+    case "write_discarded":
+      return { pendingRevert, writes: markWrites(writes, [evt.write_id], "discarded") };
+    case "revert_confirmation_request": {
+      const plan: RevertPlan = {
+        revertId: evt.revert_id,
+        sourceId: c.source?.id ?? "",
+        status: evt.status,
+        writes: evt.writes.map((w) => ({
+          writeId: w.write_id, threadLabel: w.thread_label, table: w.table, kind: w.kind, rows: w.rows,
+        })),
+        reason: "",
+        startedByButton: false,
+      };
+      return { writes, pendingRevert: plan };
+    }
+    case "write_reverted":
+      return {
+        writes: markWrites(writes, evt.write_ids, "reverted"),
+        pendingRevert: pendingRevert?.writes.some((w) => evt.write_ids.includes(w.writeId)) ? null : pendingRevert,
+      };
+    case "revert_blocked":
+      return { writes, pendingRevert };
+  }
+}
+
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "SET_SIDEBAR_WIDTH": {
@@ -76,6 +135,8 @@ export function reducer(state: AppState, action: Action): AppState {
         sseConnected: false,
         error: null,
         createdAt: action.createdAt,
+        writes: {},
+        pendingRevert: null,
       };
       Object.assign(conversation, assignHistoryAvatar(state.conversations, conversation));
       return {
@@ -137,6 +198,8 @@ export function reducer(state: AppState, action: Action): AppState {
         sseConnected: false,
         error: null,
         createdAt: pending?.createdAt ?? action.createdAt,
+        writes: {},
+        pendingRevert: null,
       };
       Object.assign(conv, pending ? {
         historyAvatar: pending.historyAvatar, historyAvatarVariant: pending.historyAvatarVariant,
@@ -192,6 +255,8 @@ export function reducer(state: AppState, action: Action): AppState {
         sseConnected: false,
         error: null,
         createdAt: action.createdAt,
+        writes: {},
+        pendingRevert: null,
       };
       Object.assign(conv, assignHistoryAvatar(state.conversations, conv));
       return {
@@ -230,6 +295,14 @@ export function reducer(state: AppState, action: Action): AppState {
         };
       }
       const evt = action.event as RawAgentEvent;
+      if (isWriteEvent(evt)) {
+        // Applied even after done/stopped (a cancel's write_discarded can trail `done`), and it
+        // never reopens the conversation: only the write state changes.
+        return patch(state, action.id, (c) => {
+          const rawEvents = [...c.rawEvents, evt];
+          return { ...c, ...applyWriteEvent(c, evt), rawEvents, timeline: buildTimeline(rawEvents) };
+        });
+      }
       const isDone = evt.type === "final_answer" || evt.type === "done" || isSubmitEvent(evt);
       const isError = evt.type === "error";
       return patch(state, action.id, (c) => {
@@ -251,6 +324,8 @@ export function reducer(state: AppState, action: Action): AppState {
           status,
           turnInFlight: isDone || isError || status === "done" || status === "stopped" ? false : running || c.turnInFlight,
           error,
+          // The agent resumes once a revert it proposed is settled (declined or timed out).
+          pendingRevert: running && c.pendingRevert && !c.pendingRevert.startedByButton ? null : c.pendingRevert,
         };
       });
     }
@@ -275,6 +350,21 @@ export function reducer(state: AppState, action: Action): AppState {
       const restored = next.conversations.find((c) => c.id === action.id);
       return { ...next, answerTarget: restored?.pendingQuestion ? action.id : next.answerTarget === action.id ? null : next.answerTarget };
     }
+    case "WRITES_SYNCED":
+      return patch(state, action.id, (c) => ({
+        ...c,
+        writes: Object.fromEntries(action.writes.map((w) => [w.writeId, w])),
+      }));
+    case "WRITE_ANSWERED":
+      return patch(state, action.id, (c) => ({ ...c, writes: markWrites(c.writes, [action.writeId], action.status) }));
+    case "REVERT_PLANNED":
+      return patch(state, action.id, (c) => ({ ...c, pendingRevert: action.plan }));
+    case "REVERT_SETTLED":
+      return patch(state, action.id, (c) => ({
+        ...c,
+        writes: action.reverted ? markWrites(c.writes, action.writeIds, "reverted") : c.writes,
+        pendingRevert: null,
+      }));
     case "SYNC_AGENT_EVENTS":
       return patch(state, action.id, (c) => {
         if (action.events.length <= c.rawEvents.length) return c;

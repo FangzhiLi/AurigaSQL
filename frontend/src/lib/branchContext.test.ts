@@ -22,6 +22,8 @@ function conv(id: string, timeline: TimelineEvent[], extra: Partial<Conversation
     sseConnected: true,
     error: null,
     createdAt: 1,
+    writes: {},
+    pendingRevert: null,
     ...extra,
   };
 }

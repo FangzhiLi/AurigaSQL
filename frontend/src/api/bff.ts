@@ -10,6 +10,7 @@ import {
   httpError,
 } from "./client";
 import type { OllamaModel } from "../components/settings/ollama";
+import type { RevertPlan, WriteRow, WriteSummary } from "../state/types";
 
 export type TaskItem = {
   instance_id: string;
@@ -370,6 +371,78 @@ function parseStatusResponse(value: unknown): { status: string } {
   return { status: expectString(record.status, "status") };
 }
 
+function parseWriteRows(value: unknown, label: string): WriteRow[] {
+  return expectArray(value, label, (row, i) => {
+    const record = expectRecord(row, `${label}[${i}]`);
+    const side = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : null);
+    return { before: side(record.before), after: side(record.after) };
+  });
+}
+
+function expectOneOf<T extends string>(value: unknown, allowed: readonly T[], label: string): T {
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
+    throw new Error(`${label} must be one of ${allowed.join(", ")}`);
+  }
+  return value as T;
+}
+
+const WRITE_STATUSES = ["pending", "applied", "discarded", "reverted"] as const;
+const WRITE_KINDS = ["insert", "update", "delete"] as const;
+
+function parseWriteSummary(value: unknown, index = 0): WriteSummary {
+  const record = expectRecord(value, `writes[${index}]`);
+  return {
+    writeId: expectString(record.write_id, `writes[${index}].write_id`),
+    turn: expectNumber(record.turn, `writes[${index}].turn`),
+    table: expectString(record.table, `writes[${index}].table`),
+    kind: expectOneOf(record.kind, WRITE_KINDS, `writes[${index}].kind`),
+    rowCount: expectNumber(record.row_count, `writes[${index}].row_count`),
+    rows: parseWriteRows(record.rows, `writes[${index}].rows`),
+    status: expectOneOf(record.status, WRITE_STATUSES, `writes[${index}].status`),
+  };
+}
+
+function parseWritesResponse(value: unknown): { writes: WriteSummary[] } {
+  const record = expectRecord(value, "writes response");
+  return { writes: expectArray(record.writes, "writes", parseWriteSummary) };
+}
+
+function parseRevertPlan(value: unknown): RevertPlan {
+  const record = expectRecord(value, "revert plan");
+  return {
+    revertId: expectString(record.revert_id, "revert_id"),
+    sourceId: expectString(record.source_id, "source_id"),
+    status: expectOneOf(record.status, ["ok", "cascade", "blocked"] as const, "status"),
+    writes: expectArray(record.writes, "writes", (w, i) => {
+      const item = expectRecord(w, `writes[${i}]`);
+      return {
+        writeId: expectString(item.write_id, `writes[${i}].write_id`),
+        threadLabel: typeof item.thread_label === "string" ? item.thread_label : "",
+        table: expectString(item.table, `writes[${i}].table`),
+        kind: expectString(item.kind, `writes[${i}].kind`),
+        rows: parseWriteRows(item.rows, `writes[${i}].rows`),
+      };
+    }),
+    reason: typeof record.reason === "string" ? record.reason : "",
+    startedByButton: false,
+  };
+}
+
+function parseConfirmWriteResponse(value: unknown): { status: string; write_id: string } {
+  const record = expectRecord(value, "confirm write response");
+  return { status: expectString(record.status, "status"), write_id: expectString(record.write_id, "write_id") };
+}
+
+function parseConfirmRevertResponse(value: unknown): { status: string; writeIds: string[] } {
+  const record = expectRecord(value, "confirm revert response");
+  const writes = Array.isArray(record.writes) ? record.writes : [];
+  return {
+    status: expectString(record.status, "status"),
+    writeIds: writes.flatMap((w) => (w && typeof (w as Record<string, unknown>).write_id === "string"
+      ? [(w as Record<string, string>).write_id] : [])),
+  };
+}
+
 export type OllamaModelsResponse = {
   reachable: boolean;
   version: string;
@@ -692,6 +765,15 @@ export const bff = {
     jsonFetch("/turn", { json: { task_id, message, mode, model }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseTurnResponse),
   answerUser: (task_id: string, answer: string) =>
     jsonFetch("/answer_user", { json: { task_id, answer }, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseStatusResponse),
+  confirmWrite: (task_id: string, write_id: string, decision: "apply" | "discard") =>
+    jsonFetch("/confirm_write", { json: { task_id, write_id, decision }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseConfirmWriteResponse),
+  revert: (source_id: string, write_ids: string[]) =>
+    jsonFetch("/revert", { json: { source_id, write_ids }, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseRevertPlan),
+  confirmRevert: (source_id: string, revert_id: string, decision: "revert" | "cancel") =>
+    jsonFetch("/confirm_revert", { json: { source_id, revert_id, decision }, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseConfirmRevertResponse),
+  listWrites: (task_id: string, source_id: string) =>
+    jsonFetch(`/writes?task_id=${encodeURIComponent(task_id)}&source_id=${encodeURIComponent(source_id)}`,
+      { method: "GET", cache: "no-store", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseWritesResponse),
   cancel: (task_id: string) =>
     jsonFetch("/cancel", { json: { task_id }, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseStatusResponse),
   session: (task_id: string) =>

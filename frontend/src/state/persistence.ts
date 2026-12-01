@@ -134,6 +134,8 @@ function readConversation(value: unknown): Conversation | null {
     sseConnected: false,
     error: typeof record.error === "string" ? record.error : null,
     createdAt: record.createdAt,
+    writes: {},
+    pendingRevert: null,
   };
 }
 

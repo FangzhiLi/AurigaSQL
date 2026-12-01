@@ -6,7 +6,9 @@ export type TimelineEvent =
   | { kind: "tool_call"; name: string; args: Record<string, unknown>; id?: string }
   | { kind: "tool_response"; name: string; response: string; id?: string }
   | { kind: "final"; text: string }
-  | { kind: "final_answer"; text: string; sql?: string | null; result?: string | null };
+  | { kind: "final_answer"; text: string; sql?: string | null; result?: string | null }
+  | { kind: "write_request"; writeId: string }
+  | { kind: "revert_request"; revertId: string };
 
 type AdkPart =
   | { type: "text"; text: string }
@@ -33,7 +35,30 @@ export type AgentEvent =
   | { type: "schema_inspection"; id: string; status: "started" | "completed" | "failed"; schema?: string; error?: string }
   | { type: "final_answer"; text?: string; sql?: string | null; result?: string | null }
   | { type: "error"; message: string }
-  | { type: "done" };
+  | { type: "done" }
+  | WriteEvent;
+
+type WireRow = { before: Record<string, unknown> | null; after: Record<string, unknown> | null };
+
+/** Events the backend publishes around database writes and reverts (snake_case, as sent). */
+export type WriteEvent =
+  | { type: "write_confirmation_request"; write_id: string; turn: number; table: string;
+      kind: "insert" | "update" | "delete"; row_count: number; rows: WireRow[] }
+  | { type: "write_applied"; write_id: string; turn: number; table: string; kind: "insert" | "update" | "delete"; row_count: number }
+  | { type: "write_discarded"; write_id: string; reason: "declined" | "timeout" | "cancelled" | "conflict" }
+  | { type: "revert_confirmation_request"; revert_id: string; status: "ok" | "cascade";
+      writes: { write_id: string; task_id?: string; thread_label: string; table: string; kind: string; rows: WireRow[] }[] }
+  | { type: "revert_blocked"; write_ids: string[]; reason: string; rows: unknown[]; sql: string[] }
+  | { type: "write_reverted"; write_ids: string[] };
+
+const WRITE_EVENT_TYPES = new Set([
+  "write_confirmation_request", "write_applied", "write_discarded",
+  "revert_confirmation_request", "revert_blocked", "write_reverted",
+]);
+
+export function isWriteEvent(e: { type: string }): e is WriteEvent {
+  return WRITE_EVENT_TYPES.has(e.type);
+}
 
 export type RawAgentEvent = AdkEvent | AgentEvent;
 
@@ -76,7 +101,11 @@ export function buildTimeline(events: RawAgentEvent[] | undefined | null): Timel
       continue;
     }
     if (!isAdkWrapperEvent(e)) {
-      if (e.type === "assistant_text") {
+      if (e.type === "write_confirmation_request") {
+        timeline.push({ kind: "write_request", writeId: e.write_id });
+      } else if (e.type === "revert_confirmation_request") {
+        timeline.push({ kind: "revert_request", revertId: e.revert_id });
+      } else if (e.type === "assistant_text") {
         const text = (e.text ?? "").trim();
         if (text) timeline.push(e.final ? { kind: "final", text } : { kind: "thinking", text });
       } else if (e.type === "tool_call") {
