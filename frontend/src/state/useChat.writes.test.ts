@@ -108,7 +108,7 @@ describe("useChat writes", () => {
   });
 
   const plan = (over = {}) => ({
-    revertId: "r1", sourceId: "src1", status: "ok" as const, writes: [], reason: "", startedByButton: true,
+    revertId: "r1", sourceId: "src1", status: "ok" as const, targetIds: [] as string[], writes: [], reason: "", startedByButton: true,
     answering: false, blockedRows: [], sql: [], ...over,
   });
   const appliedWrite = { writeId: "w1", turn: 1, table: "t", kind: "update" as const, rowCount: 1, rows, status: "applied" as const };
