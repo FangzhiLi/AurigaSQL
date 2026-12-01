@@ -125,10 +125,10 @@ describe("write actions", () => {
       writes: [{ writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }],
     };
     s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan });
-    const cancelled = reducer(s, { type: "REVERT_SETTLED", id: "t1", writeIds: ["w1"], reverted: false });
+    const cancelled = reducer(s, { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: ["w1"], reverted: false });
     expect(conv(cancelled).writes.w1.status).toBe("applied");
     expect(conv(cancelled).pendingRevert).toBeNull();
-    const done = reducer(s, { type: "REVERT_SETTLED", id: "t1", writeIds: ["w1"], reverted: true });
+    const done = reducer(s, { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: ["w1"], reverted: true });
     expect(conv(done).writes.w1.status).toBe("reverted");
     expect(conv(done).pendingRevert).toBeNull();
   });
@@ -198,5 +198,63 @@ describe("fix round 1", () => {
     s = reducer(s, { type: "WRITES_SYNCED", id: "t1", writes: [{ writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" }] });
     expect(conv(s).writes.w1.status).toBe("applied");
     expect(conv(s).writes.w2.status).toBe("pending");
+  });
+});
+
+describe("final review fixes", () => {
+  const summary = (id: string, turn: number, status: WriteSummary["status"]): WriteSummary =>
+    ({ writeId: id, turn, table: "t", kind: "update", rowCount: 1, rows, status });
+  const startOn = (s: AppState, id: string, src: DataSource) => reducer(s, {
+    type: "CONVERSATION_STARTED", id, source: src, database: "db", databases: ["db"], title: "q", createdAt: 2, mode: "agent",
+  });
+  const byId = (s: AppState, id: string) => s.conversations.find((c) => c.id === id)!;
+
+  it("REVERT_SETTLED marks the reverted writes in every conversation on the same source", () => {
+    let s = start();
+    s = startOn(s, "t2", source);
+    s = startOn(s, "t3", { id: "other", source_type: "test_write" } as DataSource);
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t1", writes: [summary("w1", 1, "applied")] });
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t2", writes: [summary("w2", 0, "applied")] });
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t3", writes: [summary("w2", 0, "applied")] });
+    s = reducer(s, { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: ["w2", "w1"], reverted: true });
+    expect(byId(s, "t1").writes.w1.status).toBe("reverted");
+    expect(byId(s, "t2").writes.w2.status).toBe("reverted"); // cascaded from another thread
+    expect(revertStateForTurn(byId(s, "t2"), 0).status).toBe("reverted");
+    expect(byId(s, "t3").writes.w2.status).toBe("applied"); // same id, different source
+  });
+
+  it("REVERT_SETTLED keeps a settled outcome so the card collapses into a restore line", () => {
+    let s = reducer(start(), { type: "WRITES_SYNCED", id: "t1", writes: [summary("w1", 1, "applied")] });
+    s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan: buttonPlan() });
+    const outcome = { revertId: "r1", turn: 1, writeIds: ["w1"], restoredRows: 3, startedByButton: true };
+    s = reducer(s, { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: ["w1"], reverted: true, outcome });
+    expect(conv(s).pendingRevert).toBeNull();
+    expect(conv(s).revertOutcomes).toEqual([outcome]);
+    // Settling the same revert again (e.g. a duplicate response) does not add a second line.
+    s = reducer(s, { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: ["w1"], reverted: true, outcome });
+    expect(conv(s).revertOutcomes).toHaveLength(1);
+    const cancelled = reducer(start(), { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: [], reverted: false });
+    expect(conv(cancelled).revertOutcomes ?? []).toEqual([]);
+  });
+
+  it("write events carry the primary key columns", () => {
+    let s = send(start(), { ...request("w1"), pk: ["customer_id"] });
+    expect(conv(s).writes.w1.pk).toEqual(["customer_id"]);
+    s = send(s, applied("w1"));
+    expect(conv(s).writes.w1.pk).toEqual(["customer_id"]);
+    s = send(s, {
+      type: "revert_confirmation_request", revert_id: "r1", status: "ok", target_ids: ["w1"],
+      writes: [{ write_id: "w1", task_id: "t1", thread_label: "", table: "t", kind: "update", pk: ["customer_id"], rows }],
+    });
+    expect(conv(s).pendingRevert?.writes[0].pk).toEqual(["customer_id"]);
+  });
+
+  it("a write discarded for a conflict keeps the reason", () => {
+    const s = send(send(start(), request("w1")), { type: "write_discarded", write_id: "w1", reason: "conflict" });
+    expect(conv(s).writes.w1).toMatchObject({ status: "discarded", reason: "conflict" });
+    const answered = reducer(send(start(), request("w2")), {
+      type: "WRITE_ANSWERED", id: "t1", writeId: "w2", status: "discarded", reason: "conflict",
+    });
+    expect(conv(answered).writes.w2).toMatchObject({ status: "discarded", reason: "conflict" });
   });
 });

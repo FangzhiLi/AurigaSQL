@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedColumns, formatRows } from "./formatRows";
+import { changedColumns, formatRows, rowKey } from "./formatRows";
 
 describe("formatRows", () => {
   it("shows only the changed columns of an update, keyed by the first column", () => {
@@ -22,9 +22,28 @@ describe("formatRows", () => {
     expect(formatRows("insert", [{ before: null, after: { id: { $decimal: "5" } } }], [])).toEqual(["#5 inserted"]);
   });
 
-  it("lines inserts and deletes", () => {
-    expect(formatRows("insert", [{ before: null, after: { id: 1042, s: "a" } }], [])).toEqual(["#1042 inserted"]);
-    expect(formatRows("delete", [{ before: { id: 1042, s: "a" }, after: null }], [])).toEqual(["#1042 deleted"]);
+  it("shows what an insert writes and what a delete removes", () => {
+    expect(formatRows("insert", [{ before: null, after: { id: 31, status: "new", amount: { $decimal: "9.50" }, note: null } }], []))
+      .toEqual(["#31 inserted: status new, amount 9.50, note NULL"]);
+    expect(formatRows("delete", [{ before: { id: 5, status: "done", at: { $ts: "2024-01-02T03:04:05" } }, after: null }], []))
+      .toEqual(["#5 deleted: status done, at 2024-01-02T03:04:05"]);
+  });
+
+  it("keys rows by the primary key columns, not the first JSON key", () => {
+    // Postgres to_jsonb orders keys shortest name first, so `name` comes before `customer_id`.
+    const pk = ["customer_id"];
+    const update = [{ before: { name: "Ann", customer_id: 7 }, after: { name: "Bo", customer_id: 7 } }];
+    expect(formatRows("update", update, ["name"], pk)).toEqual(["#7 name Ann → Bo"]);
+    expect(formatRows("insert", [{ before: null, after: { name: "Cy", customer_id: 8 } }], [], pk))
+      .toEqual(["#8 inserted: name Cy"]);
+    expect(formatRows("delete", [{ before: { name: "Ann", customer_id: 7 }, after: null }], [], pk))
+      .toEqual(["#7 deleted: name Ann"]);
+  });
+
+  it("joins a composite key with a slash", () => {
+    const row = { qty: 2, order_id: 10, line_no: 3 };
+    expect(rowKey(row, ["order_id", "line_no"])).toBe("#10/3");
+    expect(formatRows("delete", [{ before: row, after: null }], [], ["order_id", "line_no"])).toEqual(["#10/3 deleted: qty 2"]);
   });
 
   it("never adds markdown characters", () => {

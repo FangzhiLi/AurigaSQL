@@ -37,6 +37,31 @@ describe("confirmNodesFor", () => {
   });
 });
 
+describe("confirmNodesFor with settled reverts", () => {
+  const outcome = (over = {}) => ({ revertId: "r1", turn: 0, writeIds: ["w1"], restoredRows: 2, startedByButton: false, ...over });
+
+  it("keeps an agent-asked revert node once its revert settled", () => {
+    const nodes = [node("n0", "question"), node("n1", "revert_confirm", "r1"), node("n2", "revert_confirm", "r9")];
+    expect(confirmNodesFor(conv([], { revertOutcomes: [outcome()] }), nodes).map((n) => n.id)).toEqual(["n0", "n1"]);
+  });
+
+  it("puts a button-started outcome at the end of the round it settled in", () => {
+    const nodes = [node("q0", "question"), node("a0", "answer"), node("q1", "question"), node("a1", "answer")];
+    const out = confirmNodesFor(conv([], { revertOutcomes: [outcome({ startedByButton: true, turn: 0 })] }), nodes);
+    expect(out.map((n) => n.id)).toEqual(["q0", "a0", "revert-outcome-r1", "q1", "a1"]);
+    expect(out[2]).toMatchObject({ kind: "revert_confirm", refId: "r1" });
+    const last = confirmNodesFor(conv([], { revertOutcomes: [outcome({ startedByButton: true, turn: 1 })] }), nodes);
+    expect(last.map((n) => n.id)).toEqual(["q0", "a0", "q1", "a1", "revert-outcome-r1"]);
+  });
+
+  it("loads conversations saved before outcomes existed", () => {
+    const nodes = [node("n0", "question"), node("n1", "revert_confirm", "r1")];
+    const legacy = conv([]);
+    delete (legacy as Partial<Conversation>).revertOutcomes;
+    expect(confirmNodesFor(legacy, nodes).map((n) => n.id)).toEqual(["n0"]);
+  });
+});
+
 describe("revertPlacement", () => {
   const timeline: TimelineEvent[] = [
     { kind: "write_request", writeId: "w1" },

@@ -1,5 +1,5 @@
 import { buildTimeline, type RawAgentEvent } from "../lib/buildTimeline";
-import { initialState, type AppState, type CanvasScope, type Conversation, type QueryMode } from "./types";
+import { initialState, type AppState, type CanvasScope, type Conversation, type QueryMode, type RevertOutcome } from "./types";
 import { inferDataEngine, normalizeDataEngine } from "../lib/databaseEngine";
 import type { DataSource } from "../api/bff";
 import { CANVAS_TONES, type CanvasToneId } from "../lib/canvasTones";
@@ -82,6 +82,20 @@ function readAvatarShapes(value: unknown): HistoryAvatarShapes | undefined {
     ? Object.fromEntries(entries) as HistoryAvatarShapes : undefined;
 }
 
+/** Settled reverts saved with a conversation; malformed entries are dropped (older saves have none). */
+function readRevertOutcomes(value: unknown): RevertOutcome[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const o = item as Partial<RevertOutcome> | null;
+    if (!o || typeof o !== "object" || typeof o.revertId !== "string" || typeof o.turn !== "number"
+      || typeof o.restoredRows !== "number" || !Array.isArray(o.writeIds)) return [];
+    return [{
+      revertId: o.revertId, turn: o.turn, restoredRows: o.restoredRows, startedByButton: o.startedByButton === true,
+      writeIds: o.writeIds.filter((id): id is string => typeof id === "string"),
+    }];
+  });
+}
+
 function readConversation(value: unknown): Conversation | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
@@ -136,6 +150,7 @@ function readConversation(value: unknown): Conversation | null {
     createdAt: record.createdAt,
     writes: {},
     pendingRevert: null,
+    revertOutcomes: readRevertOutcomes(record.revertOutcomes),
   };
 }
 

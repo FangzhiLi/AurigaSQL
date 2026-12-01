@@ -11,7 +11,7 @@ const INVERSE_KIND: Record<string, string> = { insert: "delete", delete: "insert
 /** What reverting a write does to its rows, as lines: the write read backwards. */
 function restoreLines(write: PlanWrite): string[] {
   const rows: WriteRow[] = write.rows.map((r) => ({ before: r.after, after: r.before }));
-  return formatRows(INVERSE_KIND[write.kind] ?? write.kind, rows, changedColumns(rows));
+  return formatRows(INVERSE_KIND[write.kind] ?? write.kind, rows, changedColumns(rows), write.pk);
 }
 
 function pairs(values: Record<string, unknown> | null, only?: string[]): string {
@@ -25,7 +25,7 @@ function pairs(values: Record<string, unknown> | null, only?: string[]): string 
 function blockedLine(row: BlockedRow): string {
   const columns = row.expected ? Object.keys(row.expected) : undefined;
   const found = row.foundByWrite ? `found by write ${row.foundByWrite}` : "now";
-  return `${row.table} ${rowKey(row.key)}: expected ${pairs(row.expected)}, ${found} ${pairs(row.current, columns)}`;
+  return `${row.table} ${rowKey(row.key, Object.keys(row.key))}: expected ${pairs(row.expected)}, ${found} ${pairs(row.current, columns)}`;
 }
 
 /** A revert plan waiting for the user: ok and cascade ask; blocked and failed plans explain and dismiss. */

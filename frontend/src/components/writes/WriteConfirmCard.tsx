@@ -7,7 +7,9 @@ import { guardAnswer } from "./guardAnswer";
 
 function collapsedLine(write: WriteSummary): string {
   if (write.status === "applied") return `Applied · ${write.kind} ${write.rowCount} rows in ${write.table}`;
-  if (write.status === "discarded") return "Discarded";
+  if (write.status === "discarded") {
+    return write.reason === "conflict" ? "Not applied: data changed since preview" : "Discarded";
+  }
   return "Reverted";
 }
 
@@ -26,7 +28,10 @@ export function WriteConfirmCard({
 
   if (write.status !== "pending") {
     return (
-      <div className={cn("text-[12px] text-muted", variant === "chat" && "px-1")}>{collapsedLine(write)}</div>
+      <div className={cn("text-[12px] text-muted", variant === "chat" && "px-1")}>
+        {collapsedLine(write)}
+        <CardError message={error} />
+      </div>
     );
   }
 
@@ -36,7 +41,8 @@ export function WriteConfirmCard({
     setError(await guardAnswer(() => onAnswer(decision)));
     setBusy(false);
   };
-  const lines = formatRows(write.kind, write.rows, changedColumns(write.rows)).map((line, i) => `${i + 1}. ${line}`);
+  const lines = formatRows(write.kind, write.rows, changedColumns(write.rows), write.pk)
+    .map((line, i) => `${i + 1}. ${line}`);
 
   return (
     <ConfirmShell variant={variant} title="AurigaSQL wants to change data">

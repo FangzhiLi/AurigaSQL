@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   BarChart3,
@@ -39,6 +39,7 @@ import { revertStateForTurn } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
+import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
 
 type Clarification = { q: string; a: string | null };
 
@@ -671,6 +672,11 @@ export function AgentResultPage(props: {
                       })}
 
                       {placement && placement.round === i && !placement.afterProducts && revertCard}
+                      {(conv.revertOutcomes ?? [])
+                        .filter((outcome) => outcome.turn === i && !outcome.startedByButton)
+                        .map((outcome) => (
+                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} />
+                        ))}
 
                       {showProducts && (
                         <>
@@ -759,6 +765,15 @@ export function AgentResultPage(props: {
                           )}
                         </>
                       )}
+
+                      {(conv.revertOutcomes ?? [])
+                        .filter((outcome) => outcome.turn === i && outcome.startedByButton)
+                        .map((outcome) => (
+                          <Fragment key={outcome.revertId}>
+                            <QuestionBubble text="Revert this change" />
+                            <RevertOutcomeLine variant="chat" restoredRows={outcome.restoredRows} />
+                          </Fragment>
+                        ))}
 
                       {placement && placement.round === i && placement.afterProducts && (
                         <>

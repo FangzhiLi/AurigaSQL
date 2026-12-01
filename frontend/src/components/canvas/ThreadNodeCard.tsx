@@ -19,9 +19,10 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import type { ThreadNode } from "../../lib/buildNodes";
-import type { RevertPlan, WriteSummary } from "../../state/types";
+import type { RevertOutcome, RevertPlan, WriteSummary } from "../../state/types";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
+import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
 import { formatCell, parseResultTable } from "../../lib/parseResultTable";
 import { stripSystemNote } from "../../lib/stripSystemNote";
 import { getCanvasTone, type CanvasToneId } from "../../lib/canvasTones";
@@ -49,6 +50,7 @@ export type ThreadFooter = { state: "ended" } | null;
 export type ConfirmData = {
   write?: WriteSummary;
   plan?: RevertPlan;
+  outcome?: RevertOutcome; // a revert that went through: shown as one collapsed line
   onAnswerWrite?: (decision: "apply" | "discard") => void | Promise<void>;
   onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;
   onDismissRevert?: () => void;
@@ -833,6 +835,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
               onAnswer={(d) => data.confirm?.onAnswerRevert?.(d)}
               onDismiss={() => data.confirm?.onDismissRevert?.()}
             />
+          ) : tn.kind === "revert_confirm" && data.confirm?.outcome ? (
+            <RevertOutcomeLine variant="canvas" restoredRows={data.confirm.outcome.restoredRows} />
           ) : null
         ) : foldable ? (
           <>

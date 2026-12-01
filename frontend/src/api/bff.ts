@@ -400,7 +400,13 @@ function parseWriteSummary(value: unknown, index = 0): WriteSummary {
     rowCount: expectNumber(record.row_count, `writes[${index}].row_count`),
     rows: parseWriteRows(record.rows, `writes[${index}].rows`),
     status: expectOneOf(record.status, WRITE_STATUSES, `writes[${index}].status`),
+    ...parsePk(record.pk),
   };
+}
+
+/** The primary key columns, when the payload has them (older backends send none). */
+function parsePk(value: unknown): { pk?: string[] } {
+  return Array.isArray(value) && value.every((c) => typeof c === "string") ? { pk: value as string[] } : {};
 }
 
 function parseWritesResponse(value: unknown): { writes: WriteSummary[] } {
@@ -423,6 +429,7 @@ function parseRevertPlan(value: unknown): RevertPlan {
         table: expectString(item.table, `writes[${i}].table`),
         kind: expectString(item.kind, `writes[${i}].kind`),
         rows: parseWriteRows(item.rows, `writes[${i}].rows`),
+        ...parsePk(item.pk),
       };
     }),
     reason: typeof record.reason === "string" ? record.reason : "",
@@ -438,13 +445,15 @@ function parseConfirmWriteResponse(value: unknown): { status: string; write_id: 
   return { status: expectString(record.status, "status"), write_id: expectString(record.write_id, "write_id") };
 }
 
-function parseConfirmRevertResponse(value: unknown): { status: string; writeIds: string[] } {
+function parseConfirmRevertResponse(value: unknown): { status: string; writeIds: string[]; restoredRows: number } {
   const record = expectRecord(value, "confirm revert response");
-  const writes = Array.isArray(record.writes) ? record.writes : [];
+  const writes = (Array.isArray(record.writes) ? record.writes : [])
+    .filter((w): w is Record<string, unknown> => !!w && typeof w === "object");
   return {
     status: expectString(record.status, "status"),
-    writeIds: writes.flatMap((w) => (w && typeof (w as Record<string, unknown>).write_id === "string"
-      ? [(w as Record<string, string>).write_id] : [])),
+    writeIds: writes.flatMap((w) => (typeof w.write_id === "string" ? [w.write_id] : [])),
+    // Every row a reverted write changed is put back.
+    restoredRows: writes.reduce((sum, w) => sum + (typeof w.row_count === "number" ? w.row_count : 0), 0),
   };
 }
 

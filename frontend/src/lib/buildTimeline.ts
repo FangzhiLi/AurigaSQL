@@ -43,11 +43,12 @@ type WireRow = { before: Record<string, unknown> | null; after: Record<string, u
 /** Events the backend publishes around database writes and reverts (snake_case, as sent). */
 export type WriteEvent =
   | { type: "write_confirmation_request"; write_id: string; turn: number; table: string;
-      kind: "insert" | "update" | "delete"; row_count: number; rows: WireRow[] }
+      kind: "insert" | "update" | "delete"; pk?: string[]; row_count: number; rows: WireRow[] }
   | { type: "write_applied"; write_id: string; turn: number; table: string; kind: "insert" | "update" | "delete"; row_count: number }
   | { type: "write_discarded"; write_id: string; reason: "declined" | "timeout" | "cancelled" | "conflict" }
   | { type: "revert_confirmation_request"; revert_id: string; status: "ok" | "cascade"; target_ids?: string[];
-      writes: { write_id: string; task_id?: string; thread_label: string; table: string; kind: string; rows: WireRow[] }[] }
+      writes: { write_id: string; task_id?: string; thread_label: string; table: string; kind: string; pk?: string[];
+        rows: WireRow[] }[] }
   | { type: "revert_blocked"; write_ids: string[]; reason: string; rows: unknown[]; sql: string[] }
   | { type: "write_reverted"; write_ids: string[] };
 

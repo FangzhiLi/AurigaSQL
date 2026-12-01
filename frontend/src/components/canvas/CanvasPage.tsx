@@ -1196,7 +1196,10 @@ function CanvasInner(props: {
                 tn.kind === "write_confirm" || tn.kind === "revert_confirm"
                   ? {
                       write: tn.kind === "write_confirm" ? conv.writes?.[tn.refId ?? ""] : undefined,
-                      plan: tn.kind === "revert_confirm" ? conv.pendingRevert ?? undefined : undefined,
+                      plan: tn.kind === "revert_confirm" && conv.pendingRevert?.revertId === tn.refId
+                        ? conv.pendingRevert ?? undefined : undefined,
+                      outcome: tn.kind === "revert_confirm"
+                        ? conv.revertOutcomes?.find((o) => o.revertId === tn.refId) : undefined,
                       onAnswerWrite: (decision) => props.onAnswerWrite?.(conv.id, tn.refId ?? "", decision),
                       onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),

@@ -25,6 +25,10 @@ describe("shouldTriggerRevertShortcut", () => {
     expect(shouldTriggerRevertShortcut(key("R"), card("available"))).toBe(true);
   });
 
+  it("ignores auto-repeat from a held key", () => {
+    expect(shouldTriggerRevertShortcut(key("r", { repeat: true }), card("available"))).toBe(false);
+  });
+
   it("does not fire for other keys", () => {
     expect(shouldTriggerRevertShortcut(key("f"), card("available"))).toBe(false);
   });

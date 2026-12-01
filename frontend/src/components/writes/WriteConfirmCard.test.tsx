@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RevertPlan, WriteSummary } from "../../state/types";
 import { WriteConfirmCard } from "./WriteConfirmCard";
 import { RevertConfirmCard } from "./RevertConfirmCard";
+import { RevertOutcomeLine } from "./RevertOutcomeLine";
 import { guardAnswer } from "./guardAnswer";
 
 const write: WriteSummary = {
@@ -51,6 +52,36 @@ describe("WriteConfirmCard", () => {
     expect(html).not.toContain("<button");
     expect(html).not.toContain("wants to change data");
   });
+
+  it("collapses a write discarded for a conflict to the reason", () => {
+    const html = renderToStaticMarkup(
+      <WriteConfirmCard variant="chat" write={{ ...write, status: "discarded", reason: "conflict" }} onAnswer={noop} />,
+    );
+    expect(html).toContain("Not applied: data changed since preview");
+    expect(html).not.toContain(">Discarded<");
+    const declined = renderToStaticMarkup(
+      <WriteConfirmCard variant="chat" write={{ ...write, status: "discarded", reason: "declined" }} onAnswer={noop} />,
+    );
+    expect(declined).toContain("Discarded");
+  });
+
+  it("keys rows by the write's primary key and lists inserted values", () => {
+    const pgWrite: WriteSummary = {
+      ...write, kind: "insert", rowCount: 1, pk: ["customer_id"],
+      rows: [{ before: null, after: { name: "Cy", customer_id: 8 } }],
+    };
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={pgWrite} onAnswer={noop} />);
+    expect(html).toContain("1. #8 inserted: name Cy");
+  });
+});
+
+describe("RevertOutcomeLine", () => {
+  it("shows how many rows a settled revert restored, in the collapsed style", () => {
+    const html = renderToStaticMarkup(<RevertOutcomeLine variant="chat" restoredRows={3} />);
+    expect(html).toContain("Reverted · restored 3 rows");
+    expect(html).toContain("text-muted");
+    expect(html).not.toContain("<button");
+  });
 });
 
 describe("RevertConfirmCard", () => {
@@ -59,6 +90,35 @@ describe("RevertConfirmCard", () => {
     expect(html).toContain("AurigaSQL wants to revert a change");
     expect(html).toContain("1. #1042 status cancelled → pending");
     expect(html.indexOf(">Cancel<")).toBeLessThan(html.indexOf(">Revert<"));
+  });
+
+  it("shows the values a revert removes or puts back, keyed by the primary key", () => {
+    const writes = [
+      { writeId: "w2", threadLabel: "", table: "customers", kind: "insert", pk: ["customer_id"],
+        rows: [{ before: null, after: { name: "Cy", customer_id: 8 } }] },
+      { writeId: "w1", threadLabel: "", table: "customers", kind: "delete", pk: ["customer_id"],
+        rows: [{ before: { name: "Ann", customer_id: 7 }, after: null }] },
+    ];
+    const html = renderToStaticMarkup(
+      <RevertConfirmCard variant="chat" plan={plan({ writes, targetIds: ["w2", "w1"] })} onAnswer={noop} onDismiss={noop} />,
+    );
+    expect(html).toContain("1. #8 deleted: name Cy");
+    expect(html).toContain("2. #7 inserted: name Ann");
+  });
+
+  it("joins a composite key of a blocked row", () => {
+    const html = renderToStaticMarkup(
+      <RevertConfirmCard
+        variant="chat"
+        plan={plan({
+          status: "blocked", reason: "r",
+          blockedRows: [{ table: "lines", key: { order_id: 10, line_no: 3 }, expected: { qty: 1 }, current: { qty: 2 }, foundByWrite: null }],
+        })}
+        onAnswer={noop}
+        onDismiss={noop}
+      />,
+    );
+    expect(html).toContain("1. lines #10/3:");
   });
 
   it("cascade: lists writes newest first with thread labels and Revert all", () => {

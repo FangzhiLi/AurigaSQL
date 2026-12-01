@@ -54,12 +54,21 @@ describe("useChat writes", () => {
     expect(conv().writes.w1.status).toBe("discarded");
   });
 
-  it("keeps the optimistic state on 409", async () => {
+  it("keeps the optimistic state on a 409 'already decided'", async () => {
     const chat = setup();
     pendingWrite();
-    vi.mocked(bff.confirmWrite).mockRejectedValue(httpError(409));
+    vi.mocked(bff.confirmWrite).mockRejectedValue(Object.assign(new Error("Write w1 is already applied."), { status: 409 }));
     await chat.answerWrite("t1", "w1", "apply");
     expect(conv().writes.w1.status).toBe("applied");
+  });
+
+  it("a 409 conflict marks the write not applied and surfaces the server message", async () => {
+    const chat = setup();
+    pendingWrite();
+    const message = "The data changed since the preview, so the write was not applied.";
+    vi.mocked(bff.confirmWrite).mockRejectedValue(Object.assign(new Error(message), { status: 409 }));
+    await expect(chat.answerWrite("t1", "w1", "apply")).rejects.toThrow(message);
+    expect(conv().writes.w1).toMatchObject({ status: "discarded", reason: "conflict" });
   });
 
   it("restores pending and rethrows other failures", async () => {
@@ -89,11 +98,52 @@ describe("useChat writes", () => {
     ] });
     state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: {
       revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], writes: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [] } });
-    vi.mocked(bff.confirmRevert).mockResolvedValue({ status: "reverted", writeIds: ["w1"] });
+    vi.mocked(bff.confirmRevert).mockResolvedValue({ status: "reverted", writeIds: ["w1"], restoredRows: 3 });
     await chat.answerRevert("t1", "r1", "revert");
     expect(bff.confirmRevert).toHaveBeenCalledWith("src1", "r1", "revert");
     expect(conv().writes.w1.status).toBe("reverted");
     expect(conv().pendingRevert).toBeNull();
+    // The card collapses into "Reverted · restored 3 rows" where it was shown (the last round).
+    expect(conv().revertOutcomes).toEqual([{ revertId: "r1", turn: 0, writeIds: ["w1"], restoredRows: 3, startedByButton: true }]);
+  });
+
+  it("answerRevert marks a cascade's writes in the other threads on the source", async () => {
+    const chat = setup();
+    state = reducer(state, {
+      type: "CONVERSATION_STARTED", id: "t2", source: source("test_write"), database: "db", databases: ["db"], title: "q2", createdAt: 2, mode: "agent",
+    });
+    state = reducer(state, { type: "WRITES_SYNCED", id: "t2", writes: [
+      { writeId: "w2", turn: 0, table: "t", kind: "update", rowCount: 1, rows, status: "applied" },
+    ] });
+    state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: {
+      revertId: "r1", sourceId: "src1", status: "cascade", targetIds: ["w1"], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [],
+      writes: [{ writeId: "w2", threadLabel: "", table: "t", kind: "update", rows }, { writeId: "w1", threadLabel: "", table: "t", kind: "update", rows }],
+    } });
+    vi.mocked(bff.confirmRevert).mockResolvedValue({ status: "reverted", writeIds: ["w2", "w1"], restoredRows: 2 });
+    await chat.answerRevert("t1", "r1", "revert");
+    expect(state.conversations.find((c) => c.id === "t2")!.writes.w2.status).toBe("reverted");
+  });
+
+  it("revertTurn starts one plan even when triggered twice at once", async () => {
+    const chat = setup();
+    state = reducer(state, { type: "WRITES_SYNCED", id: "t1", writes: [
+      { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" },
+    ] });
+    let release!: () => void;
+    vi.mocked(bff.revert).mockReturnValue(new Promise((r) => {
+      release = () => r({ revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], writes: [], reason: "", startedByButton: false, answering: false, blockedRows: [], sql: [] });
+    }));
+    const first = chat.revertTurn("t1", 1);
+    const second = chat.revertTurn("t1", 1);
+    release();
+    await Promise.all([first, second]);
+    expect(bff.revert).toHaveBeenCalledTimes(1);
+    // Once settled, the next press may plan again.
+    vi.mocked(bff.revert).mockRejectedValue(new Error("boom"));
+    state = reducer(state, { type: "DISMISS_REVERT", id: "t1" });
+    state = reducer(state, { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: [], reverted: false });
+    await expect(chat.revertTurn("t1", 1)).rejects.toThrow("boom");
+    expect(bff.revert).toHaveBeenCalledTimes(2);
   });
 
   it("syncWrites loads writes for writable sources only", async () => {
@@ -118,7 +168,7 @@ describe("useChat writes", () => {
     state = reducer(state, { type: "WRITES_SYNCED", id: "t1", writes: [appliedWrite] });
     state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: plan() });
     let release!: () => void;
-    vi.mocked(bff.confirmRevert).mockReturnValue(new Promise((r) => { release = () => r({ status: "reverted", writeIds: ["w1"] }); }));
+    vi.mocked(bff.confirmRevert).mockReturnValue(new Promise((r) => { release = () => r({ status: "reverted", writeIds: ["w1"], restoredRows: 1 }); }));
     const done = chat.answerRevert("t1", "r1", "revert");
     expect(conv().pendingRevert?.answering).toBe(true);
     release();

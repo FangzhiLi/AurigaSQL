@@ -1,6 +1,6 @@
 import { blockedRevertId, buildTimeline, isWriteEvent, type RawAgentEvent, type WriteEvent } from "../lib/buildTimeline";
 import { conversationWorkId } from "../lib/conversationHistory";
-import type { Action, AppState, Conversation, RevertPlan, WriteSummary } from "./types";
+import type { Action, AppState, Conversation, RevertOutcome, RevertPlan, WriteSummary } from "./types";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
 import { isLivePlan, isStale, toBlockedRows } from "../lib/writeState";
 import { assignHistoryAvatar } from "../lib/historyAvatar";
@@ -29,10 +29,22 @@ function statusFromEvents(events: RawAgentEvent[], fallback: Conversation["statu
   return events.length > 0 ? "active" : fallback;
 }
 
-function markWrites(writes: Record<string, WriteSummary>, ids: string[], status: WriteSummary["status"]) {
+function markWrites(
+  writes: Record<string, WriteSummary>, ids: string[], status: WriteSummary["status"], reason?: string,
+) {
   const next = { ...writes };
-  for (const id of ids) if (next[id]) next[id] = { ...next[id], status };
+  for (const id of ids) if (next[id]) next[id] = { ...next[id], status, reason };
   return next;
+}
+
+/** A pk list from the wire, only when it is one (older payloads have none). */
+function pkOf(value: unknown): { pk?: string[] } {
+  return Array.isArray(value) && value.every((c) => typeof c === "string") ? { pk: value } : {};
+}
+
+function addOutcome(outcomes: RevertOutcome[] | undefined, outcome: RevertOutcome | undefined): RevertOutcome[] | undefined {
+  if (!outcome || outcomes?.some((o) => o.revertId === outcome.revertId)) return outcomes;
+  return [...(outcomes ?? []), outcome];
 }
 
 /** Sets a write's status from an event or snapshot, unless a newer status is already known. */
@@ -65,7 +77,7 @@ function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
         pendingRevert,
         writes: setWrite(writes, {
           writeId: evt.write_id, turn: evt.turn, table: evt.table, kind: evt.kind,
-          rowCount: evt.row_count, rows: evt.rows, status: "pending",
+          rowCount: evt.row_count, rows: evt.rows, status: "pending", ...pkOf(evt.pk),
         }),
       };
     case "write_applied": {
@@ -74,12 +86,17 @@ function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
         pendingRevert,
         writes: setWrite(writes, {
           writeId: evt.write_id, turn: evt.turn, table: evt.table, kind: evt.kind,
-          rows: known?.rows ?? [], rowCount: evt.row_count, status: "applied",
+          rows: known?.rows ?? [], rowCount: evt.row_count, status: "applied", ...pkOf(known?.pk),
         }),
       };
     }
-    case "write_discarded":
-      return { pendingRevert, writes: markWritesRanked(writes, [evt.write_id], "discarded") };
+    case "write_discarded": {
+      const known = writes[evt.write_id];
+      return {
+        pendingRevert,
+        writes: known ? setWrite(writes, { ...known, status: "discarded", reason: evt.reason }) : writes,
+      };
+    }
     case "revert_confirmation_request": {
       const plan: RevertPlan = {
         revertId: evt.revert_id,
@@ -87,7 +104,7 @@ function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
         status: evt.status,
         targetIds: evt.target_ids ?? [],
         writes: evt.writes.map((w) => ({
-          writeId: w.write_id, threadLabel: w.thread_label, table: w.table, kind: w.kind, rows: w.rows,
+          writeId: w.write_id, threadLabel: w.thread_label, table: w.table, kind: w.kind, rows: w.rows, ...pkOf(w.pk),
         })),
         reason: "",
         startedByButton: false,
@@ -110,7 +127,7 @@ function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
         targetIds: evt.write_ids,
         writes: evt.write_ids.flatMap((id) => {
           const w = writes[id];
-          return w ? [{ writeId: id, threadLabel: "", table: w.table, kind: w.kind, rows: w.rows }] : [];
+          return w ? [{ writeId: id, threadLabel: "", table: w.table, kind: w.kind, rows: w.rows, ...pkOf(w.pk) }] : [];
         }),
         reason: evt.reason,
         startedByButton: false,
@@ -377,7 +394,9 @@ export function reducer(state: AppState, action: Action): AppState {
         writes: action.writes.reduce(setWrite, c.writes),
       }));
     case "WRITE_ANSWERED":
-      return patch(state, action.id, (c) => ({ ...c, writes: markWrites(c.writes, [action.writeId], action.status) }));
+      return patch(state, action.id, (c) => ({
+        ...c, writes: markWrites(c.writes, [action.writeId], action.status, action.reason),
+      }));
     case "REVERT_PLANNED":
       return patch(state, action.id, (c) => ({ ...c, pendingRevert: action.plan }));
     case "REVERT_ANSWERING":
@@ -388,12 +407,22 @@ export function reducer(state: AppState, action: Action): AppState {
         ? { ...c, pendingRevert: { ...c.pendingRevert, answering: false, error: action.message } } : c);
     case "DISMISS_REVERT":
       return patch(state, action.id, (c) => (c.pendingRevert && !isLivePlan(c.pendingRevert) ? { ...c, pendingRevert: null } : c));
-    case "REVERT_SETTLED":
-      return patch(state, action.id, (c) => ({
+    case "REVERT_SETTLED": {
+      const settled = patch(state, action.id, (c) => ({
         ...c,
-        writes: action.reverted ? markWrites(c.writes, action.writeIds, "reverted") : c.writes,
         pendingRevert: null,
+        revertOutcomes: action.reverted ? addOutcome(c.revertOutcomes, action.outcome) : c.revertOutcomes,
       }));
+      if (!action.reverted || action.writeIds.length === 0) return settled;
+      // A cascade reverts writes of other threads too; write ids are unique per source.
+      return {
+        ...settled,
+        conversations: settled.conversations.map((c) =>
+          c.id === action.id || (action.sourceId && c.source?.id === action.sourceId)
+            ? { ...c, writes: markWritesRanked(c.writes, action.writeIds, "reverted") }
+            : c),
+      };
+    }
     case "SYNC_AGENT_EVENTS":
       return patch(state, action.id, (c) => {
         if (action.events.length <= c.rawEvents.length) return c;
