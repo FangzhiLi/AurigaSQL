@@ -75,7 +75,7 @@ describe("useChat writes", () => {
     state = reducer(state, { type: "WRITES_SYNCED", id: "t1", writes: [
       { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" },
     ] });
-    vi.mocked(bff.revert).mockResolvedValue({ revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: false, answering: false, blockedRows: [], sql: [] });
+    vi.mocked(bff.revert).mockResolvedValue({ revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], writes: [], reason: "", startedByButton: false, answering: false, blockedRows: [], sql: [] });
     await chat.revertTurn("t1", 1);
     expect(bff.revert).toHaveBeenCalledWith("src1", ["w1"]);
     expect(conv().pendingRevert).toMatchObject({ revertId: "r1", sourceId: "src1", startedByButton: true, answering: false, blockedRows: [], sql: [] });
@@ -88,7 +88,7 @@ describe("useChat writes", () => {
       { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" },
     ] });
     state = reducer(state, { type: "REVERT_PLANNED", id: "t1", plan: {
-      revertId: "r1", sourceId: "src1", status: "ok", writes: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [] } });
+      revertId: "r1", sourceId: "src1", status: "ok", targetIds: [], writes: [], reason: "", startedByButton: true, answering: false, blockedRows: [], sql: [] } });
     vi.mocked(bff.confirmRevert).mockResolvedValue({ status: "reverted", writeIds: ["w1"] });
     await chat.answerRevert("t1", "r1", "revert");
     expect(bff.confirmRevert).toHaveBeenCalledWith("src1", "r1", "revert");
