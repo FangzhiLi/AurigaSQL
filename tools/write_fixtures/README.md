@@ -28,9 +28,10 @@ python tools/write_fixtures/build_orders.py --sqlite /path/to/orders.sqlite \
 ```
 
 Re-running drops and recreates `orders`, which restores the original 30 rows. For
-Postgres, the script also creates or updates a `writer` login role that owns `orders`,
-so it can create the temporary audit triggers the write path uses. At the end it prints
-the variables to export, including the writer DSN.
+Postgres, the script also creates or updates two login roles: `writer`, which owns
+`orders` so the write path can create its temporary audit triggers, and `reader`
+(`--reader-password`, default `reader-pass`), which may only `SELECT` from `orders`. At
+the end it prints the variables to export, including both DSNs (with their passwords).
 
 ## 2. Start the backend with the test sources on
 
@@ -38,7 +39,8 @@ the variables to export, including the writer DSN.
 |---|---|
 | `AURIGASQL_ENABLE_TEST_WRITES=true` | Master switch. Without exactly `true`, no test source appears and the agent never gets the write tools. |
 | `AURIGASQL_TEST_WRITE_SQLITE=/path/to/orders.sqlite` | Defines the SQLite test source (id `test-write:sqlite`). The file must exist. |
-| `AURIGASQL_TEST_WRITE_PG_DSN=<writer DSN>` | Defines the Postgres test source (id `test-write:postgres`). Use the `writer` DSN printed by the builder, not the admin DSN. |
+| `AURIGASQL_TEST_WRITE_PG_DSN=<writer DSN>` | Defines the Postgres test source (id `test-write:postgres`). Use the `writer` DSN printed by the builder, not the admin DSN. Only the approved write path and the schema panel use it; the agent's own tools always connect with `default_transaction_read_only=on` and a 60 s statement timeout added, and take one statement at a time. |
+| `AURIGASQL_TEST_WRITE_PG_RO_DSN=<reader DSN>` | Optional, recommended. The agent's read tools and the final SQL connect with this DSN (the `reader` role) instead of the writer DSN, so even a bypass of the read-only session setting cannot write. |
 | `AURIGASQL_TEST_WRITE_LABEL=<name>` | Optional. Display name of the SQLite source. Default: `<file stem> · test, writable`. |
 
 Set either source variable, or both. Example:

@@ -97,13 +97,16 @@ class SourceCases(unittest.TestCase):
         cleanup_data_session(session)
         self.assertTrue(Path(self.db).exists())
 
-    def test_postgres_session_uses_writer_dsn_and_is_writable(self):
+    def test_postgres_session_is_writable_but_agent_dsn_is_read_only(self):
         self.env()
         src = resolve_data_source("test-write:postgres")
         session = create_data_session(src, "t6-pg")
         self.addCleanup(lambda: __import__("shutil").rmtree(session.workspace_dir, ignore_errors=True))
         self.assertTrue(session.writable)
-        self.assertEqual(session.run_config.db_path, src.dsn)
+        self.assertEqual(src.dsn, "postgresql://writer:secret@127.0.0.1:5/ordersdb")
+        self.assertIn("user=writer", session.run_config.db_path)
+        self.assertIn("default_transaction_read_only=on", session.run_config.db_path)
+        self.assertIn("statement_timeout=60000", session.run_config.db_path)
         self.assertNotIn("read-only", session.run_config.prompt_prefix)
         self.assertIn("write_data", session.run_config.prompt_prefix)
 
@@ -160,3 +163,77 @@ class PostgresFixtureTests(unittest.TestCase):
             owner = conn.execute("SELECT tableowner FROM pg_tables WHERE tablename='orders'").fetchone()[0]
             self.assertEqual(owner, "writer")
         PostgresWriteAdapter(dsn).check_table("orders")
+
+
+@unittest.skipUnless(PG_ADMIN, "AURIGASQL_TEST_PG_ADMIN_DSN not set")
+class PostgresAgentToolsAreReadOnlyTests(unittest.TestCase):
+    """The agent's read tools on the writable Postgres source must never write (only write_data may)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run(
+                [sys.executable, str(BUILDER), "--sqlite", str(Path(tmp) / "a.db"), "--pg-admin-dsn", PG_ADMIN],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        values = dict(l.strip().split("=", 1) for l in out.splitlines() if l.strip().startswith("AURIGASQL_"))
+        cls.writer_dsn = values["AURIGASQL_TEST_WRITE_PG_DSN"]
+        cls.reader_dsn = values.get("AURIGASQL_TEST_WRITE_PG_RO_DSN")
+
+    def note_of_1(self):
+        import psycopg
+        with psycopg.connect(self.writer_dsn) as conn:
+            return conn.execute("SELECT note FROM orders WHERE id = 1").fetchone()[0]
+
+    def session(self, **extra):
+        env = {"AURIGASQL_ENABLE_TEST_WRITES": "true", "AURIGASQL_TEST_WRITE_PG_DSN": self.writer_dsn}
+        env.update(extra)
+        patcher = patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        if "AURIGASQL_TEST_WRITE_PG_RO_DSN" not in extra:
+            os.environ.pop("AURIGASQL_TEST_WRITE_PG_RO_DSN", None)
+        session = create_data_session(resolve_data_source("test-write:postgres"), "c1-pg")
+        self.addCleanup(lambda: __import__("shutil").rmtree(session.workspace_dir, ignore_errors=True))
+        return session
+
+    def attempt_writes(self, session):
+        from dbagent.agents import dbtools
+        from data.engines.session import execute_final_sql
+        attempts = [
+            "UPDATE orders SET note = 'hacked' WHERE id = 1",
+            "SELECT 1; UPDATE orders SET note = 'hacked' WHERE id = 1",
+            "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE; COMMIT; "
+            "UPDATE orders SET note = 'hacked' WHERE id = 1",
+        ]
+        outputs = []
+        with dbtools.database_connection_scope(session.run_config.db_type, session.run_config.db_path):
+            for sql in attempts:
+                outputs.append(dbtools.run_postgres_readonly(sql))
+                outputs.append(dbtools.validate_postgres_query(sql))
+                self.assertIsNone(self.note_of_1(), sql)
+        for sql in attempts:
+            outputs.append(execute_final_sql(session, sql))
+            self.assertIsNone(self.note_of_1(), sql)
+        return outputs
+
+    def test_agent_tools_on_writer_dsn_refuse_writes(self):
+        session = self.session()
+        self.assertTrue(session.writable)
+        self.assertIn("default_transaction_read_only=on", session.run_config.db_path)
+        outputs = self.attempt_writes(session)
+        self.assertTrue(any("read-only" in o for o in outputs), outputs)
+        self.assertTrue(any("one SQL statement" in o for o in outputs), outputs)
+
+    def test_reader_role_dsn_is_used_for_agent_tools_when_set(self):
+        self.assertTrue(self.reader_dsn, "builder should print AURIGASQL_TEST_WRITE_PG_RO_DSN")
+        session = self.session(AURIGASQL_TEST_WRITE_PG_RO_DSN=self.reader_dsn)
+        self.assertIn("reader", session.run_config.db_path)
+        self.assertIn("default_transaction_read_only=on", session.run_config.db_path)
+        self.attempt_writes(session)
+        # The write path keeps the writer DSN.
+        self.assertEqual(resolve_data_source("test-write:postgres").dsn, self.writer_dsn)
+        self.assertNotIn("reader", str(resolve_data_source("test-write:postgres").to_public_dict()))
+        from dbagent.agents import dbtools
+        with dbtools.database_connection_scope(session.run_config.db_type, session.run_config.db_path):
+            self.assertIn('"row_count": 1', dbtools.run_postgres_readonly("SELECT id FROM orders WHERE id = 1"))

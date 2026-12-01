@@ -21,6 +21,8 @@ class DataSource:
     column_meanings_path: Path | None = None
     knowledge_path: Path | None = None
     dsn: str | None = None
+    # Optional separate DSN for the agent's read tools (e.g. a SELECT-only role); never public.
+    agent_dsn: str | None = None
     connection_id: str | None = None
     description: str = ""
     reason: str = ""
@@ -28,6 +30,7 @@ class DataSource:
     def to_public_dict(self) -> dict:
         payload = asdict(self)
         payload.pop("dsn", None)
+        payload.pop("agent_dsn", None)
         if isinstance(self.db_path, Path):
             payload["db_path"] = str(self.db_path)
         elif self.source_type == "user_connection" and self.engine in {"postgres", "mysql"}:

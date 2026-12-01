@@ -96,3 +96,32 @@ class PostgresCertificateVerificationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostgresReadOnlyDsnTests(unittest.TestCase):
+    def test_adds_read_only_options_to_key_value_and_url_dsns(self):
+        from psycopg.conninfo import conninfo_to_dict
+
+        for dsn in ("host=h port=5 dbname=d user=u password=p", "postgresql://u:p@h:5/d"):
+            info = conninfo_to_dict(validation.postgres_read_only_dsn(dsn))
+            self.assertEqual((info["host"], info["user"], info["dbname"]), ("h", "u", "d"))
+            self.assertEqual(info["options"], validation.POSTGRES_READ_ONLY_OPTIONS)
+
+    def test_keeps_existing_options_and_does_not_duplicate(self):
+        from psycopg.conninfo import conninfo_to_dict
+
+        info = conninfo_to_dict(validation.postgres_read_only_dsn("host=h dbname=d options='-c search_path=s'"))
+        self.assertEqual(info["options"], "-c search_path=s " + validation.POSTGRES_READ_ONLY_OPTIONS)
+        built = build_postgres_dsn(host="h", port=5, database="d", username="u", password="p")
+        self.assertEqual(validation.postgres_read_only_dsn(built), built)
+
+
+class SingleStatementTests(unittest.TestCase):
+    def test_single_statement_error(self):
+        from dbagent.agents.dbtools import single_statement_error
+
+        for ok in ("SELECT 1", "SELECT ';' AS x;", "select $$a;b$$", "select 1 -- ;x"):
+            self.assertIsNone(single_statement_error(ok), ok)
+        for bad in ("SELECT 1; UPDATE t SET a = 1", "SET x = 1; COMMIT; UPDATE t SET a = 1"):
+            self.assertEqual(single_statement_error(bad), "Only one SQL statement is allowed.")
+        self.assertIn("Could not check", single_statement_error("select 'unterminated"))

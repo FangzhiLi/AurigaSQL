@@ -55,7 +55,7 @@ def list_test_write_sources() -> list[DataSource]:
         sources.append(DataSource(
             id=POSTGRES_ID, source_group=SOURCE_GROUP, engine="postgres",
             display_name=f"{dbname}{SUFFIX}", ready=True, source_type="test_write",
-            database=dbname, dsn=dsn,
+            database=dbname, dsn=dsn, agent_dsn=os.environ.get("AURIGASQL_TEST_WRITE_PG_RO_DSN") or None,
         ))
     return sources
 
