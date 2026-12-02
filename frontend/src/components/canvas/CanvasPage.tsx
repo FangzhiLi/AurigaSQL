@@ -68,6 +68,8 @@ const THREAD_FOCUS = { padding: 0.3, maxZoom: 1, upperBias: 0 };
 // Fit shows everything; it never zooms past 100%, so a lone composer stays its normal size.
 const FIT_ALL = { padding: 0.2, maxZoom: 1, upperBias: 0 };
 const REVEAL_DURATION = 240;
+// How long the camera keeps following after a run settles.
+const FOLLOW_SETTLE_MS = 1500;
 
 type CanvasNode = CardNode | FloatingDraftNodeT;
 type LeftPanel = "threads" | "schema" | "data" | null;
@@ -429,7 +431,7 @@ function CanvasInner(props: {
   // `skip` is the conversation that was active when the user asked: a new
   // question only becomes active a moment later, and the old (finished) one
   // must not end the follow. It ends only after the run was seen running.
-  const followActiveRef = useRef<{ skip: string | null; sawRunning: boolean } | null>(null);
+  const followActiveRef = useRef<{ skip: string | null; sawRunning: boolean; settled?: boolean } | null>(null);
   const revealNodeIdRef = useRef<string | null>(null);
   // Where the running camera animation will end. Reveals start from here, not
   // from a mid-flight viewport, so they neither drift the zoom nor get undone
@@ -1313,12 +1315,20 @@ function CanvasInner(props: {
     const cards = nodes.filter((node) => node.type === "card" && node.id.startsWith(`${conv.id}:`));
     if (cards.length === 0) return;
     const newest = cards.reduce((last, node) => (node.position.y > last.position.y ? node : last));
-    const running = isRunningConversation(conv);
-    if (running) follow.sawRunning = true;
-    const finished = follow.sawRunning && !running && nodeHeights[newest.id] !== undefined;
+    // Settled only by status: turnInFlight drops when the HTTP turn returns,
+    // a moment before the final events (and the answer card) arrive. After
+    // settling, keep revealing briefly: the last card still gets measured and
+    // moved into place.
+    const settled = conv.status === "done" || conv.status === "stopped" || conv.status === "error" || conv.status === "waiting_user";
+    if (!settled) follow.sawRunning = true;
+    if (settled && follow.sawRunning && !follow.settled) {
+      follow.settled = true;
+      window.setTimeout(() => {
+        if (followActiveRef.current === follow) followActiveRef.current = null;
+      }, FOLLOW_SETTLE_MS);
+    }
     const frame = requestAnimationFrame(() => {
-      if (followActiveRef.current !== follow) return;
-      if (revealNodes([newest.id]) && finished) followActiveRef.current = null;
+      if (followActiveRef.current === follow) revealNodes([newest.id]);
     });
     return () => cancelAnimationFrame(frame);
   }, [conversationById, entryKey, followedConversationId, nodeHeights, nodes, revealNodes]);
