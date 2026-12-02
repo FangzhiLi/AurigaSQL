@@ -102,6 +102,7 @@ export type DataSource = {
   connection_id: string | null;
   description: string;
   reason: string;
+  write_state?: { writable: boolean; changes: number; demo_updated: boolean } | null;
 };
 
 export type UserConnection = {
@@ -208,6 +209,13 @@ function parseDemoGroupId(value: unknown): DemoGroupId {
   throw new Error(`Unexpected demo group id: ${String(value)}`);
 }
 
+function parseWriteState(value: unknown): NonNullable<DataSource["write_state"]> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const r = value as Record<string, unknown>;
+  if (typeof r.writable !== "boolean" || typeof r.changes !== "number" || typeof r.demo_updated !== "boolean") return null;
+  return { writable: r.writable, changes: r.changes, demo_updated: r.demo_updated };
+}
+
 function parseDataSource(value: unknown, index = 0): DataSource {
   const record = expectRecord(value, `sources[${index}]`);
   return {
@@ -223,6 +231,7 @@ function parseDataSource(value: unknown, index = 0): DataSource {
     connection_id: typeof record.connection_id === "string" ? record.connection_id : null,
     description: typeof record.description === "string" ? record.description : "",
     reason: typeof record.reason === "string" ? record.reason : "",
+    write_state: parseWriteState(record.write_state),
   };
 }
 
@@ -387,7 +396,7 @@ function expectOneOf<T extends string>(value: unknown, allowed: readonly T[], la
   return value as T;
 }
 
-const WRITE_STATUSES = ["pending", "applied", "discarded", "reverted"] as const;
+const WRITE_STATUSES = ["pending", "applied", "discarded", "reverted", "reset"] as const;
 const WRITE_KINDS = ["insert", "update", "delete"] as const;
 
 function parseWriteSummary(value: unknown, index = 0): WriteSummary {
@@ -660,6 +669,14 @@ export const bff = {
         && expectRecord(health.features, "health features").temporary_chat === true;
     }),
   dataSources: () => jsonFetch("/data-sources", { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseDataSourcesResponse),
+  resetDataSource: (sourceId: string) =>
+    jsonFetch(`/data-sources/${encodeURIComponent(sourceId)}/reset`, { json: {}, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, (value) => {
+      const record = expectRecord(value, "reset response");
+      return {
+        source_id: expectString(record.source_id, "source_id"),
+        reset_write_ids: expectArray(record.reset_write_ids, "reset_write_ids", (id, i) => expectString(id, `reset_write_ids[${i}]`)),
+      };
+    }),
   demoDataSources: () => jsonFetch("/data-sources/demo", { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseDataSourcesResponse),
   demoConnections: () =>
     jsonFetch("/demo-connections", { method: "GET", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseDemoConnectionsResponse),

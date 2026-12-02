@@ -70,7 +70,7 @@ export type CardData = {
   onBranch?: (prompt: string) => void | Promise<void>;
   onCreateToolBranchDraft?: (tool: ThreadNode) => void;
   onCreateBranchDraft?: () => void;
-  revert?: { status: RevertButtonState["status"]; onRevert: () => void };
+  revert?: { status: RevertButtonState["status"]; onRevert: () => void; sourceName?: string };
   actionGap?: number; // vertical gap to the next card; the action pills centre in it
   reverted?: boolean; // write_confirm and answer cards of a reverted turn: dimmed, answer card tagged
   hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
@@ -824,7 +824,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         <ActionPillRow
           gap={actionGap ?? 50}
           compact={compact}
-          secondary={revert ? <RevertPill status={revert.status} onRevert={revert.onRevert} compact={compact} /> : undefined}
+          secondary={revert ? <RevertPill status={revert.status} sourceName={revert.sourceName} onRevert={revert.onRevert} compact={compact} /> : undefined}
           primary={
         <button
           type="button"

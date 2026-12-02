@@ -643,6 +643,7 @@ export function AgentResultPage(props: {
                   const revertIcon = (
                     <RevertIcon
                       status={revertStateForTurn(conv, round.index).status}
+                      sourceName={conv.source?.display_name}
                       error={revertErrors[round.index]}
                       onRevert={() => {
                         setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));

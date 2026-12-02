@@ -223,6 +223,20 @@ describe("final review fixes", () => {
     expect(byId(s, "t3").writes.w2.status).toBe("applied"); // same id, different source
   });
 
+  it("SOURCE_RESET marks the writes reset in every conversation on that source", () => {
+    let s = start();
+    s = startOn(s, "t2", source);
+    s = startOn(s, "t3", { id: "other", source_type: "test_write" } as DataSource);
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t1", writes: [summary("w1", 1, "applied")] });
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t2", writes: [summary("w2", 0, "applied")] });
+    s = reducer(s, { type: "WRITES_SYNCED", id: "t3", writes: [summary("w2", 0, "applied")] });
+    s = reducer(s, { type: "SOURCE_RESET", sourceId: "src1", writeIds: ["w1", "w2"] });
+    expect(byId(s, "t1").writes.w1.status).toBe("reset");
+    expect(byId(s, "t2").writes.w2.status).toBe("reset");
+    expect(revertStateForTurn(byId(s, "t2"), 0).status).toBe("reset");
+    expect(byId(s, "t3").writes.w2.status).toBe("applied");
+  });
+
   it("REVERT_SETTLED keeps a settled outcome so the card collapses into a restore line", () => {
     let s = reducer(start(), { type: "WRITES_SYNCED", id: "t1", writes: [summary("w1", 1, "applied")] });
     s = reducer(s, { type: "REVERT_PLANNED", id: "t1", plan: buttonPlan() });

@@ -1293,6 +1293,7 @@ function CanvasInner(props: {
                 !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
                   ? {
                       status: revertStateForTurn(conv, turn).status,
+                      sourceName: conv.source?.display_name,
                       onRevert: () => {
                         Promise.resolve(props.onRevertTurn?.(conv.id, turn)).catch((err) => {
                           setRevertError(err instanceof Error ? err.message : "Could not revert this change.");

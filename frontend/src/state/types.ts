@@ -27,7 +27,7 @@ export type WriteSummary = {
   kind: "insert" | "update" | "delete";
   rowCount: number;
   rows: WriteRow[];
-  status: "pending" | "applied" | "discarded" | "reverted";
+  status: "pending" | "applied" | "discarded" | "reverted" | "reset";
   pk?: string[]; // the table's primary key columns (rows are keyed by these)
   reason?: string; // why a discarded write was not applied ("conflict", "declined", ...)
 };
@@ -181,6 +181,7 @@ export type Action =
       reverted: boolean;
       outcome?: RevertOutcome;
     }
+  | { type: "SOURCE_RESET"; sourceId: string; writeIds: string[] } // the source went back to the original data
   | { type: "SYNC_AGENT_EVENTS"; id: string; events: RawAgentEvent[] }
   | { type: "SYNC_SESSION_STATE"; id: string; state: Record<string, unknown> }
   | { type: "SSE_STATUS"; id: string; connected: boolean }

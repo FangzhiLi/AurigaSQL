@@ -3,7 +3,7 @@ import { reducer } from "../state/reducer";
 import { initialState, type AppState, type RevertPlan, type WriteSummary } from "../state/types";
 import type { DataSource } from "../api/bff";
 import type { StreamEvent } from "../api/eventStream";
-import { awaitingConfirmation, declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange, roundChangeText, roundTagLabel } from "./writeState";
+import { awaitingConfirmation, declinedTurn, isTurnReverted, isStale, quietTurn, revertStateForTurn, revertTooltip, roundChange, roundChangeText, roundTagLabel } from "./writeState";
 
 const source = { id: "src1", source_type: "test_write" } as DataSource;
 const rows = [{ before: { id: 1, n: "a" }, after: { id: 1, n: "b" } }];
@@ -197,5 +197,37 @@ describe("declinedTurn / quietTurn", () => {
     let failed = send(send(start(), { type: "user_message", text: "undo that" }), ask);
     failed = reducer(failed, { type: "REVERT_FAILED", id: "t1", message: "conflict" });
     expect(quietTurn(conv(failed), 0)).toBe(false);
+  });
+});
+
+describe("reset writes", () => {
+  const w = (id: string, status: "applied" | "reset" | "reverted", turn = 0) =>
+    ({ writeId: id, turn, table: "orders", kind: "update" as const, rowCount: 3, rows: [], status });
+  const c = (writes: Record<string, ReturnType<typeof w>>) => ({ ...conv(start()), writes });
+
+  it("revertStateForTurn is reset when the turn has a reset write and no applied one", () => {
+    expect(revertStateForTurn(c({ a: w("a", "reset") }), 0)).toEqual({ status: "reset", writeIds: [] });
+    expect(revertStateForTurn(c({ a: w("a", "reset"), b: w("b", "reverted") }), 0).status).toBe("reset");
+    expect(revertStateForTurn(c({ a: w("a", "reset"), b: w("b", "applied") }), 0).status).toBe("available");
+  });
+
+  it("a reset round is not a reverted round", () => {
+    expect(isTurnReverted(c({ a: w("a", "reset") }), 0)).toBe(false);
+  });
+
+  it("tooltip names the source", () => {
+    expect(revertTooltip("reset", "Financial")).toBe("Financial was reset to the original");
+    expect(revertTooltip("reset")).toBe("The database was reset to the original");
+  });
+
+  it("roundChange treats reset like applied", () => {
+    const change = roundChange(c({ a: w("a", "reset") }), 0)!;
+    expect(change.state).toBe("changed");
+    expect(roundChangeText(change)).toBe("Changed data · 3 rows in orders");
+  });
+
+  it("an older applied status never replaces reset", () => {
+    expect(isStale("applied", "reset")).toBe(true);
+    expect(isStale("reset", "applied")).toBe(false);
   });
 });
