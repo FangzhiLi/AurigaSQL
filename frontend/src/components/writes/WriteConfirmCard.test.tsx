@@ -46,6 +46,24 @@ describe("WriteConfirmCard", () => {
     expect(html).toContain(">Update 2 rows</button>");
   });
 
+  it("on a demo source the pending card says the change goes to the user's copy", () => {
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} demoCopyOf="Financial" />);
+    expect(html.replace(/<[^>]+>/g, "")).toContain("This changes your copy of Financial. The original demo data stays safe, and you can reset it anytime from Data.");
+    expect(html).toContain("<b>Financial</b>");
+  });
+
+  it("without demoCopyOf there is no copy note", () => {
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={write} onAnswer={noop} />);
+    expect(html).not.toContain("This changes your copy of");
+  });
+
+  it("settled cards never show the copy note", () => {
+    for (const status of ["applied", "discarded"] as const) {
+      const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status }} onAnswer={noop} demoCopyOf="Financial" />);
+      expect(html).not.toContain("This changes your copy of");
+    }
+  });
+
   it("collapses a discarded write to one line without buttons", () => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status: "discarded" }} onAnswer={noop} />);
     expect(html).toContain("You declined this change · nothing was changed");

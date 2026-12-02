@@ -59,6 +59,7 @@ export type ConfirmData = {
   onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;
   onDismissRevert?: () => void;
   settling?: boolean; // the agent is still finishing the write's turn
+  demoCopyOf?: string; // display name of a demo source: writes go to the user's copy
 };
 
 export type CardData = {
@@ -872,7 +873,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           />
         ) : tn.kind === "write_confirm" || tn.kind === "revert_confirm" ? (
           tn.kind === "write_confirm" && data.confirm?.write ? (
-            <WriteConfirmCard variant="canvas" write={data.confirm.write} settling={data.confirm.settling} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
+            <WriteConfirmCard variant="canvas" write={data.confirm.write} settling={data.confirm.settling} demoCopyOf={data.confirm.demoCopyOf} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
           ) : tn.kind === "revert_confirm" && data.confirm?.plan ? (
             <RevertConfirmCard
               variant="canvas"

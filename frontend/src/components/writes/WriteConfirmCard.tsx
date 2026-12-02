@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Pencil } from "lucide-react";
 import type { WriteSummary } from "../../state/types";
 import { cn } from "../../lib/cn";
 import { BubblePop, usePopDismiss } from "./BubblePop";
@@ -35,11 +36,13 @@ export function WriteConfirmCard({
   write,
   onAnswer,
   settling = false,
+  demoCopyOf,
 }: {
   variant: CardVariant;
   write: WriteSummary;
   onAnswer: (decision: "apply" | "discard") => void | Promise<void>;
   settling?: boolean; // the agent is still finishing this write's turn
+  demoCopyOf?: string; // display name of the demo source: the change goes to the user's copy of it
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +79,14 @@ export function WriteConfirmCard({
         title={writeQuestion(write.kind, write.rowCount, write.table)}
       >
         <RowDiffTable table={diffTable(write.kind, write.rows, write.pk)} />
+        {demoCopyOf && (
+          <div className="mt-3 flex items-start gap-1.5 text-[12px] text-accent">
+            <Pencil className="mt-0.5 h-3 w-3 shrink-0" />
+            <span>
+              This changes your copy of <b>{demoCopyOf}</b>. The original demo data stays safe, and you can reset it anytime from Data.
+            </span>
+          </div>
+        )}
         <CardError message={error} />
         <CardButtons
           disabled={busy}
