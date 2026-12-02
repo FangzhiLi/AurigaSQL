@@ -5,18 +5,18 @@ import { BubblePop, usePopDismiss } from "./BubblePop";
 import { CardButtons, CardError, ConfirmShell, type CardVariant } from "./ConfirmShell";
 import { guardAnswer } from "./guardAnswer";
 import { RowDiffTable } from "./RowDiffTable";
-import { diffTable, writeAction, writeQuestion } from "./rowTable";
+import { diffTable, writeAction, writeDone, writeQuestion } from "./rowTable";
 
 export const DISCARDED_LINE = "Discarded · nothing was changed";
 export const PROCESSING_LINE = "Processing…";
 
-/** The settled card as one muted line. A reverted write still reads "Applied" in chat: the
+/** The settled card as one muted line. A reverted write still reads "Updated …" in chat: the
  *  round's grey frame and its "Reverted" tag say it was undone. */
 function collapsedLine(write: WriteSummary, variant: CardVariant): string {
   if (write.status === "discarded") {
     return write.reason === "conflict" ? "Not applied: data changed since preview" : DISCARDED_LINE;
   }
-  if (write.status === "applied" || variant === "chat") return `Applied · ${write.kind} ${write.rowCount} rows in ${write.table}`;
+  if (write.status === "applied" || variant === "chat") return writeDone(write.kind, write.rowCount, write.table);
   return "Reverted";
 }
 

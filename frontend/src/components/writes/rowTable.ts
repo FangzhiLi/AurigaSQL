@@ -59,6 +59,19 @@ export function writeQuestion(kind: string, rowCount: number, table: string): st
   return `${verb} ${rowsLabel(rowCount)} ${prep} ${table}?`;
 }
 
+const DONE: Record<string, [string, string]> = { insert: ["Added", "to"], update: ["Updated", "in"], delete: ["Deleted", "from"] };
+
+/** A settled write in one line: "Updated 3 rows in orders", "Added 1 row to orders". */
+export function writeDone(kind: string, rowCount: number, table: string): string {
+  const [verb, prep] = DONE[kind] ?? ["Changed", "in"];
+  return `${verb} ${rowsLabel(rowCount)} ${prep} ${table}`;
+}
+
+/** "3 rows restored" */
+export function restoredLine(rows: number): string {
+  return `${rowsLabel(rows)} restored`;
+}
+
 /** The primary button: the action itself, "Update 3 rows". */
 export function writeAction(kind: string, rowCount: number): string {
   return `${(VERBS[kind] ?? ["Change"])[0]} ${rowsLabel(rowCount)}`;

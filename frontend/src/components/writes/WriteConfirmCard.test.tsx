@@ -54,12 +54,12 @@ describe("WriteConfirmCard", () => {
 
   it.each(["applied", "reverted"] as const)("reads Applied for a %s write in chat (the round frame shows a revert)", (status) => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
-    expect(html).toContain("Applied · update 1 rows in orders");
+    expect(html).toContain("Updated 1 row in orders");
     expect(html).not.toContain("<button");
   });
 
   it.each([
-    ["applied", "Applied · update 1 rows in orders"],
+    ["applied", "Updated 1 row in orders"],
     ["reverted", "Reverted"],
   ] as const)("keeps one line for a %s write on the canvas", (status, line) => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
@@ -94,7 +94,7 @@ describe("WriteConfirmCard", () => {
 describe("RevertOutcomeLine", () => {
   it("shows how many rows a settled revert restored, in the collapsed style", () => {
     const html = renderToStaticMarkup(<RevertOutcomeLine variant="chat" restoredRows={3} />);
-    expect(html).toContain("Reverted · 3 rows restored");
+    expect(html).toContain(">3 rows restored<");
     expect(html).toContain("text-muted");
     expect(html).not.toContain("<button");
   });
