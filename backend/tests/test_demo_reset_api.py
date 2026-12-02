@@ -108,6 +108,46 @@ class DemoResetApiTests(unittest.TestCase):
         for body in (asyncio.run(handlers.data_sources()), asyncio.run(handlers.demo_data_sources())):
             self.assertEqual(body["sources"][0]["write_state"], {"writable": True, "changes": 1, "demo_updated": False})
 
+    def test_corrupt_log_only_nulls_that_source(self):
+        second = DataSource(
+            id="demo:two", source_group="demo", engine="sqlite", display_name="Two",
+            ready=True, source_type="demo", db_path=self.orig,
+        )
+        self.sources["demo:two"] = second
+        with mock.patch("api.handlers.list_data_sources", lambda **kw: [self.src, second, self.other]):
+            real = handlers.demo_write_state
+
+            def flaky(source):
+                if source.id == "demo:two":
+                    raise log_mod.WriteLogCorrupt("bad")
+                return real(source)
+
+            with mock.patch.object(handlers, "demo_write_state", flaky), self.assertLogs("api.handlers", "WARNING"):
+                body = asyncio.run(handlers.data_sources())
+        states = {s["id"]: s["write_state"] for s in body["sources"]}
+        self.assertEqual(set(states), {"demo:one", "demo:two", "user:conn"})
+        self.assertIsNone(states["demo:two"])
+        self.assertEqual(states["demo:one"]["changes"], 0)
+
+    def test_real_corrupt_log_file_nulls_write_state(self):
+        service_path = registry.service_for(self.src).log._path
+        registry._services.clear()
+        log_mod._logs.clear()
+        service_path.parent.mkdir(parents=True, exist_ok=True)
+        service_path.write_text("{not json", encoding="utf-8")
+        with self.assertLogs("api.handlers", "WARNING"):
+            body = asyncio.run(handlers.data_sources())
+        self.assertIsNone(body["sources"][0]["write_state"])
+        self.assertEqual(len(body["sources"]), 2)
+
+    def test_missing_original_nulls_write_state(self):
+        open_demo_copy(self.src)
+        self.orig.unlink()
+        with self.assertLogs("api.handlers", "WARNING"):
+            body = asyncio.run(handlers.demo_data_sources())
+        self.assertEqual(len(body["sources"]), 1)
+        self.assertIsNone(body["sources"][0]["write_state"])
+
     def test_reset_returns_ids_and_clears_changes(self):
         wid = self._apply()
         self.assertEqual(self._status(), "x")

@@ -1161,7 +1161,12 @@ async def setup_local_model():
 
 
 def _public_with_write_state(source: DataSource) -> dict:
-    return {**source.to_public_dict(), "write_state": demo_write_state(source)}
+    try:
+        write_state = demo_write_state(source)
+    except Exception as exc:  # one broken source must not take the whole catalog down
+        logger.warning("Write state unavailable for %s: %s", source.id, exc)
+        write_state = None
+    return {**source.to_public_dict(), "write_state": write_state}
 
 
 async def data_sources():
