@@ -278,3 +278,12 @@ describe("WriteConfirmCard after Don't apply", () => {
     expect(renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={conflict} settling onAnswer={noop} />)).toContain("Not applied: data changed since preview");
   });
 });
+
+describe("WriteConfirmCard once applied", () => {
+  it("waits for the round's result before showing the line in chat, not on the canvas", () => {
+    const applied = { ...write, status: "applied" as const };
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={applied} settling onAnswer={noop} />)).toBe("");
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={applied} onAnswer={noop} />)).toContain("Updated 2 rows in orders");
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={applied} settling onAnswer={noop} />)).toContain("Updated 2 rows in orders");
+  });
+});

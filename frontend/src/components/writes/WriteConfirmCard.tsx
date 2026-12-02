@@ -57,6 +57,8 @@ export function WriteConfirmCard({
   const declined = (write.status === "pending" && pop.phase === "popped")
     || (write.status === "discarded" && write.reason !== "conflict" && pop.phase !== "popping");
   if (declined) return settling ? <Processing variant={variant} /> : <Line text={DISCARDED_LINE} variant={variant} />;
+  // In chat the "Updated 3 rows in orders" line waits for the round's result, like the round's frame.
+  if (write.status === "applied" && variant === "chat" && settling) return null;
   if (write.status !== "pending" && pop.phase !== "popping") {
     return <Line text={collapsedLine(write, variant)} variant={variant} error={error} />;
   }
