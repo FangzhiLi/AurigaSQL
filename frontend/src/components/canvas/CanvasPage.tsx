@@ -38,7 +38,7 @@ import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
 import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
-import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
+import { DRAFT_CARD_TOP, FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import { FollowUpEdge } from "./FollowUpEdge";
 import type { BranchTarget } from "./CanvasComposer";
 import type { CanvasToneId } from "../../lib/canvasTones";
@@ -798,7 +798,7 @@ function CanvasInner(props: {
         parentReserve: parentPlacement.reserve,
         anchorTop,
         siblingBoxes,
-        size: { width: NEW_THREAD_W, height: BRANCH_DRAFT_H },
+        size: { width: NEW_THREAD_W, height: BRANCH_DRAFT_H - DRAFT_CARD_TOP },
         occupied: [
           ...Object.values(result.threads).map((thread) => thread.reserve),
           ...Object.entries(result.obstacles)
@@ -808,7 +808,8 @@ function CanvasInner(props: {
       });
       const draftId = `branch-draft:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
       const x = spot.cx - FLOATING_DRAFT_W / 2;
-      const y = spot.top;
+      // The spot is for the box itself, which sits below the node's toolbar room.
+      const y = spot.top - DRAFT_CARD_TOP;
 
       setBranchDrafts((current) => [
         ...current.filter((draft) => !(draft.parentCanvasNodeId === parentCanvasNodeId && draft.sourceHandle === sourceHandle)),
@@ -1175,7 +1176,7 @@ function CanvasInner(props: {
               const shown = layoutResultRef.current.obstacles[draft.id];
               registerPendingSpawn(rootSpawnKey(text), {
                 cx: (shown?.left ?? draft.x) + FLOATING_DRAFT_W / 2,
-                top: shown?.top ?? draft.y,
+                top: (shown?.top ?? draft.y) + DRAFT_CARD_TOP,
               });
               const started = await startCanvasQuestion(text, null, toneId);
               if (!started) return false;
@@ -1200,7 +1201,7 @@ function CanvasInner(props: {
               const shown = layoutResultRef.current.obstacles[draft.id];
               registerPendingSpawn(followUpSpawnKey(draft.target.parentThreadId, draft.target.parentNodeId), {
                 cx: (shown?.left ?? draft.x) + FLOATING_DRAFT_W / 2,
-                top: shown?.top ?? draft.y,
+                top: (shown?.top ?? draft.y) + DRAFT_CARD_TOP,
               });
               const started = await startCanvasQuestion(text, draft.target, toneId);
               if (!started) return false;
