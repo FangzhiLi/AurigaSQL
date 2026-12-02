@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ReactFlowProvider } from "@xyflow/react";
 import { ThreadNodeCard, type CardData } from "./ThreadNodeCard";
-import { RevertedResult } from "../result/WriteNote";
+import { RoundFrame } from "../result/WriteNote";
 
 function card(kind: "answer" | "question", reverted?: boolean, change?: CardData["change"]) {
   const data: CardData = {
@@ -16,21 +16,31 @@ function card(kind: "answer" | "question", reverted?: boolean, change?: CardData
 }
 
 describe("reverted turn styling", () => {
-  it("dims the Final Result card of a reverted turn and shows its chip", () => {
+  it("dims and stripes the Final Result card of a reverted turn and tags it", () => {
     const html = card("answer", true, { state: "reverted", rows: 3, tables: ["orders"] });
     expect(html).toContain("opacity-60");
-    expect(html).toContain("Reverted · 3 rows restored");
+    expect(html).toContain("reverted-stripes");
+    expect(html).toContain(">Reverted</span>");
   });
-  it("shows a changed-data chip on the Final Result card of a round that wrote", () => {
-    expect(card("answer", false, { state: "changed", rows: 3, tables: ["orders"] })).toContain("Changed data · 3 rows in orders");
+  it("tags the Final Result card of a round that changed data", () => {
+    const html = card("answer", false, { state: "changed", rows: 3, tables: ["orders"] });
+    expect(html).toContain(">Changed data</span>");
+    expect(html).not.toContain("reverted-stripes");
   });
   it("leaves other answer cards and question cards alone", () => {
     expect(card("answer", false)).not.toContain("opacity-60");
     expect(card("answer")).not.toContain("Reverted");
     expect(card("question", true)).not.toContain("opacity-60");
   });
-  it("dims a reverted chat result only", () => {
-    expect(renderToStaticMarkup(<RevertedResult reverted><i>t</i></RevertedResult>)).toBe('<div class="opacity-60"><i>t</i></div>');
-    expect(renderToStaticMarkup(<RevertedResult reverted={false}><i>t</i></RevertedResult>)).toBe("<i>t</i>");
+  it("frames a chat round by what it did to the data", () => {
+    const plain = renderToStaticMarkup(<RoundFrame change={null}><i>t</i></RoundFrame>);
+    expect(plain).toBe('<div class="flex flex-col gap-3"><i>t</i></div>');
+    const changed = renderToStaticMarkup(<RoundFrame change={{ state: "changed", rows: 3, tables: ["orders"] }}><i>t</i></RoundFrame>);
+    expect(changed).toContain("bg-accent-soft/40");
+    expect(changed).not.toContain("Reverted");
+    const reverted = renderToStaticMarkup(<RoundFrame change={{ state: "reverted", rows: 3, tables: ["orders"] }}><i>t</i></RoundFrame>);
+    expect(reverted).toContain("reverted-stripes");
+    expect(reverted).toContain("border-dashed");
+    expect(reverted).toMatch(/>Reverted<\/span>.*opacity-60.*<i>t<\/i>/);
   });
 });

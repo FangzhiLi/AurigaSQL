@@ -342,3 +342,12 @@ body {
     opacity: 0;
   }
 }
+
+/* A reverted round (chat) or Final Result card (canvas): grey diagonal stripes. */
+.reverted-stripes {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--faint) 22%, transparent) 0 6px,
+    transparent 6px 12px
+  );
+}

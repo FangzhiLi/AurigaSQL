@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { RoundChangeChip, WriteNote, WriteNoteGate } from "../result/WriteNote";
+import { RoundTag, WriteNote, WriteNoteGate } from "../result/WriteNote";
 import type { RoundChange } from "../../lib/writeState";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
@@ -633,7 +633,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           selected && "border-accent shadow-[0_0_0_4px_var(--accent-soft)]",
           pulse && "animate-pulse border-accent",
           dimmed && "opacity-60",
-          dimmed && !selected && "!border-line",
+          dimmed && !selected && (isAnswer ? "!border-faint" : "!border-line"),
+          dimmed && isAnswer && "reverted-stripes border-dashed",
         );
 
   useEffect(() => {
@@ -915,12 +916,12 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
                 )}
               </div>
             )}
-            {isAnswer && <RoundChangeChip change={data.change} className="mb-1.5" />}
             {isAnswer && <WriteNote text={writeNote} />}
             {isAnswer && (
               <div className="mb-1 flex items-center gap-1">
                 <CardCopyButton card={tn} compact={compact} />
                 <span className="text-[11px] font-medium text-accent">Final Result</span>
+                <RoundTag change={data.change} className="ml-auto" />
               </div>
             )}
             {tn.kind === "agent_question" && (

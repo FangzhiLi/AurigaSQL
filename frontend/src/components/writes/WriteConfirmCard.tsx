@@ -10,14 +10,13 @@ import { diffTable, writeAction, writeQuestion } from "./rowTable";
 export const DISCARDED_LINE = "Discarded · nothing was changed";
 export const PROCESSING_LINE = "Processing…";
 
-/** The settled card as one muted line. In chat an applied or reverted write needs no line: the
- *  round's chip says what happened. On the canvas the line keeps the thread readable. */
-function collapsedLine(write: WriteSummary, variant: CardVariant): string | null {
+/** The settled card as one muted line. A reverted write still reads "Applied" in chat: the
+ *  round's grey frame and its "Reverted" tag say it was undone. */
+function collapsedLine(write: WriteSummary, variant: CardVariant): string {
   if (write.status === "discarded") {
     return write.reason === "conflict" ? "Not applied: data changed since preview" : DISCARDED_LINE;
   }
-  if (variant === "chat") return null;
-  if (write.status === "applied") return `Applied · ${write.kind} ${write.rowCount} rows in ${write.table}`;
+  if (write.status === "applied" || variant === "chat") return `Applied · ${write.kind} ${write.rowCount} rows in ${write.table}`;
   return "Reverted";
 }
 
@@ -59,8 +58,7 @@ export function WriteConfirmCard({
     || (write.status === "discarded" && write.reason !== "conflict" && pop.phase !== "popping");
   if (declined) return settling ? <Processing variant={variant} /> : <Line text={DISCARDED_LINE} variant={variant} />;
   if (write.status !== "pending" && pop.phase !== "popping") {
-    const line = collapsedLine(write, variant);
-    return line ? <Line text={line} variant={variant} error={error} /> : null;
+    return <Line text={collapsedLine(write, variant)} variant={variant} error={error} />;
   }
 
   const apply = async () => {

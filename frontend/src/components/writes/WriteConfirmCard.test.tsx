@@ -52,8 +52,10 @@ describe("WriteConfirmCard", () => {
     expect(html).not.toContain("<button");
   });
 
-  it.each(["applied", "reverted"] as const)("leaves a %s write to the round chip in chat", (status) => {
-    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status }} onAnswer={noop} />)).toBe("");
+  it.each(["applied", "reverted"] as const)("reads Applied for a %s write in chat (the round frame shows a revert)", (status) => {
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
+    expect(html).toContain("Applied · update 1 rows in orders");
+    expect(html).not.toContain("<button");
   });
 
   it.each([

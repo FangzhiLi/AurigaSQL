@@ -37,13 +37,13 @@ import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
 import { IconHint } from "./IconHint";
 import { RevertIcon } from "./RevertIcon";
-import { awaitingConfirmation, declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
+import { awaitingConfirmation, declinedTurn, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
 import { RevealOnMount } from "../writes/RevealOnMount";
-import { RevertedResult, WriteNote, WriteNoteGate, RoundChangeChip } from "./WriteNote";
+import { RoundFrame, WriteNote, WriteNoteGate } from "./WriteNote";
 import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 
 type Clarification = { q: string; a: string | null };
@@ -664,7 +664,7 @@ export function AgentResultPage(props: {
                         i > 0 && "border-t border-line/70 pt-5",
                       )}
                     >
-                      <RoundChangeChip change={roundChange(conv, i)} />
+                      <RoundFrame change={roundChange(conv, i)}>
                       <QuestionBubble
                         text={round.question}
                         database={i === 0 ? conv.database : undefined}
@@ -713,9 +713,7 @@ export function AgentResultPage(props: {
 
                           <WriteNote text={writeNoteFor(conv, i, round.finalText)} />
                           <WriteNoteGate hide={hideResultFor(conv, i, round.finalText)}>
-                          <RevertedResult reverted={isTurnReverted(conv, i)}>
                             <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
-                          </RevertedResult>
                           {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />
                           )}
@@ -790,6 +788,10 @@ export function AgentResultPage(props: {
                         </>
                       )}
 
+                      </RoundFrame>
+
+                      {/* A revert started from a round's button is shown after the last round; it stays
+                          outside that round's frame, since it may undo an earlier round. */}
                       {(conv.revertOutcomes ?? [])
                         .filter((outcome) => outcome.turn === i && outcome.startedByButton)
                         .map((outcome) => (
