@@ -103,7 +103,7 @@ describe("useChat writes", () => {
     expect(bff.confirmRevert).toHaveBeenCalledWith("src1", "r1", "revert");
     expect(conv().writes.w1.status).toBe("reverted");
     expect(conv().pendingRevert).toBeNull();
-    // The card collapses into "Reverted · restored 3 rows" where it was shown (the last round).
+    // The card collapses into "Reverted · 3 rows restored" where it was shown (the last round).
     expect(conv().revertOutcomes).toEqual([{ revertId: "r1", turn: 0, writeIds: ["w1"], restoredRows: 3, startedByButton: true }]);
   });
 

@@ -58,7 +58,8 @@ export function WriteConfirmCard({
   const discard = async () => {
     setBusy(true);
     setError(null);
-    setError(await pop.run(() => guardAnswer(() => onAnswer("discard"))));
+    // Answer after the pop: the answer resumes the agent, and its progress card would show under the popping card.
+    setError(await pop.run(() => guardAnswer(() => onAnswer("discard")), true));
     setBusy(false);
   };
 

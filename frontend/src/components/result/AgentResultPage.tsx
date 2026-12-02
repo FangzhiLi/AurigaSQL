@@ -42,6 +42,7 @@ import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
+import { RevealOnMount } from "../writes/RevealOnMount";
 import { RevertedResult, WriteNote, WriteNoteGate, RoundChangeChip } from "./WriteNote";
 import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 
@@ -645,12 +646,14 @@ export function AgentResultPage(props: {
                   }
 
                   const revertCard = conv.pendingRevert && (
-                    <RevertConfirmCard
-                      variant="chat"
-                      plan={conv.pendingRevert}
-                      onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
-                      onDismiss={() => props.onDismissRevert?.(conv.id)}
-                    />
+                    <RevealOnMount key={conv.pendingRevert.revertId}>
+                      <RevertConfirmCard
+                        variant="chat"
+                        plan={conv.pendingRevert}
+                        onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
+                        onDismiss={() => props.onDismissRevert?.(conv.id)}
+                      />
+                    </RevealOnMount>
                   );
 
                   return (
@@ -970,7 +973,7 @@ export function AgentResultPage(props: {
                       if (!busy) void submitFollowUp();
                     }
                   }}
-                  placeholder={busy ? "AurigaSQL is working…" : "Ask anything"}
+                  placeholder={awaitingConfirmation(conv) ? "Answer the card above to continue" : busy ? "AurigaSQL is working…" : "Ask anything"}
                   className="max-h-36 min-h-[23px] w-full resize-none overflow-y-auto border-0 bg-transparent px-1 py-0 text-[15px] leading-[23px] text-ink placeholder:text-faint focus:outline-none"
                 />
                 {busy ? (

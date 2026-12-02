@@ -68,8 +68,9 @@ export function CardButtons({
   note?: string;
 }) {
   return (
-    <div className={cn("nodrag nopan mt-3 flex items-center gap-2", note ? "justify-between" : "justify-end")}>
-      {note && <span className="min-w-0 text-[12px] text-muted">{note}</span>}
+    <div className="nodrag nopan mt-3 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+      {/* The note keeps one line; on a narrow card it takes a row of its own above the buttons. */}
+      {note && <span className="mr-auto whitespace-nowrap text-[12px] text-muted">{note}</span>}
       <span className="flex shrink-0 items-center gap-2">
         {secondary && (
           <button

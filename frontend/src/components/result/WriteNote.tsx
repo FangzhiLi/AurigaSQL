@@ -23,8 +23,8 @@ export function RoundChangeChip({ change, className }: { change: RoundChange | n
   return (
     <span
       className={cn(
-        "inline-flex w-fit max-w-full items-center gap-1 truncate rounded-full px-2.5 py-0.5 text-[11.5px] font-medium",
-        reverted ? "bg-hover text-muted" : "bg-accent-soft text-accent",
+        "inline-flex w-fit max-w-full items-center gap-1 truncate rounded-full border bg-card px-2.5 py-0.5 text-[11.5px] font-medium",
+        reverted ? "border-dashed border-faint text-muted" : "border-accent/60 text-accent",
         className,
       )}
     >

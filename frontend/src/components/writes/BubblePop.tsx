@@ -53,7 +53,7 @@ export function BubblePop({ popping, children }: { popping: boolean; children: R
         {BUBBLES.map((b, i) => (
           <span
             key={i}
-            className="bubble-burst absolute rounded-full border border-accent/60 bg-accent-soft"
+            className="bubble-burst absolute rounded-full border-[1.5px] border-accent/70 bg-accent/10"
             style={{ left: b.left, top: b.top, width: b.size, height: b.size, "--dx": b.dx, "--dy": b.dy } as CSSProperties}
           />
         ))}

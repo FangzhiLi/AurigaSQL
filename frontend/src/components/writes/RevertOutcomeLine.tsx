@@ -5,7 +5,7 @@ import type { CardVariant } from "./ConfirmShell";
 export function RevertOutcomeLine({ variant, restoredRows }: { variant: CardVariant; restoredRows: number }) {
   return (
     <div className={cn("text-[12px] text-muted", variant === "chat" && "px-1")}>
-      {`Reverted · restored ${restoredRows} rows`}
+      {`Reverted · ${restoredRows} ${restoredRows === 1 ? "row" : "rows"} restored`}
     </div>
   );
 }
