@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Lock, Pencil, Search, Sparkles, Trash2, Undo, Unplug, X } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Pencil, Search, Sparkles, Trash2, Undo, Unplug, X } from "lucide-react";
 import type { DataSource, DemoGroupId } from "../../api/bff";
 import { cn } from "../../lib/cn";
 import {
@@ -283,20 +283,6 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
   );
 }
 
-function groupHint(group: DataSourceGroup) {
-  if (group.id === "user_connection") {
-    return { Icon: Lock, label: "read-only", title: "AurigaSQL only reads your connections. It never changes their data." };
-  }
-  if (group.sources.some((source) => source.write_state?.writable)) {
-    return {
-      Icon: Pencil,
-      label: "editable",
-      title: "AurigaSQL can change these demo databases after you approve. The original data is kept, so you can reset anytime.",
-    };
-  }
-  return null;
-}
-
 function GroupHeader(props: {
   group: DataSourceGroup;
   open: boolean;
@@ -307,7 +293,6 @@ function GroupHeader(props: {
   const { group } = props;
   const Chevron = props.open ? ChevronDown : ChevronRight;
   const count = props.filtering ? `${group.sources.length} of ${group.total}` : String(group.total);
-  const hint = groupHint(group);
   const disconnectable = !!props.onDisconnect && isDemoGroupId(group.id);
   return (
     <div className="group mt-1 flex items-center gap-1 rounded-[9px] pr-1 hover:bg-hover">
@@ -321,36 +306,20 @@ function GroupHeader(props: {
         <span className="truncate">{group.label}</span>
         <span className="font-normal text-faint">{count}</span>
       </button>
-      {(hint || disconnectable) && (
-        <span data-group-slot="true" className="mr-1.5 grid shrink-0 items-center justify-items-end">
-          {hint && (
-            <span
-              title={hint.title}
-              className={cn(
-                "col-start-1 row-start-1 flex items-center gap-1 text-[11px] text-faint transition",
-                disconnectable && "group-hover:opacity-0 group-has-[:focus-visible]:opacity-0",
-              )}
-            >
-              <hint.Icon className="h-3 w-3" />
-              {hint.label}
-            </span>
+      {disconnectable && (
+        <button
+          type="button"
+          title={`Disconnect ${group.label}`}
+          aria-label={`Disconnect ${group.label}`}
+          onClick={() => props.onDisconnect?.(group.id as DemoGroupId)}
+          className={cn(
+            HOVER_ACTION,
+            "pointer-events-none group-hover:pointer-events-auto group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
           )}
-          {disconnectable && (
-            <button
-              type="button"
-              title={`Disconnect ${group.label}`}
-              aria-label={`Disconnect ${group.label}`}
-              onClick={() => props.onDisconnect?.(group.id as DemoGroupId)}
-              className={cn(
-                HOVER_ACTION,
-                "pointer-events-none col-start-1 row-start-1 group-hover:pointer-events-auto group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
-              )}
-            >
-              <Unplug className="h-3 w-3" />
-              Disconnect
-            </button>
-          )}
-        </span>
+        >
+          <Unplug className="h-3 w-3" />
+          Disconnect
+        </button>
       )}
     </div>
   );

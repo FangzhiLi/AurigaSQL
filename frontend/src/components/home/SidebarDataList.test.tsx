@@ -273,27 +273,21 @@ describe("demo write state in the sidebar", () => {
     expect(html.match(/disabled=""/g)).toHaveLength(2);
   });
 
-  it("hints read-only on My Connections and editable on a writable group", () => {
-    const html = view([pg, financial, bird[2]], { openAll: true });
-    expect(html).toContain("read-only");
-    expect(html).toContain("editable");
-    expect(html).toContain("AurigaSQL only reads your connections. It never changes their data.");
-    expect(html).toContain("AurigaSQL can change these demo databases after you approve. The original data is kept, so you can reset anytime.");
+  it("has no read-only or editable hint on any group header", () => {
+    const html = view([pg, financial, bird[1], bird[2]], { openAll: true });
+    expect(html).not.toContain("read-only");
+    expect(html).not.toContain("editable");
+    expect(html).not.toContain("AurigaSQL only reads your connections");
+    expect(html).not.toContain("data-group-slot");
   });
 
-  it("has no editable hint when no source in the group is writable", () => {
-    expect(view([bird[1]])).not.toContain("editable");
-  });
-
-  it("keeps the hint and Disconnect in one right-aligned slot on a demo header", () => {
+  it("keeps a hover/focus-revealed Disconnect on a demo header", () => {
     const html = view([financial, bird[2]], { openAll: true });
-    const slot = html.match(/<span data-group-slot="true"[^>]*>(.*?)<\/span><\/div>/)?.[1] ?? "";
-    expect(slot).toContain("editable");
-    expect(slot).toContain('aria-label="Disconnect BIRD"');
-    expect(slot).toContain("group-has-[:focus-visible]:opacity-100");
-    expect(slot).toContain("group-has-[:focus-visible]:opacity-0");
-    expect(slot).not.toContain("focus-within");
-    const button = slot.match(/<button[^>]*>/)?.[0] ?? "";
+    const button = html.match(/<button[^>]*aria-label="Disconnect BIRD"[^>]*>/)?.[0] ?? "";
+    expect(button).toContain('title="Disconnect BIRD"');
+    expect(button).toContain("opacity-0");
+    expect(button).toContain("group-hover:opacity-100");
+    expect(button).toContain("group-has-[:focus-visible]:opacity-100");
     expect(button).toContain("pointer-events-none");
     expect(button).toContain("group-hover:pointer-events-auto");
     expect(button).toContain("group-has-[:focus-visible]:pointer-events-auto");
