@@ -1,0 +1,222 @@
+import { describe, expect, it } from "vitest";
+import {
+  composerSpot,
+  followUpSpot,
+  layoutCanvas,
+  nextRootSpot,
+  type CanvasBox,
+  type LayoutCard,
+  type LayoutThread,
+  type ThreadAnchor,
+} from "./canvasLayout";
+
+const GAP = 48;
+
+function card(id: string, height = 50, width = 320, extra: Partial<LayoutCard> = {}): LayoutCard {
+  return { id, height, width, alignWidth: width, reserveWidth: width, ...extra };
+}
+
+function thread(id: string, heights: number[], parent?: LayoutThread["parent"]): LayoutThread {
+  return { id, parent, gap: 50, cards: heights.map((h, i) => card(`${id}:n${i}`, h)) };
+}
+
+function overlaps(a: CanvasBox, b: CanvasBox) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+function expectNoOverlap(boxes: CanvasBox[]) {
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      expect(overlaps(boxes[i], boxes[j]), `boxes ${i} and ${j} overlap`).toBe(false);
+    }
+  }
+}
+
+describe("layoutCanvas", () => {
+  it("stacks a thread's cards on its axis with fixed gaps", () => {
+    const result = layoutCanvas({ threads: [thread("a", [64, 43, 133])], anchors: { a: { cx: 200, top: 40 } } });
+    expect(result.cards["a:n0"]).toEqual({ x: 40, y: 40 });
+    expect(result.cards["a:n1"]).toEqual({ x: 40, y: 154 });
+    expect(result.cards["a:n2"]).toEqual({ x: 40, y: 247 });
+    expect(result.threads.a.box).toEqual({ left: 40, right: 360, top: 40, bottom: 380 });
+  });
+
+  it("centres wider cards on the axis", () => {
+    const t: LayoutThread = { id: "a", gap: 50, cards: [card("a:q", 64), card("a:r", 133, 560)] };
+    const result = layoutCanvas({ threads: [t], anchors: { a: { cx: 200, top: 0 } } });
+    expect(result.cards["a:r"].x).toBe(-80);
+  });
+
+  it("never splits a thread that starts above another one", () => {
+    // b's first card would clear a, but its later cards would not: the whole block moves.
+    const threads = [thread("a", [64, 43, 43, 43, 133]), thread("b", [64, 43, 43])];
+    const result = layoutCanvas({
+      threads,
+      anchors: { a: { cx: 200, top: 40 }, b: { cx: 190, top: -152 } },
+    });
+    const ys = ["b:n0", "b:n1", "b:n2"].map((id) => result.cards[id].y);
+    expect(ys[1] - ys[0]).toBe(64 + 50);
+    expect(ys[2] - ys[1]).toBe(43 + 50);
+    expectNoOverlap(Object.values(result.threads).map((t) => t.box));
+  });
+
+  it("pushes a lower thread down while the upper one grows, and lets it return", () => {
+    const anchors: Record<string, ThreadAnchor> = { a: { cx: 200, top: 0 }, b: { cx: 200, top: 400 } };
+    const short = layoutCanvas({ threads: [thread("a", [100]), thread("b", [100])], anchors });
+    expect(short.threads.b.top).toBe(400);
+    const tall = layoutCanvas({ threads: [thread("a", [100, 500]), thread("b", [100])], anchors });
+    expect(tall.threads.b.top).toBe(650 + GAP);
+    expect(anchors.b).toEqual({ cx: 200, top: 400 });
+    const back = layoutCanvas({ threads: [thread("a", [100]), thread("b", [100])], anchors });
+    expect(back.threads.b.top).toBe(400);
+  });
+
+  it("ignores threads in other columns when pushing", () => {
+    const result = layoutCanvas({
+      threads: [thread("a", [100, 500]), thread("b", [100])],
+      anchors: { a: { cx: 200, top: 0 }, b: { cx: 800, top: 100 } },
+    });
+    expect(result.threads.b.top).toBe(100);
+  });
+
+  it("uses the collapsed width of a tool group for collisions", () => {
+    const group = card("a:g", 44, 320, { alignWidth: 320, reserveWidth: 704 });
+    const a: LayoutThread = { id: "a", gap: 50, cards: [card("a:q", 64), group, card("a:v", 43)] };
+    const result = layoutCanvas({
+      threads: [a, thread("b", [100])],
+      anchors: { a: { cx: 200, top: 0 }, b: { cx: 620, top: 100 } },
+    });
+    expect(result.threads.b.top).toBe(100);
+    expect(result.threads.a.reserve.right).toBe(40 + 704);
+  });
+
+  it("keeps a follow-up level with the card it continues from, even when that card moves", () => {
+    const parent = thread("p", [64, 43, 43]);
+    const child = thread("c", [82, 43], { threadId: "p", cardId: "p:n2" });
+    const anchors: Record<string, ThreadAnchor> = { p: { cx: 200, top: 0 }, c: { dx: 640, dy: 0 } };
+    const before = layoutCanvas({ threads: [parent, child], anchors });
+    expect(before.threads.c.top).toBe(before.cards["p:n2"].y);
+    expect(before.threads.c.cx).toBe(840);
+    // A card above the anchor expands: the anchor moves down and the follow-up with it.
+    const grown = { ...parent, cards: [parent.cards[0], card("p:n1", 359), parent.cards[2]] };
+    const after = layoutCanvas({ threads: [grown, child], anchors });
+    expect(after.cards["p:n2"].y).toBe(before.cards["p:n2"].y + 316);
+    expect(after.threads.c.top).toBe(after.cards["p:n2"].y);
+  });
+
+  it("stacks sibling follow-ups of one card instead of overlapping them", () => {
+    const parent = thread("p", [64, 133]);
+    const first = thread("c1", [82, 43, 133], { threadId: "p", cardId: "p:n1" });
+    const second = thread("c2", [82, 43], { threadId: "p", cardId: "p:n1" });
+    const result = layoutCanvas({
+      threads: [parent, first, second],
+      anchors: { p: { cx: 200, top: 0 }, c1: { dx: 640, dy: 0 }, c2: { dx: 640, dy: 0 } },
+    });
+    expect(result.threads.c2.top).toBe(result.threads.c1.box.bottom + GAP);
+    expectNoOverlap(Object.values(result.threads).map((t) => t.box));
+  });
+
+  it("moves a pushed thread together with its follow-ups", () => {
+    const threads = [
+      thread("a", [100, 600]),
+      thread("b", [100, 100]),
+      thread("bc", [80], { threadId: "b", cardId: "b:n1" }),
+    ];
+    const anchors: Record<string, ThreadAnchor> = { a: { cx: 200, top: 0 }, b: { cx: 200, top: 400 }, bc: { dx: 640, dy: 0 } };
+    const result = layoutCanvas({ threads, anchors });
+    const pushedBy = result.threads.b.top - 400;
+    expect(pushedBy).toBeGreaterThan(0);
+    expect(result.threads.bc.top).toBe(result.cards["b:n1"].y);
+  });
+
+  it("pushes an open question box out of a growing thread's way", () => {
+    const result = layoutCanvas({
+      threads: [thread("a", [100, 500])],
+      anchors: { a: { cx: 200, top: 0 } },
+      obstacles: [{ id: "draft", box: { left: 20, right: 380, top: 300, bottom: 478 } }],
+    });
+    expect(result.obstacles.draft.top).toBe(650 + GAP);
+  });
+
+  it("gives the same result whatever order the threads arrive in", () => {
+    const threads = [thread("a", [100, 300]), thread("b", [100]), thread("c", [200], { threadId: "a", cardId: "a:n1" })];
+    const anchors: Record<string, ThreadAnchor> = { a: { cx: 200, top: 0 }, b: { cx: 300, top: 200 }, c: { dx: 640, dy: 0 } };
+    const one = layoutCanvas({ threads, anchors });
+    const two = layoutCanvas({ threads: [threads[2], threads[1], threads[0]], anchors });
+    expect(two).toEqual(one);
+  });
+
+  it("does not move existing threads when a new one is added", () => {
+    const anchors: Record<string, ThreadAnchor> = { a: { cx: 200, top: 0 }, b: { cx: 900, top: 0 } };
+    const before = layoutCanvas({ threads: [thread("a", [100, 200]), thread("b", [100])], anchors });
+    const after = layoutCanvas({
+      threads: [thread("a", [100, 200]), thread("b", [100]), thread("n", [64])],
+      anchors: { ...anchors, n: { cx: 1600, top: 0 } },
+    });
+    expect(after.threads.a).toEqual(before.threads.a);
+    expect(after.threads.b).toEqual(before.threads.b);
+  });
+
+  it("skips threads without an anchor", () => {
+    const result = layoutCanvas({ threads: [thread("a", [100]), thread("b", [100])], anchors: { a: { cx: 200, top: 0 } } });
+    expect(Object.keys(result.threads)).toEqual(["a"]);
+    expect(result.cards["b:n0"]).toBeUndefined();
+  });
+});
+
+describe("followUpSpot", () => {
+  const size = { width: 560, height: 270 };
+  const parentReserve = { left: -80, right: 480, top: 0, bottom: 700 };
+
+  it("sits level with the card, to the right of the parent thread", () => {
+    expect(followUpSpot({ parentReserve, anchorTop: 526, siblingBoxes: [], size, occupied: [parentReserve] })).toEqual({
+      cx: 480 + 80 + 280,
+      top: 526,
+    });
+  });
+
+  it("goes under its siblings", () => {
+    const sibling = { left: 560, right: 1120, top: 526, bottom: 1100 };
+    const spot = followUpSpot({ parentReserve, anchorTop: 526, siblingBoxes: [sibling], size, occupied: [parentReserve, sibling] });
+    expect(spot).toEqual({ cx: 840, top: 1100 + GAP });
+  });
+
+  it("moves right rather than far down when an unrelated thread is in the way", () => {
+    // Another thread's follow-ups fill the first column far below the card.
+    const unrelated = { left: 560, right: 1120, top: 0, bottom: 2400 };
+    const spot = followUpSpot({ parentReserve, anchorTop: 1468, siblingBoxes: [], size, occupied: [parentReserve, unrelated] });
+    expect(spot.top).toBe(1468);
+    expect(spot.cx).toBe(840 + 640);
+  });
+
+  it("slides down a little to clear a small obstacle", () => {
+    const small = { left: 600, right: 1000, top: 400, bottom: 560 };
+    const spot = followUpSpot({ parentReserve, anchorTop: 526, siblingBoxes: [], size, occupied: [parentReserve, small] });
+    expect(spot).toEqual({ cx: 840, top: 560 + GAP });
+  });
+});
+
+describe("composerSpot", () => {
+  const size = { width: 560, height: 178 };
+
+  it("uses the preferred spot when it is free", () => {
+    expect(composerSpot({ preferred: { cx: 800, top: 200 }, size, occupied: [] })).toEqual({ cx: 800, top: 200 });
+  });
+
+  it("moves off a thread that covers the preferred spot", () => {
+    const busy = { left: 600, right: 1000, top: 0, bottom: 900 };
+    const spot = composerSpot({ preferred: { cx: 800, top: 200 }, size, occupied: [busy] });
+    expect(spot.cx - 280).toBeGreaterThanOrEqual(1000 + GAP);
+    expect(spot.top).toBe(200);
+  });
+});
+
+describe("nextRootSpot", () => {
+  it("starts at the top left of an empty canvas", () => {
+    expect(nextRootSpot([], 560)).toEqual({ cx: 320, top: 40 });
+  });
+
+  it("goes to the right of everything, level with the top", () => {
+    expect(nextRootSpot([{ left: -80, right: 480, top: 40, bottom: 700 }], 560)).toEqual({ cx: 480 + 96 + 280, top: 40 });
+  });
+});

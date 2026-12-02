@@ -74,8 +74,9 @@ export type CardData = {
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
   branchOrigin?: { label: string };
-  expandAllToken?: number;
-  expandAllOpen?: boolean;
+  /** Controlled fold state; the canvas keeps it so it survives remounts. */
+  expanded?: boolean;
+  onExpandedChange?: (open: boolean) => void;
   compact?: boolean;
   canvasTone?: CanvasToneId;
 };
@@ -389,6 +390,12 @@ function toolGroupIcon(toolName?: string | null): LucideIcon {
 
 /** Source handle id for one tool row inside a tool-group card. Follow-ups
  *  from a sub-tool draw their edge from this handle. */
+/** Follow-ups leave a card from its right side and enter the next thread from the left. */
+export const FOLLOW_UP_SOURCE_HANDLE = "follow-up-out";
+export const FOLLOW_UP_TARGET_HANDLE = "follow-up-in";
+/** Both ends sit on the header row, so a follow-up level with its card gets a straight line. */
+export const FOLLOW_UP_HANDLE_TOP = 22;
+
 export function toolHandleId(toolId: string): string {
   return `tool:${toolId}`;
 }
@@ -587,7 +594,9 @@ function ToolGroupCard(props: {
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
   const { tn, pulse, footer, writeNote, hideResult, reverted, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
-  const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
+  const [localDetailsOpen, setLocalDetailsOpen] = useState(false); // fold level 1
+  const detailsOpen = data.expanded ?? localDetailsOpen;
+  const setDetailsOpen = (open: boolean) => (data.onExpandedChange ? data.onExpandedChange(open) : setLocalDetailsOpen(open));
   const [answerDraft, setAnswerDraft] = useState("");
   const [answerSubmitting, setAnswerSubmitting] = useState(false);
   const answerPendingRef = useRef(false);
@@ -638,11 +647,6 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           dimmed && "opacity-60",
           dimmed && !selected && "!border-line",
         );
-
-  useEffect(() => {
-    if (!foldable || !data.expandAllToken || data.expandAllOpen === undefined) return;
-    setDetailsOpen(data.expandAllOpen);
-  }, [data.expandAllOpen, data.expandAllToken, foldable]);
 
   useEffect(() => {
     if (tn.kind !== "working") {
@@ -782,6 +786,20 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         type="source"
         position={Position.Bottom}
         style={groupSourceHandleStyle}
+        className="!h-1 !w-1 !border-0 !bg-transparent"
+      />
+      <Handle
+        type="target"
+        id={FOLLOW_UP_TARGET_HANDLE}
+        position={Position.Left}
+        style={{ top: FOLLOW_UP_HANDLE_TOP }}
+        className="!h-1 !w-1 !border-0 !bg-transparent"
+      />
+      <Handle
+        type="source"
+        id={FOLLOW_UP_SOURCE_HANDLE}
+        position={Position.Right}
+        style={tn.kind === "tool_group" ? { top: FOLLOW_UP_HANDLE_TOP, left: 320, right: "auto" } : { top: FOLLOW_UP_HANDLE_TOP }}
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
 

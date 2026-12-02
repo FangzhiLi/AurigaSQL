@@ -14,6 +14,7 @@ import {
   type Edge,
   type NodeChange,
   type NodeMouseHandler,
+  type OnNodeDrag,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
@@ -36,22 +37,38 @@ import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
-import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
+import { FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
+import { FollowUpEdge } from "./FollowUpEdge";
 import type { BranchTarget } from "./CanvasComposer";
 import type { CanvasToneId } from "../../lib/canvasTones";
 import { conversationWorkId } from "../../lib/conversationHistory";
-import { resolveCanvasRowY } from "../../lib/canvasLayout";
+import {
+  composerSpot,
+  followUpSpot,
+  layoutCanvas,
+  nextRootSpot,
+  type CanvasBox,
+  type CanvasLayoutResult,
+  type LayoutObstacle,
+  type LayoutThread,
+  type ThreadAnchor,
+} from "../../lib/canvasLayout";
+import {
+  followUpSpawnKey,
+  loadCanvasLayout,
+  peekPendingSpawn,
+  registerPendingSpawn,
+  rootSpawnKey,
+  saveCanvasLayout,
+  type StoredCanvasLayout,
+} from "../../lib/canvasLayoutStore";
 import { panToReveal, visibleCanvasRect } from "../../lib/canvasCamera";
 import { dataSourceGroupLabel } from "../../lib/dataSourceGroups";
 import { nodesMissingHandles } from "../../lib/nodesMissingHandles";
 
-const COLUMN_W = 384;
 const GAP_Y = 50;
-const BRANCH_MIN_X_OFFSET = 500;
-const BRANCH_X_PADDING = 180;
 const BRANCH_GAP_Y = 36;
-const BRANCH_SIBLING_Y = 132;
 const MINI_RAIL_W = 56;
 const LEFT_PANEL_BASE_X = 96;
 const DEFAULT_LEFT_PANEL_W = 520;
@@ -69,6 +86,10 @@ const TOOL_GROUP_BUTTON_W = 320;
 const TOOL_GROUP_CARD_W = 704;
 const TOOL_GROUP_ITEM_H = 44;
 const TOOL_GROUP_ITEM_GAP = 8;
+// Room kept for a new thread next to others: as wide as an answer card.
+const NEW_THREAD_W = ANSWER_CARD_W;
+const EMPTY_LAYOUT: StoredCanvasLayout = { anchors: {}, expanded: [] };
+const EMPTY_LAYOUT_RESULT: CanvasLayoutResult = { cards: {}, threads: {}, obstacles: {} };
 const THREAD_FOCUS = { padding: 0.3, maxZoom: 1, upperBias: 0 };
 // Fit shows everything; it never zooms past 100%, so a lone composer stays its normal size.
 const FIT_ALL = { padding: 0.2, maxZoom: 1, upperBias: 0 };
@@ -100,6 +121,8 @@ const nodeTypes = {
   card: ThreadNodeCard,
   floatingDraft: FloatingDraftNode,
 };
+
+const edgeTypes = { followUp: FollowUpEdge };
 
 function canvasWorkKey(conversationsById: Map<string, Conversation>, conv: Conversation) {
   return conversationWorkId([...conversationsById.values()], conv);
@@ -207,10 +230,6 @@ function buildThreadGroups(nodes: CardContent[]): ThreadGroup[] {
     groups.push({ nodes: run });
   }
   return groups;
-}
-
-function isCardNode(node: CanvasNode): node is CardNode {
-  return node.type === "card";
 }
 
 function opensInspector(tn: CardContent) {
@@ -416,7 +435,10 @@ function CanvasInner(props: {
   const nodesRef = useRef<CanvasNode[]>([]);
   const [revertError, setRevertError] = useState<string | null>(null);
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
-  const manualCardPositionIdsRef = useRef<Set<string>>(new Set());
+  // The last layout, as laid out (after push-downs): placement reads it.
+  const layoutResultRef = useRef<CanvasLayoutResult>(EMPTY_LAYOUT_RESULT);
+  // While a card is dragged, its thread and follow-ups move with it.
+  const dragRef = useRef<{ draggedId: string; threadId: string; cardIds: Set<string>; start: { x: number; y: number }; dx: number; dy: number } | null>(null);
   const rf = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const { zoom } = useViewport();
@@ -425,13 +447,11 @@ function CanvasInner(props: {
   const [leftPanelWidth, setLeftPanelWidth] = useState(DEFAULT_LEFT_PANEL_W);
   const [leftPanelHeight, setLeftPanelHeight] = useState(DEFAULT_LEFT_PANEL_H);
   const [resizeEdge, setResizeEdge] = useState<ResizeEdge>(null);
-  const [pendingFloatingSpawn, setPendingFloatingSpawn] = useState<{ x: number; y: number } | null>(null);
-  const [floatingThreadPositions, setFloatingThreadPositions] = useState<Record<string, { x: number; y: number }>>({});
   const [floatingDrafts, setFloatingDrafts] = useState<Array<{ id: string; x: number; y: number; initialText?: string; initialTextToken?: number }>>([]);
   const [branchDrafts, setBranchDrafts] = useState<BranchDraft[]>([]);
+  const branchDraftsRef = useRef<BranchDraft[]>([]);
+  branchDraftsRef.current = branchDrafts;
   const [selectedBranchDraftId, setSelectedBranchDraftId] = useState<string | null>(null);
-  const [allCardsExpanded, setAllCardsExpanded] = useState(false);
-  const [expandAllToken, setExpandAllToken] = useState(0);
   const [inspectedTool, setInspectedTool] = useState<{ parentId: string; tool: ThreadNode } | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [canvasHint, setCanvasHint] = useState<string | null>(null);
@@ -462,8 +482,6 @@ function CanvasInner(props: {
     const nodes = [...base, ...(tail ? [tail] : [])];
     return nodes.filter((node) => !isRedundantFinalTextNode(node, nodes));
   }, []);
-
-  const columnIndex = useCallback((_conv: Conversation, fallback: number) => fallback, []);
 
   const [focusThreadId, setFocusThreadId] = useState<string | null>(props.activeId);
   useEffect(() => {
@@ -500,6 +518,29 @@ function CanvasInner(props: {
   }, [allConversationById, focusedConversation, props.conversations]);
 
   const ordered = useMemo(() => [...visibleConversations].reverse(), [visibleConversations]);
+
+  // Stored thread positions and expanded cards for this canvas work.
+  const layoutKey = focusedConversation ? canvasWorkKey(allConversationById, focusedConversation) : null;
+  const [layout, setLayout] = useState<StoredCanvasLayout & { key: string | null }>(() => ({
+    key: layoutKey,
+    ...(layoutKey ? loadCanvasLayout(layoutKey) : EMPTY_LAYOUT),
+  }));
+  useEffect(() => {
+    if (layout.key === layoutKey) return;
+    setLayout({ key: layoutKey, ...(layoutKey ? loadCanvasLayout(layoutKey) : EMPTY_LAYOUT) });
+  }, [layout.key, layoutKey]);
+  const anchors = layout.key === layoutKey ? layout.anchors : EMPTY_LAYOUT.anchors;
+  const expandedCards = useMemo(
+    () => new Set(layout.key === layoutKey ? layout.expanded : []),
+    [layout.expanded, layout.key, layoutKey],
+  );
+  useEffect(() => {
+    if (!layout.key) return;
+    // Forget threads that no longer exist anywhere (deleted), not ones merely hidden.
+    const known = new Set(props.conversations.map((conv) => conv.id));
+    const kept = Object.fromEntries(Object.entries(layout.anchors).filter(([id]) => known.has(id)));
+    saveCanvasLayout(layout.key, { anchors: kept, expanded: layout.expanded });
+  }, [layout, props.conversations]);
 
   const activeConv = useMemo(
     () => visibleConversations.find((c) => c.id === focusThreadId) ?? visibleConversations[0] ?? null,
@@ -555,25 +596,6 @@ function CanvasInner(props: {
   }, [selectedNode]);
 
   const zoomPercent = Math.round(zoom * 100);
-
-  useEffect(() => {
-    if (!pendingFloatingSpawn) return;
-    const floating = visibleConversations.find(
-      (conv) =>
-        conv.id === props.activeId &&
-        conv.mode === "workspace" &&
-        conv.parentThreadId === null &&
-        conv.parentNodeId === null &&
-        !(conv.id in floatingThreadPositions),
-    );
-    if (!floating) return;
-
-    setFloatingThreadPositions((current) => ({
-      ...current,
-      [floating.id]: pendingFloatingSpawn,
-    }));
-    setPendingFloatingSpawn(null);
-  }, [floatingThreadPositions, pendingFloatingSpawn, props.activeId, visibleConversations]);
 
   const isDataPanelOpen = leftPanel === "data";
   const effectiveLeftPanelWidth = props.embedded ? Math.min(leftPanelWidth, 400) : leftPanelWidth;
@@ -669,37 +691,35 @@ function CanvasInner(props: {
     };
   }, [leftPanelLeft, leftPanelWidth, resizeEdge]);
 
+  // Everything a new question box must stay clear of: threads (with room for
+  // their tool groups to expand) and other open question boxes.
+  function occupiedBoxes(): CanvasBox[] {
+    const result = layoutResultRef.current;
+    return [...Object.values(result.threads).map((thread) => thread.reserve), ...Object.values(result.obstacles)];
+  }
+
   function getFloatingDraftPosition() {
     const viewport = rf.getViewport();
-    const sidebarSpace = leftChromeWidth;
-    const hostRect = canvasHostRef.current?.getBoundingClientRect();
-    const viewportWidth = hostRect?.width ?? window.innerWidth;
-    const viewportHeight = hostRect?.height ?? window.innerHeight;
-    const chromePaddingX = props.embedded ? 88 : 120;
-    const chromePaddingY = props.embedded ? 88 : 120;
-    const visibleWidth = Math.max(420, viewportWidth - sidebarSpace - rightChromeWidth - chromePaddingX);
-    const visibleHeight = Math.max(320, viewportHeight - chromePaddingY);
-    const visibleLeftScreen = sidebarSpace + chromePaddingX / 2;
-    const visibleTopScreen = chromePaddingY / 2;
-    const cardWidth = FLOATING_DRAFT_W;
-    const cardHeight = FLOATING_DRAFT_H;
-    const centerX = (visibleLeftScreen + visibleWidth / 2 - viewport.x) / viewport.zoom - cardWidth / 2;
-    const upperCenterY = (visibleTopScreen + visibleHeight * 0.18 - viewport.y) / viewport.zoom - cardHeight / 2;
-    const occupied = floatingDrafts.length + Object.keys(floatingThreadPositions).length;
-    const cascadeOffset = Math.min(occupied, 4) * 18;
-    return {
-      x: centerX + cascadeOffset,
-      y: upperCenterY + cascadeOffset,
+    const visible = visibleRect();
+    const preferred = {
+      cx: (visible.x + visible.width / 2 - viewport.x) / viewport.zoom,
+      top: (visible.y + visible.height * 0.18 - viewport.y) / viewport.zoom - FLOATING_DRAFT_H / 2,
     };
+    const spot = composerSpot({
+      preferred,
+      size: { width: NEW_THREAD_W, height: FLOATING_DRAFT_H },
+      occupied: occupiedBoxes(),
+    });
+    return { x: spot.cx - FLOATING_DRAFT_W / 2, y: spot.top };
   }
 
   function addFloatingDraft() {
     stopFollowing();
     const pos = getFloatingDraftPosition();
-    setFloatingDrafts((current) => [
-      ...current,
-      { id: `draft-thread:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`, ...pos },
-    ]);
+    const id = `draft-thread:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    // The middle of the view may be full; the box then lands nearby, maybe off screen.
+    revealNodeIdRef.current = id;
+    setFloatingDrafts((current) => [...current, { id, ...pos }]);
   }
 
   useEffect(() => {
@@ -735,30 +755,35 @@ function CanvasInner(props: {
 
   const addBranchDraft = useCallback(
     (parentCanvasNodeId: string, target: BranchTarget, sourceHandle?: string) => {
-      const parentNode = nodesRef.current.find((node) => node.id === parentCanvasNodeId && node.type === "card") as CardNode | undefined;
-      if (!parentNode) return;
-      const parentWidth = cardWidth(parentNode.data.tn);
+      const result = layoutResultRef.current;
+      const parentThreadId = parentCanvasNodeId.split(":")[0];
+      const parentPlacement = result.threads[parentThreadId];
+      const anchorCard = result.cards[parentCanvasNodeId];
+      if (!parentPlacement || !anchorCard) return;
+      // Earlier follow-ups of the same card, so this one lines up under them.
+      const siblingBoxes = visibleConversations.flatMap((conv) => {
+        if (conv.parentThreadId !== parentThreadId || !conv.parentNodeId) return [];
+        const parent = allConversationById.get(parentThreadId);
+        if (!parent) return [];
+        const anchorId = canvasNodeIdForThreadNode(parentThreadId, buildThreadGroups(threadNodes(parent)), conv.parentNodeId);
+        const placement = result.threads[conv.id];
+        return anchorId === parentCanvasNodeId && placement ? [placement.box] : [];
+      });
+      const spot = followUpSpot({
+        parentReserve: parentPlacement.reserve,
+        anchorTop: anchorCard.y,
+        siblingBoxes,
+        size: { width: NEW_THREAD_W, height: BRANCH_DRAFT_H },
+        occupied: [
+          ...Object.values(result.threads).map((thread) => thread.reserve),
+          ...Object.entries(result.obstacles)
+            .filter(([id]) => !branchDraftsRef.current.some((draft) => draft.id === id && draft.parentCanvasNodeId === parentCanvasNodeId && draft.sourceHandle === sourceHandle))
+            .map(([, box]) => box),
+        ],
+      });
       const draftId = `branch-draft:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-      const x = parentNode.position.x + Math.max(BRANCH_MIN_X_OFFSET, parentWidth + BRANCH_X_PADDING);
-      // Start level with the card, then slide down past any card already on the
-      // right (earlier follow-ups of this card, or other threads) so the draft
-      // never lands on top of one.
-      const y = resolveCanvasRowY(
-        parentNode.position.y,
-        BRANCH_DRAFT_H,
-        BRANCH_GAP_Y,
-        x,
-        x + FLOATING_DRAFT_W,
-        nodesRef.current.flatMap((node) => {
-          if (node.type !== "card") return [];
-          return [{
-            top: node.position.y,
-            bottom: node.position.y + (nodeHeights[node.id] ?? estimateHeight(node.data.tn)),
-            left: node.position.x,
-            right: node.position.x + cardWidth(node.data.tn),
-          }];
-        }),
-      );
+      const x = spot.cx - FLOATING_DRAFT_W / 2;
+      const y = spot.top;
 
       setBranchDrafts((current) => [
         ...current.filter((draft) => !(draft.parentCanvasNodeId === parentCanvasNodeId && draft.sourceHandle === sourceHandle)),
@@ -769,7 +794,7 @@ function CanvasInner(props: {
       revealNodeIdRef.current = draftId;
       setNodes((current) => current.map((node) => ({ ...node, selected: node.id === draftId })));
     },
-    [nodeHeights, setNodes],
+    [allConversationById, setNodes, threadNodes, visibleConversations],
   );
 
   const emptyWorkspace = visibleConversations.length === 0;
@@ -789,153 +814,149 @@ function CanvasInner(props: {
     setFloatingDrafts([{ id: `draft-thread:initial:${Date.now()}`, ...pos }]);
   }, [emptyWorkspace, floatingDrafts.length]);
 
-  function toggleAllCardsExpanded() {
-    setAllCardsExpanded((current) => !current);
-    setExpandAllToken((current) => current + 1);
-  }
-
-  const branchCounts = useMemo(() => {
-    const out = new Map<string, number>();
-    visibleConversations.forEach((conv) => {
-      if (!conv.parentThreadId || !conv.parentNodeId) return;
-      const parent = allConversationById.get(conv.parentThreadId);
-      const key = parent
-        ? canvasNodeIdForThreadNode(conv.parentThreadId, buildThreadGroups(threadNodes(parent)), conv.parentNodeId)
-        : `${conv.parentThreadId}:${conv.parentNodeId}`;
-      out.set(key, (out.get(key) ?? 0) + 1);
-    });
-    return out;
-  }, [allConversationById, threadNodes, visibleConversations]);
-
   const conversationById = useMemo(
     () => new Map(visibleConversations.map((conv) => [conv.id, conv])),
     [visibleConversations],
   );
 
-  const childThreadsByAnchor = useMemo(() => {
-    const out = new Map<string, string[]>();
-    visibleConversations.forEach((conv) => {
-      if (!conv.parentThreadId || !conv.parentNodeId) return;
-      const parent = allConversationById.get(conv.parentThreadId);
-      const key = parent
-        ? canvasNodeIdForThreadNode(conv.parentThreadId, buildThreadGroups(threadNodes(parent)), conv.parentNodeId)
-        : `${conv.parentThreadId}:${conv.parentNodeId}`;
-      out.set(key, [...(out.get(key) ?? []), conv.id]);
-    });
-    return out;
-  }, [allConversationById, threadNodes, visibleConversations]);
+  // Foldable cards (tools, tool groups, thinking) currently on the canvas.
+  const foldableCardIds = useMemo(
+    () =>
+      ordered.flatMap((conv) =>
+        buildThreadGroups(threadNodes(conv)).flatMap((group) => {
+          const tn = groupCardContent(group.nodes);
+          return tn.kind === "tool" || tn.kind === "tool_group" || tn.kind === "thinking" ? [`${conv.id}:${tn.id}`] : [];
+        }),
+      ),
+    [ordered, threadNodes],
+  );
+  const allCardsExpanded = foldableCardIds.length > 0 && foldableCardIds.every((id) => expandedCards.has(id));
 
-  const collectFollowerCardIds = useCallback(
-    (canvasNodeId: string) => {
-      const [threadId, nodeId] = canvasNodeId.split(":");
-      const conv = conversationById.get(threadId);
-      if (!conv || !nodeId) return new Set<string>();
+  const setCardExpanded = useCallback(
+    (id: string, open: boolean) => {
+      setLayout((prev) => {
+        if (prev.key !== layoutKey) return prev;
+        const has = prev.expanded.includes(id);
+        if (has === open) return prev;
+        return { ...prev, expanded: open ? [...prev.expanded, id] : prev.expanded.filter((item) => item !== id) };
+      });
+    },
+    [layoutKey],
+  );
 
-      const thread = threadNodes(conv);
-      const startIndex = thread.findIndex((node) => canvasNodeIdForThreadNode(threadId, buildThreadGroups(thread), node.id) === canvasNodeId);
-      if (startIndex < 0) return new Set<string>();
+  function toggleAllCardsExpanded() {
+    const open = !allCardsExpanded;
+    setLayout((prev) =>
+      prev.key !== layoutKey
+        ? prev
+        : {
+            ...prev,
+            expanded: open
+              ? [...new Set([...prev.expanded, ...foldableCardIds])]
+              : prev.expanded.filter((id) => !foldableCardIds.includes(id)),
+          },
+    );
+  }
 
-      const ids = new Set<string>();
-
-      const collectThreadTree = (targetThreadId: string) => {
-        const targetConv = conversationById.get(targetThreadId);
-        if (!targetConv) return;
-        threadNodes(targetConv).forEach((node) => {
-          const id = canvasNodeIdForThreadNode(targetThreadId, buildThreadGroups(threadNodes(targetConv)), node.id);
-          ids.add(id);
-          (childThreadsByAnchor.get(id) ?? []).forEach(collectThreadTree);
+  /** A thread and every follow-up below it, at any depth. */
+  const threadWithDescendants = useCallback(
+    (threadId: string) => {
+      const ids = new Set([threadId]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        visibleConversations.forEach((conv) => {
+          if (conv.parentThreadId && ids.has(conv.parentThreadId) && !ids.has(conv.id)) {
+            ids.add(conv.id);
+            grew = true;
+          }
         });
-      };
-
-      thread.slice(startIndex + 1).forEach((node) => {
-        ids.add(canvasNodeIdForThreadNode(threadId, buildThreadGroups(thread), node.id));
-      });
-
-      thread.slice(startIndex).forEach((node) => {
-        const id = canvasNodeIdForThreadNode(threadId, buildThreadGroups(thread), node.id);
-        (childThreadsByAnchor.get(id) ?? []).forEach(collectThreadTree);
-      });
-
-      ids.delete(canvasNodeId);
+      }
       return ids;
     },
-    [childThreadsByAnchor, conversationById, threadNodes],
+    [visibleConversations],
   );
 
   const onNodesChange = useCallback(
     (changes: NodeChange<CanvasNode>[]) => {
       changes.forEach((change) => {
-        if (change.type !== "position" || !change.position || !change.dragging) return;
-        if (change.id.startsWith("draft-thread:") || change.id.startsWith("branch-draft:")) return;
-        const node = nodesRef.current.find((item) => item.id === change.id);
-        if (node && isCardNode(node)) {
-          manualCardPositionIdsRef.current.add(change.id);
+        if (change.type !== "position" || change.dragging || !change.position) return;
+        if (change.id.startsWith("draft-thread:")) {
+          setFloatingDrafts((currentDrafts) =>
+            currentDrafts.map((draft) => (draft.id === change.id ? { ...draft, x: change.position!.x, y: change.position!.y } : draft)),
+          );
+        }
+        if (change.id.startsWith("branch-draft:")) {
+          setBranchDrafts((currentDrafts) =>
+            currentDrafts.map((draft) => (draft.id === change.id ? { ...draft, x: change.position!.x, y: change.position!.y } : draft)),
+          );
         }
       });
 
       setNodes((current) => {
-        const explicitMoves = new Set(
-          changes.filter((change) => change.type === "position").map((change) => change.id),
-        );
-        const followerOffsets = new Map<string, { dx: number; dy: number }>();
-
-        changes.forEach((change) => {
-          if (change.type !== "position" || !change.position || !change.dragging) return;
-          if (change.id.startsWith("draft-thread:") || change.id.startsWith("branch-draft:")) return;
-          const dragged = current.find((node) => node.id === change.id);
-          if (!dragged || !isCardNode(dragged)) return;
-
-          const dx = change.position.x - dragged.position.x;
-          const dy = change.position.y - dragged.position.y;
-          if (dx === 0 && dy === 0) return;
-
-          collectFollowerCardIds(change.id).forEach((id) => {
-            if (explicitMoves.has(id)) return;
-            const prev = followerOffsets.get(id) ?? { dx: 0, dy: 0 };
-            followerOffsets.set(id, { dx: prev.dx + dx, dy: prev.dy + dy });
-          });
-        });
-
-        const shifted =
-          followerOffsets.size === 0
-            ? current
-            : current.map((node) => {
-                const offset = followerOffsets.get(node.id);
-                if (!offset) return node;
-                return {
-                  ...node,
-                  position: {
-                    x: node.position.x + offset.dx,
-                    y: node.position.y + offset.dy,
-                  },
-                };
-              });
-
-        changes.forEach((change) => {
-          if (change.type === "position" && change.dragging) return;
-          if (change.type === "position" && change.id.startsWith("draft-thread:") && change.position) {
-            setFloatingDrafts((currentDrafts) =>
-              currentDrafts.map((draft) =>
-                draft.id === change.id ? { ...draft, x: change.position!.x, y: change.position!.y } : draft,
-              ),
-            );
-          }
-          if (change.type === "position" && change.id.startsWith("branch-draft:") && change.position) {
-            setBranchDrafts((currentDrafts) =>
-              currentDrafts.map((draft) =>
-                draft.id === change.id ? { ...draft, x: change.position!.x, y: change.position!.y } : draft,
-              ),
-            );
-          }
-        });
-        return applyNodeChanges(
+        let next = applyNodeChanges(
           changes.filter((change) => change.type !== "remove"),
-          shifted,
+          current,
         );
+        const drag = dragRef.current;
+        const moved = drag
+          ? changes.find((change) => change.type === "position" && change.id === drag.draggedId && change.position)
+          : undefined;
+        if (drag && moved && moved.type === "position" && moved.position) {
+          drag.dx = moved.position.x - drag.start.x;
+          drag.dy = moved.position.y - drag.start.y;
+          const laidOut = layoutResultRef.current.cards;
+          next = next.map((node) => {
+            if (node.id === drag.draggedId || !drag.cardIds.has(node.id)) return node;
+            const base = laidOut[node.id];
+            return base ? { ...node, position: { x: base.x + drag.dx, y: base.y + drag.dy } } : node;
+          });
+        }
+        return next;
       });
     },
-    [collectFollowerCardIds, setNodes],
+    [setNodes],
   );
+
+  const onNodeDragStart: OnNodeDrag<CanvasNode> = (_, node) => {
+    if (node.type !== "card") return;
+    const threadId = node.id.split(":")[0];
+    const threads = threadWithDescendants(threadId);
+    const cardIds = new Set(
+      nodesRef.current.filter((item) => item.type === "card" && threads.has(item.id.split(":")[0])).map((item) => item.id),
+    );
+    const start = layoutResultRef.current.cards[node.id] ?? node.position;
+    dragRef.current = { draggedId: node.id, threadId, cardIds, start: { ...start }, dx: 0, dy: 0 };
+  };
+
+  // Dropping a card moves its whole thread there; follow-ups keep their offsets.
+  const onNodeDragStop: OnNodeDrag<CanvasNode> = (_, node) => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (!drag || node.id !== drag.draggedId) return;
+    const dx = node.position.x - drag.start.x;
+    const dy = node.position.y - drag.start.y;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    const result = layoutResultRef.current;
+    const placement = result.threads[drag.threadId];
+    if (!placement) return;
+    const conv = conversationById.get(drag.threadId);
+    const parentPlacement = conv?.parentThreadId ? result.threads[conv.parentThreadId] : undefined;
+    let next: ThreadAnchor = { cx: placement.cx + dx, top: placement.top + dy };
+    if (conv?.parentThreadId && conv.parentNodeId && parentPlacement) {
+      const parent = conversationById.get(conv.parentThreadId);
+      const anchorId = parent
+        ? canvasNodeIdForThreadNode(conv.parentThreadId, buildThreadGroups(threadNodes(parent)), conv.parentNodeId)
+        : null;
+      const anchorTop = (anchorId ? result.cards[anchorId]?.y : undefined) ?? parentPlacement.top;
+      next = { dx: placement.cx + dx - parentPlacement.cx, dy: placement.top + dy - anchorTop };
+    }
+    setLayout((prev) =>
+      prev.key !== layoutKey || !prev.anchors[drag.threadId]
+        ? prev
+        : { ...prev, anchors: { ...prev.anchors, [drag.threadId]: next } },
+    );
+  };
 
   const visibleRect = useCallback(() => {
     const host = canvasHostRef.current;
@@ -1022,21 +1043,86 @@ function CanvasInner(props: {
   useEffect(() => {
     setNodes((current) => {
       const byId = new Map(current.map((n) => [n.id, n]));
-      const out: CanvasNode[] = [];
 
+      // 1. Describe every thread as a block of measured cards.
+      type ThreadCards = { conv: Conversation; groups: ThreadGroup[]; parentCanvasNodeId: string | null };
+      const described: ThreadCards[] = [];
+      const layoutThreads: LayoutThread[] = [];
+      ordered.forEach((conv) => {
+        const groups = buildThreadGroups(threadNodes(conv));
+        if (groups.length === 0) return;
+        const parentConv = conv.parentThreadId ? conversationById.get(conv.parentThreadId) : undefined;
+        const parentCanvasNodeId =
+          parentConv && conv.parentNodeId
+            ? canvasNodeIdForThreadNode(parentConv.id, buildThreadGroups(threadNodes(parentConv)), conv.parentNodeId)
+            : null;
+        described.push({ conv, groups, parentCanvasNodeId });
+        layoutThreads.push({
+          id: conv.id,
+          parent: parentConv && parentCanvasNodeId ? { threadId: parentConv.id, cardId: parentCanvasNodeId } : undefined,
+          gap: parentCanvasNodeId ? BRANCH_GAP_Y : GAP_Y,
+          cards: groups.map((group) => {
+            const tn = groupCardContent(group.nodes);
+            const id = `${conv.id}:${tn.id}`;
+            const measuredWidth = byId.get(id)?.measured?.width;
+            const fallbackWidth = tn.kind === "tool_group" && !expandedCards.has(id) ? TOOL_GROUP_BUTTON_W : cardWidth(tn);
+            return {
+              id,
+              height: nodeHeights[id] ?? estimateHeight(tn),
+              width: measuredWidth ?? fallbackWidth,
+              alignWidth: cardAlignWidth(tn),
+              reserveWidth: Math.max(cardWidth(tn), measuredWidth ?? 0),
+            };
+          }),
+        });
+      });
+
+      // 2. Open question boxes take part too, so threads and boxes never overlap.
+      const obstacles: LayoutObstacle[] = [...floatingDrafts, ...branchDrafts].map((draft) => {
+        const measured = byId.get(draft.id)?.measured;
+        const fallbackHeight = draft.id.startsWith("branch-draft:") ? BRANCH_DRAFT_H : FLOATING_DRAFT_H;
+        return {
+          id: draft.id,
+          box: {
+            left: draft.x,
+            top: draft.y,
+            right: draft.x + (measured?.width ?? FLOATING_DRAFT_W),
+            bottom: draft.y + (measured?.height ?? fallbackHeight),
+          },
+        };
+      });
+
+      const result = layoutCanvas({ threads: layoutThreads, anchors, obstacles });
+      layoutResultRef.current = result;
+
+      // A drag in progress moves the dragged thread and its follow-ups.
+      const drag = dragRef.current;
+      const dragged = (id: string, position: { x: number; y: number }) =>
+        drag && drag.cardIds.has(id) ? { x: position.x + drag.dx, y: position.y + drag.dy } : position;
+      const draftPosition = (draft: { id: string; x: number; y: number }) => {
+        const box = result.obstacles[draft.id];
+        return box ? { x: box.left, y: box.top } : { x: draft.x, y: draft.y };
+      };
+
+      const out: CanvasNode[] = [];
       floatingDrafts.forEach((draft) => {
         out.push({
           id: draft.id,
           type: "floatingDraft",
-          position: { x: draft.x, y: draft.y },
+          position: draftPosition(draft),
           data: {
             onOpenLlmConfig: props.onOpenLlmConfig,
             initialText: draft.initialText,
             initialTextToken: draft.initialTextToken,
             onSubmit: async (text: string, toneId: CanvasToneId) => {
+              // Where the box is now becomes where the thread starts, even if the canvas remounts.
+              const shown = layoutResultRef.current.obstacles[draft.id];
+              registerPendingSpawn(rootSpawnKey(text), {
+                cx: (shown?.left ?? draft.x) + FLOATING_DRAFT_W / 2,
+                top: shown?.top ?? draft.y,
+              });
               const started = await startCanvasQuestion(text, null, toneId);
               if (!started) return false;
-              setPendingFloatingSpawn({ x: draft.x, y: draft.y });
               setFloatingDrafts((currentDrafts) => currentDrafts.filter((item) => item.id !== draft.id));
             },
           },
@@ -1049,12 +1135,17 @@ function CanvasInner(props: {
         out.push({
           id: draft.id,
           type: "floatingDraft",
-          position: { x: draft.x, y: draft.y },
+          position: draftPosition(draft),
           data: {
             title: "Follow-up question",
             placeholder: draft.sourceHandle ? "Ask a follow-up from this tool..." : "Ask a follow-up from this card...",
             onOpenLlmConfig: props.onOpenLlmConfig,
             onSubmit: async (text: string, toneId: CanvasToneId) => {
+              const shown = layoutResultRef.current.obstacles[draft.id];
+              registerPendingSpawn(followUpSpawnKey(draft.target.parentThreadId, draft.target.parentNodeId), {
+                cx: (shown?.left ?? draft.x) + FLOATING_DRAFT_W / 2,
+                top: shown?.top ?? draft.y,
+              });
               const started = await startCanvasQuestion(text, draft.target, toneId);
               if (!started) return false;
               setBranchDrafts((currentDrafts) => currentDrafts.filter((item) => item.id !== draft.id));
@@ -1066,51 +1157,16 @@ function CanvasInner(props: {
         });
       });
 
-      ordered.forEach((conv, ci) => {
-        const groups = buildThreadGroups(threadNodes(conv));
-        if (groups.length === 0) return;
-
+      described.forEach(({ conv, groups, parentCanvasNodeId }) => {
+        if (!result.threads[conv.id]) return; // not placed yet; gets an anchor on the next pass
         const parentForCanvasNode = conv.parentThreadId ? allConversationById.get(conv.parentThreadId) : null;
-        const parentCanvasNodeId =
-          conv.parentThreadId && conv.parentNodeId && parentForCanvasNode
-            ? canvasNodeIdForThreadNode(conv.parentThreadId, buildThreadGroups(threadNodes(parentForCanvasNode)), conv.parentNodeId)
-            : conv.parentThreadId && conv.parentNodeId
-              ? `${conv.parentThreadId}:${conv.parentNodeId}`
-              : null;
-        const parentCandidate = parentCanvasNodeId ? byId.get(parentCanvasNodeId) : null;
-        const parentNode = parentCandidate?.type === "card" ? parentCandidate as CardNode : null;
         const parentAnchorNode =
           parentForCanvasNode && conv.parentNodeId
             ? threadNodes(parentForCanvasNode).find((node) => node.id === conv.parentNodeId) ?? null
             : null;
         const branchOrigin = parentAnchorNode ? { label: cardLabel(parentAnchorNode) } : null;
-        const siblingCount = parentCanvasNodeId ? branchCounts.get(parentCanvasNodeId) ?? 1 : 0;
-        const branchIndex =
-          parentCanvasNodeId && siblingCount > 0
-            ? ordered
-                .filter((c) => {
-                  if (!c.parentThreadId || !c.parentNodeId || c.parentThreadId !== conv.parentThreadId) return false;
-                  const parent = allConversationById.get(c.parentThreadId);
-                  if (!parent) return false;
-                  return canvasNodeIdForThreadNode(c.parentThreadId, buildThreadGroups(threadNodes(parent)), c.parentNodeId) === parentCanvasNodeId;
-                })
-                .findIndex((c) => c.id === conv.id)
-            : -1;
-        const floatingPosition =
-          !parentCanvasNodeId ? floatingThreadPositions[conv.id] : undefined;
-        const branchOffsetX = parentNode
-          ? Math.max(BRANCH_MIN_X_OFFSET, cardWidth(parentNode.data.tn) + BRANCH_X_PADDING)
-          : COLUMN_W;
-        const baseY = parentNode
-          ? parentNode.position.y + Math.max(0, branchIndex) * BRANCH_SIBLING_Y
-          : floatingPosition?.y ?? 40;
-        const baseX = parentNode
-          ? parentNode.position.x + branchOffsetX
-          : floatingPosition?.x ?? columnIndex(conv, ci) * COLUMN_W + 40;
-        const rowGapY = parentNode ? BRANCH_GAP_Y : GAP_Y;
-        let threadCenterX = baseX + CARD_W / 2;
 
-        let cursorY = baseY;
+        const rowGapY = parentCanvasNodeId ? BRANCH_GAP_Y : GAP_Y;
         let questionsSeen = 0;
         const roundTexts = buildRounds(conv).map((round) => round.finalText);
         groups.forEach((group, gi) => {
@@ -1119,45 +1175,9 @@ function CanvasInner(props: {
           if (tn.kind === "question") questionsSeen += 1;
           const turn = Math.max(0, questionsSeen - 1);
           const id = `${conv.id}:${tn.id}`;
-          const rowHeight = nodeHeights[id] ?? estimateHeight(tn);
-          const rowX = cardPositionForCenter(tn, threadCenterX);
-          const rowY = resolveCanvasRowY(
-            cursorY,
-            rowHeight,
-            rowGapY,
-            rowX,
-            rowX + cardWidth(tn),
-            out.flatMap((node) => {
-              // A follow-up draft being written is an obstacle too, so a thread
-              // that gets re-laid out (e.g. after a tool group expands) never
-              // lands on top of it.
-              if (node.type === "floatingDraft" && node.id.startsWith("branch-draft:")) {
-                return [{
-                  top: node.position.y,
-                  bottom: node.position.y + (nodeHeights[node.id] ?? BRANCH_DRAFT_H),
-                  left: node.position.x,
-                  right: node.position.x + FLOATING_DRAFT_W,
-                }];
-              }
-              if (node.type !== "card") return [];
-              const blockerTop = node.position.y;
-              return [{
-                top: blockerTop,
-                bottom: blockerTop + (nodeHeights[node.id] ?? estimateHeight(node.data.tn)),
-                left: node.position.x,
-                right: node.position.x + cardWidth(node.data.tn),
-              }];
-            }),
-          );
-
           const existing = byId.get(id);
           const isLast = lastGroup;
-          const computedPosition = {
-            x: cardPositionForCenter(tn, threadCenterX),
-            y: rowY,
-          };
-          const manuallyPositioned = manualCardPositionIdsRef.current.has(id);
-          const position = manuallyPositioned && existing ? existing.position : computedPosition;
+          const position = dragged(id, result.cards[id] ?? { x: 0, y: 0 });
           const node: CardNode = {
             id,
             type: "card",
@@ -1240,39 +1260,108 @@ function CanvasInner(props: {
                       setNodes((current) => current.map((item) => ({ ...item, selected: item.id === id })));
                     }
                   : undefined,
-              expandAllToken,
-              expandAllOpen: allCardsExpanded,
+              expanded: expandedCards.has(id),
+              onExpandedChange: (open) => setCardExpanded(id, open),
             } satisfies CardData,
           };
           out.push(node);
-          threadCenterX = position.x + cardAlignWidth(tn) / 2;
-          cursorY = position.y + rowHeight + rowGapY;
         });
       });
 
       return out;
     });
   }, [
-    branchCounts,
+    anchors,
     branchDrafts,
     addBranchDraft,
-    columnIndex,
+    conversationById,
+    expandedCards,
     floatingDrafts,
-    floatingThreadPositions,
     nodeHeights,
     onCardHeightChange,
     ordered,
-    allCardsExpanded,
-    expandAllToken,
     hasStartableDataSource,
     props.embedded,
     selectedBranchDraftId,
+    setCardExpanded,
     setNodes,
     showConnectDataHint,
     startCanvasQuestion,
     threadNodes,
     visibleConversations,
   ]);
+
+  // Give every thread without a stored position one: where its question box
+  // was submitted if we know that, else a free spot (older canvases, or a
+  // thread started elsewhere). Threads go in tree order (a root, its
+  // follow-ups, then the next root), and the pass stops at the first one that
+  // cannot be placed yet: a follow-up waits until its parent is laid out at
+  // measured height, and later roots wait so they land right of it.
+  const unanchoredIds = ordered
+    .filter((conv) => !anchors[conv.id] && threadNodes(conv).length > 0)
+    .map((conv) => conv.id)
+    .join("|");
+  const treeOrder = useMemo(() => {
+    const visible = new Set(ordered.map((conv) => conv.id));
+    const out: Conversation[] = [];
+    const visit = (conv: Conversation) => {
+      out.push(conv);
+      ordered.filter((child) => child.parentThreadId === conv.id).forEach(visit);
+    };
+    ordered.filter((conv) => !conv.parentThreadId || !visible.has(conv.parentThreadId)).forEach(visit);
+    return out;
+  }, [ordered]);
+  useEffect(() => {
+    if (!layoutKey || layout.key !== layoutKey || !unanchoredIds) return;
+    const result = layoutResultRef.current;
+    const occupied: CanvasBox[] = [
+      ...Object.values(result.threads).map((thread) => thread.reserve),
+      ...Object.values(result.obstacles),
+    ];
+    const reserveAt = (cx: number, top: number) =>
+      occupied.push({ left: cx - NEW_THREAD_W / 2, right: cx + NEW_THREAD_W / 2, top, bottom: top + FLOATING_DRAFT_H });
+    const additions: Record<string, ThreadAnchor> = {};
+    for (const conv of treeOrder) {
+      const groups = buildThreadGroups(threadNodes(conv));
+      if (anchors[conv.id] || groups.length === 0) continue;
+      const parent = conv.parentThreadId ? conversationById.get(conv.parentThreadId) : undefined;
+      if (parent && conv.parentNodeId) {
+        const parentPlacement = result.threads[parent.id];
+        const parentGroups = buildThreadGroups(threadNodes(parent));
+        const parentMeasured = parentGroups.every((group) => nodeHeights[`${parent.id}:${groupCardContent(group.nodes).id}`] !== undefined);
+        if (!parentPlacement || !parentMeasured) break;
+        const anchorId = canvasNodeIdForThreadNode(parent.id, parentGroups, conv.parentNodeId);
+        const anchorTop = result.cards[anchorId]?.y ?? parentPlacement.top;
+        const siblingBoxes = visibleConversations.flatMap((other) => {
+          if (other.id === conv.id || other.parentThreadId !== parent.id || !other.parentNodeId) return [];
+          const placement = result.threads[other.id];
+          return placement && canvasNodeIdForThreadNode(parent.id, parentGroups, other.parentNodeId) === anchorId ? [placement.box] : [];
+        });
+        const spot =
+          peekPendingSpawn(followUpSpawnKey(parent.id, conv.parentNodeId)) ??
+          followUpSpot({
+            parentReserve: parentPlacement.reserve,
+            anchorTop,
+            siblingBoxes,
+            size: { width: NEW_THREAD_W, height: FLOATING_DRAFT_H },
+            occupied,
+          });
+        additions[conv.id] = { dx: spot.cx - parentPlacement.cx, dy: spot.top - anchorTop };
+        reserveAt(spot.cx, spot.top);
+        continue;
+      }
+      const spot = peekPendingSpawn(rootSpawnKey(conv.title)) ?? nextRootSpot(occupied, NEW_THREAD_W);
+      additions[conv.id] = { cx: spot.cx, top: spot.top };
+      reserveAt(spot.cx, spot.top);
+    }
+    if (Object.keys(additions).length === 0) return;
+    // Functional and idempotent: a repeated run never replaces a stored anchor.
+    setLayout((prev) => {
+      if (prev.key !== layoutKey) return prev;
+      const missing = Object.entries(additions).filter(([id]) => !prev.anchors[id]);
+      return missing.length === 0 ? prev : { ...prev, anchors: { ...prev.anchors, ...Object.fromEntries(missing) } };
+    });
+  }, [anchors, conversationById, layout.key, layoutKey, nodeHeights, nodes, threadNodes, treeOrder, unanchoredIds, visibleConversations]);
 
   const edges = useMemo<Edge[]>(() => {
     const es: Edge[] = [];
@@ -1293,8 +1382,10 @@ function CanvasInner(props: {
         es.push({
           id: `e:branch:${conv.parentThreadId}:${conv.parentNodeId}:${conv.id}:${targetNode.id}`,
           source: sourceId,
-          sourceHandle: parentGroups ? subToolSourceHandle(parentGroups, conv.parentNodeId) : undefined,
+          sourceHandle: (parentGroups ? subToolSourceHandle(parentGroups, conv.parentNodeId) : undefined) ?? FOLLOW_UP_SOURCE_HANDLE,
           target: `${conv.id}:${targetNode.id}`,
+          targetHandle: FOLLOW_UP_TARGET_HANDLE,
+          type: "followUp",
           style: solid,
         });
       }
@@ -1315,8 +1406,10 @@ function CanvasInner(props: {
       es.push({
         id: `e:draft:${draft.parentCanvasNodeId}:${draft.id}`,
         source: draft.parentCanvasNodeId,
-        sourceHandle: draft.sourceHandle,
+        sourceHandle: draft.sourceHandle ?? FOLLOW_UP_SOURCE_HANDLE,
         target: draft.id,
+        targetHandle: FOLLOW_UP_TARGET_HANDLE,
+        type: "followUp",
         style: solid,
       });
     });
@@ -1329,6 +1422,7 @@ function CanvasInner(props: {
   const entryKey = focusedConversation ? canvasWorkKey(allConversationById, focusedConversation) : "empty";
   const contentReady =
     nodes.length > 0 &&
+    !unanchoredIds &&
     nodes.every(
       (node) =>
         Boolean(node.measured?.width && node.measured?.height) &&
@@ -1397,19 +1491,20 @@ function CanvasInner(props: {
     return () => cancelAnimationFrame(frame);
   }, [leftChromeWidth, revealNodes, rightChromeWidth, selectedNodeId]);
 
-  // Reveal a follow-up draft the user just opened, if it landed off screen.
+  // Reveal a question box the user just opened, if it landed off screen.
   useEffect(() => {
     const id = revealNodeIdRef.current;
     if (!id) return;
     if (!nodes.some((node) => node.id === id)) {
-      if (!branchDrafts.some((draft) => draft.id === id)) revealNodeIdRef.current = null;
+      const pending = branchDrafts.some((draft) => draft.id === id) || floatingDrafts.some((draft) => draft.id === id);
+      if (!pending) revealNodeIdRef.current = null;
       return;
     }
     const frame = requestAnimationFrame(() => {
       if (revealNodeIdRef.current === id && revealNodes([id])) revealNodeIdRef.current = null;
     });
     return () => cancelAnimationFrame(frame);
-  }, [branchDrafts, nodes, revealNodes]);
+  }, [branchDrafts, floatingDrafts, nodes, revealNodes]);
 
   const onNodeClick: NodeMouseHandler<CanvasNode> = (_, node) => {
     if (node.type !== "card") return;
@@ -1665,9 +1760,12 @@ function CanvasInner(props: {
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               onNodesChange={onNodesChange}
               onNodeClick={onNodeClick}
               onNodeDoubleClick={onNodeDoubleClick}
+              onNodeDragStart={onNodeDragStart}
+              onNodeDragStop={onNodeDragStop}
               // A user pan or zoom carries an input event; our own camera moves do not.
               onMoveStart={(event) => {
                 if (!event) return;
