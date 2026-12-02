@@ -94,7 +94,7 @@ export function RevertConfirmCard({
 
   return (
     <BubblePop popping={pop.phase === "popping"}>
-      <ConfirmShell variant={variant} title={title} status="Revert · paused until you answer" icon={<Undo className="h-4 w-4" />}>
+      <ConfirmShell variant={variant} title={title} icon={<Undo className="h-4 w-4" />}>
         {cascade && (
           <p className="mb-2 text-muted">Later changes touched the same rows, so they are reverted too, newest first.</p>
         )}

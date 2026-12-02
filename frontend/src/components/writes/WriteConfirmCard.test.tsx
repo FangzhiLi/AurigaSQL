@@ -30,7 +30,7 @@ describe("WriteConfirmCard", () => {
   it("asks a question, shows the rows as before → after and names the action on the primary button", () => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} />);
     expect(text(html)).toContain("Update 2 rows in orders?");
-    expect(text(html)).toContain("Write Data · paused until you answer");
+    expect(html).not.toContain("paused until you answer");
     expect(text(html)).toContain("id status 1042 pending → cancelled 1043 pending → cancelled");
     expect(html).toContain("<s class=\"rounded bg-danger-soft px-1 text-danger\">pending</s>");
     expect(text(html)).toContain("Nothing changes until you confirm");
@@ -102,7 +102,7 @@ describe("RevertConfirmCard", () => {
   it("ok: asks to revert and puts Revert last", () => {
     const html = renderToStaticMarkup(<RevertConfirmCard variant="chat" plan={plan({})} onAnswer={noop} onDismiss={noop} />);
     expect(text(html)).toContain("Revert 2 rows in orders?");
-    expect(text(html)).toContain("Revert · paused until you answer");
+    expect(html).not.toContain("paused until you answer");
     expect(text(html)).toContain("id status 1042 cancelled → pending");
     expect(html.indexOf(">Cancel<")).toBeLessThan(html.indexOf(">Revert<"));
   });

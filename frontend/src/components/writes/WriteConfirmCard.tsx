@@ -82,7 +82,6 @@ export function WriteConfirmCard({
       <ConfirmShell
         variant={variant}
         title={writeQuestion(write.kind, write.rowCount, write.table)}
-        status="Write Data · paused until you answer"
       >
         <RowDiffTable table={diffTable(write.kind, write.rows, write.pk)} />
         <CardError message={error} />
