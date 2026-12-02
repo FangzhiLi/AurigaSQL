@@ -12,10 +12,13 @@ export function visibleCanvasRect(
 ): CanvasRect {
   const paddingX = embedded ? 88 : 120;
   const paddingY = embedded ? 88 : 120;
+  // The tool rail floats on the left edge (to x≈76, or ≈56 embedded); keep content clear of it.
+  const railInset = embedded ? 64 : 96;
+  const x = Math.max(railInset, chrome.left + paddingX / 2);
   return {
-    x: chrome.left + paddingX / 2,
+    x,
     y: paddingY / 2,
-    width: Math.max(360, host.width - chrome.left - chrome.right - paddingX),
+    width: Math.max(360, host.width - x - chrome.right - paddingX / 2),
     height: Math.max(260, host.height - paddingY),
   };
 }

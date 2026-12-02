@@ -319,12 +319,23 @@ function firstFreeTop(top: number, size: { width: number; height: number }, cx: 
 export const FOLLOW_UP_GAP_X = 80;
 export const FOLLOW_UP_MAX_SLIDE = 240;
 
+/** Whether a horizontal band of the canvas is free of every occupied box. */
+function bandIsClear(left: number, right: number, top: number, bottom: number, occupied: CanvasBox[]) {
+  return occupied.every(
+    (box) => !isFiniteBlocker(box) || !rangesOverlap(left, right, box.left, box.right) || !rangesOverlap(top, bottom, box.top, box.bottom),
+  );
+}
+
+/** Height of the band a follow-up connector runs through, from the card's top. */
+export const CONNECTOR_BAND = 44;
+
 /**
- * Where a follow-up of a card goes, best first: level with the card, to the
- * right of the parent thread; then under its existing siblings; then a short
- * slide down; then further right, still level with the card. It never slides
- * far down past unrelated threads, which would make it look like their
- * continuation.
+ * Where a follow-up of a card goes, best first: level with the card, right of
+ * the parent thread; under its siblings; a short slide down; the next column
+ * over, level with the card, but only if the connector's way there is clear;
+ * otherwise further down the first column. It never jumps several columns
+ * away (a long connector across other threads is harder to read), and never
+ * slides far down unless nothing nearer is free.
  */
 export function followUpSpot(input: {
   parentReserve: CanvasBox;
@@ -335,48 +346,61 @@ export function followUpSpot(input: {
   gap?: number;
 }): SpotCandidate {
   const gap = input.gap ?? BLOCK_GAP;
-  const columnStep = input.size.width + FOLLOW_UP_GAP_X;
   const firstCx = input.parentReserve.right + FOLLOW_UP_GAP_X + input.size.width / 2;
-  const candidates: SpotCandidate[] = [];
-  const siblingsBottom = input.siblingBoxes.length
-    ? Math.max(...input.siblingBoxes.map((box) => box.bottom))
-    : null;
-  for (let column = 0; column < 6; column++) {
-    const cx = firstCx + column * columnStep;
-    candidates.push({ cx, top: input.anchorTop });
-    if (column === 0 && siblingsBottom !== null) candidates.push({ cx, top: siblingsBottom + gap });
-    const slid = firstFreeTop(input.anchorTop, input.size, cx, input.occupied, gap);
-    if (slid - input.anchorTop <= FOLLOW_UP_MAX_SLIDE) candidates.push({ cx, top: slid });
+  const secondCx = firstCx + input.size.width + FOLLOW_UP_GAP_X;
+  const candidates: SpotCandidate[] = [{ cx: firstCx, top: input.anchorTop }];
+  if (input.siblingBoxes.length) {
+    candidates.push({ cx: firstCx, top: Math.max(...input.siblingBoxes.map((box) => box.bottom)) + gap });
   }
-  return (
-    findFreeSpot(candidates, input.size, input.occupied, gap) ?? {
-      cx: firstCx,
-      top: firstFreeTop(input.anchorTop, input.size, firstCx, input.occupied, gap),
-    }
+  const slid = firstFreeTop(input.anchorTop, input.size, firstCx, input.occupied, gap);
+  if (slid - input.anchorTop <= FOLLOW_UP_MAX_SLIDE) candidates.push({ cx: firstCx, top: slid });
+  const corridorClear = bandIsClear(
+    input.parentReserve.right,
+    secondCx - input.size.width / 2,
+    input.anchorTop,
+    input.anchorTop + CONNECTOR_BAND,
+    input.occupied,
   );
+  if (corridorClear) candidates.push({ cx: secondCx, top: input.anchorTop });
+  return findFreeSpot(candidates, input.size, input.occupied, gap) ?? { cx: firstCx, top: slid };
 }
 
 /**
- * Where a new question box goes: the preferred spot (usually the middle of the
- * view) if it is free, else the nearest free spot to the right, below, or to
- * the left; else to the right of everything.
+ * Where a new question box goes: the free spot nearest the preferred one
+ * (usually the middle of the view), searched on a fine grid, preferring spots
+ * inside `within` (the visible area) when given; else to the right of
+ * everything.
  */
 export function composerSpot(input: {
   preferred: SpotCandidate;
   size: { width: number; height: number };
   occupied: CanvasBox[];
+  within?: CanvasBox;
   gap?: number;
 }): SpotCandidate {
   const gap = input.gap ?? BLOCK_GAP;
-  const stepX = input.size.width + gap;
-  const stepY = input.size.height + gap;
+  const stepX = (input.size.width + gap) / 2;
+  const stepY = (input.size.height + gap) / 2;
   const { cx, top } = input.preferred;
-  const candidates: SpotCandidate[] = [{ cx, top }];
-  for (let k = 1; k <= 6; k++) {
-    candidates.push({ cx: cx + k * stepX, top }, { cx, top: top + k * stepY }, { cx: cx - k * stepX, top });
+  const inside = (spot: SpotCandidate) =>
+    !input.within ||
+    (spot.cx - input.size.width / 2 >= input.within.left &&
+      spot.cx + input.size.width / 2 <= input.within.right &&
+      spot.top >= input.within.top &&
+      spot.top + input.size.height <= input.within.bottom);
+  const candidates: Array<SpotCandidate & { score: number }> = [];
+  const RADIUS = 12;
+  for (let i = -RADIUS; i <= RADIUS; i++) {
+    for (let j = -RADIUS; j <= RADIUS; j++) {
+      const spot = { cx: cx + i * stepX, top: top + j * stepY };
+      // Distance in steps; spots outside the visible area come after every spot inside it.
+      const score = Math.hypot(i, j) + (inside(spot) ? 0 : 1000);
+      candidates.push({ ...spot, score });
+    }
   }
+  candidates.sort((a, b) => a.score - b.score);
   const found = findFreeSpot(candidates, input.size, input.occupied, gap);
-  if (found) return found;
+  if (found) return { cx: found.cx, top: found.top };
   const finite = input.occupied.filter(isFiniteBlocker);
   const rightmost = finite.length ? Math.max(...finite.map((box) => box.right)) : cx - input.size.width / 2 - gap;
   return { cx: rightmost + gap + input.size.width / 2, top };
