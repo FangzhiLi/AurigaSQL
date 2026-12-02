@@ -426,7 +426,10 @@ function CanvasInner(props: {
   // While set, the camera keeps the newest card of the active conversation in
   // view. A question or answer the user sends turns it on; any pan or zoom by
   // the user, a click on another thread, or the run finishing turns it off.
-  const followActiveRef = useRef(false);
+  // `skip` is the conversation that was active when the user asked: a new
+  // question only becomes active a moment later, and the old (finished) one
+  // must not end the follow. It ends only after the run was seen running.
+  const followActiveRef = useRef<{ skip: string | null; sawRunning: boolean } | null>(null);
   const revealNodeIdRef = useRef<string | null>(null);
   // Where the running camera animation will end. Reveals start from here, not
   // from a mid-flight viewport, so they neither drift the zoom nor get undone
@@ -575,9 +578,9 @@ function CanvasInner(props: {
         return false;
       }
       setCanvasHint(null);
-      followActiveRef.current = true;
+      followActiveRef.current = { skip: props.activeId, sawRunning: false };
       const started = await props.onStart(props.canvasDb, query, branchTarget ?? null, canvasTone);
-      if (started === false) followActiveRef.current = false;
+      if (started === false) followActiveRef.current = null;
       return started !== false;
     },
     [hasStartableDataSource, props.canvasDb, props.onStart, showConnectDataHint],
@@ -740,7 +743,7 @@ function CanvasInner(props: {
         { id: draftId, x, y, parentCanvasNodeId, sourceHandle, target },
       ]);
       setSelectedBranchDraftId(draftId);
-      followActiveRef.current = false;
+      followActiveRef.current = null;
       revealNodeIdRef.current = draftId;
       setNodes((current) => current.map((node) => ({ ...node, selected: node.id === draftId })));
     },
@@ -983,7 +986,7 @@ function CanvasInner(props: {
   );
 
   const stopFollowing = useCallback(() => {
-    followActiveRef.current = false;
+    followActiveRef.current = null;
   }, []);
 
   const onCardHeightChange = useCallback((id: string, height: number) => {
@@ -1169,7 +1172,7 @@ function CanvasInner(props: {
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined
                   ? (text) => {
-                      followActiveRef.current = true;
+                      followActiveRef.current = { skip: null, sawRunning: false };
                       return props.onAnswer(conv.id, text);
                     }
                   : undefined,
@@ -1295,23 +1298,27 @@ function CanvasInner(props: {
 
   // Starting the first question remounts the canvas, which drops the ref.
   useEffect(() => {
-    if (activeConv && isRunningConversation(activeConv)) followActiveRef.current = true;
+    if (activeConv && isRunningConversation(activeConv)) followActiveRef.current = { skip: null, sawRunning: true };
     // Mount only: later runs turn following on where the user submits.
   }, []);
 
   // Follow: keep the newest card of the conversation the user just asked in view.
   const followedConversationId = props.activeId ?? focusThreadId;
   useEffect(() => {
-    if (!followActiveRef.current || fittedEntryKeyRef.current !== entryKey || !followedConversationId) return;
+    const follow = followActiveRef.current;
+    if (!follow || fittedEntryKeyRef.current !== entryKey || !followedConversationId) return;
+    if (followedConversationId === follow.skip) return;
     const conv = conversationById.get(followedConversationId);
     if (!conv) return;
     const cards = nodes.filter((node) => node.type === "card" && node.id.startsWith(`${conv.id}:`));
     if (cards.length === 0) return;
     const newest = cards.reduce((last, node) => (node.position.y > last.position.y ? node : last));
-    const finished = !isRunningConversation(conv) && nodeHeights[newest.id] !== undefined;
+    const running = isRunningConversation(conv);
+    if (running) follow.sawRunning = true;
+    const finished = follow.sawRunning && !running && nodeHeights[newest.id] !== undefined;
     const frame = requestAnimationFrame(() => {
-      if (!followActiveRef.current) return;
-      if (revealNodes([newest.id]) && finished) followActiveRef.current = false;
+      if (followActiveRef.current !== follow) return;
+      if (revealNodes([newest.id]) && finished) followActiveRef.current = null;
     });
     return () => cancelAnimationFrame(frame);
   }, [conversationById, entryKey, followedConversationId, nodeHeights, nodes, revealNodes]);
