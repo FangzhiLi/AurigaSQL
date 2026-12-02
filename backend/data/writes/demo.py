@@ -11,14 +11,17 @@ from data.writes.service import source_lock
 
 def open_demo_copy(source: DataSource) -> demo_copies.CopyState:
     """Make sure the copy exists. Writes made to a vanished copy are marked reset; a clean copy follows an updated original."""
-    state = demo_copies.ensure_copy(source)
-    log = service_for(source).log
-    if state.recreated:
-        log.mark_reset()
-    if state.original_changed and log.active_count() == 0:
-        demo_copies.overwrite_copy(source)
-        state = demo_copies.CopyState(state.path, state.created, state.recreated, original_changed=False)
-    return state
+    # Under the source lock so a concurrent apply cannot land between the checks and the overwrite.
+    # The lock is not reentrant: WriteService never calls this, and callers must not hold it.
+    with source_lock(source.id):
+        state = demo_copies.ensure_copy(source)
+        log = service_for(source).log
+        if state.recreated:
+            log.mark_reset()
+        if state.original_changed and log.active_count() == 0:
+            demo_copies.overwrite_copy(source)
+            state = demo_copies.CopyState(state.path, state.created, state.recreated, original_changed=False)
+        return state
 
 
 def _demo_updated(source: DataSource) -> bool:

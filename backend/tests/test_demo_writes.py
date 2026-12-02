@@ -2,6 +2,7 @@ import hashlib
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -10,6 +11,8 @@ from data import demo_copies
 from data.models import DataSource
 from data.writes import log as log_mod
 from data.writes import registry
+from data.writes.adapters import SqliteWriteAdapter, adapter_for
+from data.writes.service import source_lock
 from data.writes.demo import demo_write_state, open_demo_copy, reset_demo_source
 
 
@@ -141,6 +144,34 @@ class DemoWritesTests(unittest.TestCase):
         demo_write_state(self.src)
         self.assertFalse(demo_copies.copy_path(self.src).exists())
         self.assertFalse((self.root / "copies").exists())
+
+    def test_open_demo_copy_waits_for_the_source_lock(self):
+        open_demo_copy(self.src)
+        self._make_original("b")  # clean copy + changed original: open would overwrite
+        done = threading.Event()
+        lock = source_lock(self.src.id)
+        lock.acquire()
+        try:
+            t = threading.Thread(target=lambda: (open_demo_copy(self.src), done.set()))
+            t.start()
+            self.assertFalse(done.wait(0.3))
+            self.assertNotEqual(sha(demo_copies.copy_path(self.src)), sha(self.orig))
+        finally:
+            lock.release()
+        t.join(5)
+        self.assertTrue(done.is_set())
+        self.assertEqual(sha(demo_copies.copy_path(self.src)), sha(self.orig))
+
+    def test_adapter_for_demo_source_points_at_the_copy(self):
+        adapter = adapter_for(self.src)
+        self.assertIsInstance(adapter, SqliteWriteAdapter)
+        self.assertEqual(adapter.db_path, str(demo_copies.copy_path(self.src)))
+
+    def test_adapter_for_demo_source_with_switch_off_is_not_the_copy(self):
+        os.environ["AURIGASQL_DEMO_WRITES"] = "false"
+        adapter = adapter_for(self.src)
+        self.assertEqual(adapter.db_path, str(self.orig))
+        self.assertNotEqual(adapter.db_path, str(demo_copies.copy_path(self.src)))
 
 
 if __name__ == "__main__":
