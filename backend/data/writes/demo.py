@@ -16,7 +16,7 @@ def open_demo_copy(source: DataSource) -> demo_copies.CopyState:
     with source_lock(source.id):
         state = demo_copies.ensure_copy(source)
         log = service_for(source).log
-        if state.recreated:
+        if state.recreated or (state.created and log.active_count() > 0):
             log.mark_reset()
         if state.original_changed and log.active_count() == 0:
             demo_copies.overwrite_copy(source)
@@ -24,17 +24,12 @@ def open_demo_copy(source: DataSource) -> demo_copies.CopyState:
         return state
 
 
-def _demo_updated(source: DataSource) -> bool:
-    if not demo_copies.copy_path(source).exists():
-        return False
-    recorded = demo_copies._read_fingerprint(source)
-    return recorded is not None and demo_copies._original_changed(source, recorded)
-
-
 def demo_write_state(source: DataSource) -> dict | None:
     """Write state for the data list; never creates a copy."""
     if demo_copies.is_demo_writable(source):
-        updated = _demo_updated(source)
+        # Only a copy with changes needs the hint; a clean copy refreshes silently on next open.
+        changes = service_for(source).log.active_count()
+        updated = changes > 0 and demo_copies.original_changed(source)
     elif source.source_type == "test_write" and is_writable(source):
         updated = False
     else:

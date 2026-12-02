@@ -1,8 +1,9 @@
 """Env-defined writable test sources.
 
 Exactly one SQLite file and one Postgres database can be made writable for the AI
-agent, and only while ``AURIGASQL_ENABLE_TEST_WRITES=true``. Every other source stays
-read-only.
+agent, and only while ``AURIGASQL_ENABLE_TEST_WRITES=true``. Bundled demo SQLite
+databases are writable through per-user copies (see ``demo_copies``); every other
+source stays read-only.
 """
 from __future__ import annotations
 

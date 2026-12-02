@@ -38,6 +38,19 @@ def _load_knowledge(source: DataSource) -> tuple[list[dict] | None, dict[str, st
     return kb_entries, column_meanings
 
 
+def _copy_for_session(source: DataSource, target: Path) -> None:
+    """Per-session copy; a demo source's temporary chat sees the user's copy when one exists."""
+    if demo_copies.is_demo_writable(source):
+        from data.writes.service import source_lock  # local: data.writes.* import the engines
+
+        with source_lock(source.id):  # a concurrent apply cannot tear the copy
+            users_copy = demo_copies.copy_path(source)
+            if users_copy.exists() and users_copy.stat().st_size > 0:
+                shutil.copy2(users_copy, target)
+                return
+    shutil.copy2(source.db_path, target)
+
+
 def create_session(
     source: DataSource, task_id: str, *, workspace_dir: Path | None = None, temporary: bool = False
 ) -> DataSourceSession:
@@ -64,7 +77,7 @@ def create_session(
         )
     else:
         db_path = workspace_dir / source.db_path.name
-        shutil.copy2(source.db_path, db_path)
+        _copy_for_session(source, db_path)
         cleanup_paths = [db_path]
         prefix = (
             f"SQLite database: {source.display_name}\n"

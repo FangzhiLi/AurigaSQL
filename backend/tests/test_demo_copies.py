@@ -146,6 +146,28 @@ class DemoCopyCases(unittest.TestCase):
         demo_copies.overwrite_copy(self.src)
         self.assertFalse(demo_copies.ensure_copy(self.src).original_changed)
 
+    def test_mtime_only_change_refreshes_fingerprint_once(self):
+        demo_copies.ensure_copy(self.src)
+        st = os.stat(self.original)
+        os.utime(self.original, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+        with patch.object(demo_copies, "_sha256", wraps=demo_copies._sha256) as hashed:
+            self.assertFalse(demo_copies.original_changed(self.src))
+            self.assertEqual(hashed.call_count, 1)
+            self.assertFalse(demo_copies.original_changed(self.src))
+            self.assertEqual(hashed.call_count, 1)
+        recorded = demo_copies._read_fingerprint(self.src)
+        self.assertEqual(recorded["mtime_ns"], os.stat(self.original).st_mtime_ns)
+
+    def test_original_changed_false_without_copy(self):
+        self.assertFalse(demo_copies.original_changed(self.src))
+
+    def test_zero_byte_copy_is_treated_as_missing(self):
+        demo_copies.ensure_copy(self.src)
+        demo_copies.copy_path(self.src).write_bytes(b"")
+        st = demo_copies.ensure_copy(self.src)
+        self.assertTrue(st.recreated)
+        self.assertEqual(sha256(st.path), sha256(self.original))
+
 
 if __name__ == "__main__":
     unittest.main()

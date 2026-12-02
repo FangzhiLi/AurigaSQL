@@ -43,6 +43,9 @@ class DemoWritesTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("AURIGASQL_DEMO_WRITES", None)
+        logs = mock.patch("data.engines.sqlite.LOGS_DIR", self.root / "session_logs")
+        logs.start()
+        self.addCleanup(logs.stop)
         self.src = DataSource(
             id="demo:one", source_group="demo", engine="sqlite", display_name="One",
             ready=True, source_type="demo", db_path=self.orig,
@@ -98,7 +101,7 @@ class DemoWritesTests(unittest.TestCase):
     def test_updated_original_replaces_clean_copy(self):
         open_demo_copy(self.src)
         self._make_original("b")
-        self.assertTrue(demo_write_state(self.src)["demo_updated"])
+        self.assertFalse(demo_write_state(self.src)["demo_updated"])  # clean copy: no hint, it refreshes silently
         state = open_demo_copy(self.src)
         self.assertFalse(state.original_changed)
         self.assertEqual(sha(state.path), sha(self.orig))
@@ -244,6 +247,42 @@ class DemoWritesTests(unittest.TestCase):
         service.plan_revert([rec.id])
         reset_demo_source(self.src)
         self.assertEqual(sha(self.orig), before)
+
+    def test_temporary_session_reads_users_copy_and_stays_read_only(self):
+        open_demo_copy(self.src)
+        self._apply()
+        before = sha(self.orig)
+        s = create_data_session(self.src, "t1", temporary=True)
+        self.addCleanup(s.temporary_workspace.cleanup)
+        self.assertFalse(s.writable)
+        self.assertNotEqual(Path(s.run_config.db_path), demo_copies.copy_path(self.src))
+        self.assertEqual(self._status(s.run_config.db_path), "x")
+        self.assertEqual(sha(self.orig), before)
+
+    def test_demo_updated_only_with_active_changes(self):
+        open_demo_copy(self.src)
+        self._make_original("b")
+        self.assertFalse(demo_write_state(self.src)["demo_updated"])
+        self._make_original("a")
+        self._apply()
+        self._make_original("c")
+        self.assertTrue(demo_write_state(self.src)["demo_updated"])
+
+    def test_missing_copy_with_corrupt_fingerprint_marks_writes_reset(self):
+        open_demo_copy(self.src)
+        service, rec = self._apply()
+        demo_copies.copy_path(self.src).unlink()
+        demo_copies._fingerprint_path(self.src).write_text("garbage")
+        open_demo_copy(self.src)
+        self.assertEqual(service.log.active_count(), 0)
+
+    def test_adapter_does_not_create_missing_copy(self):
+        open_demo_copy(self.src)
+        demo_copies.copy_path(self.src).unlink()
+        adapter = adapter_for(self.src)
+        with self.assertRaises(Exception):
+            adapter.check_table("items")
+        self.assertFalse(demo_copies.copy_path(self.src).exists())
 
 
 if __name__ == "__main__":

@@ -141,7 +141,7 @@ class DemoResetApiTests(unittest.TestCase):
         self.assertEqual(len(body["sources"]), 2)
 
     def test_missing_original_nulls_write_state(self):
-        open_demo_copy(self.src)
+        self._apply()  # only a copy with changes compares against the original
         self.orig.unlink()
         with self.assertLogs("api.handlers", "WARNING"):
             body = asyncio.run(handlers.demo_data_sources())
@@ -183,14 +183,14 @@ class DemoResetApiTests(unittest.TestCase):
         self.assertTrue(wid)
 
     def test_revert_recovers_missing_copy(self):
-        self._apply()
+        wid = self._apply()
         demo_copies.copy_path(self.src).unlink()
-        req = SimpleNamespace(source_id="demo:one", write_ids=["w1"])
+        req = SimpleNamespace(source_id="demo:one", write_ids=[wid])
         with mock.patch.object(handlers, "open_demo_copy", wraps=handlers.open_demo_copy) as opened:
-            try:
+            with self.assertRaises(HTTPException) as cm:
                 asyncio.run(handlers.revert_writes(req))
-            except HTTPException:
-                pass
+        self.assertEqual(cm.exception.status_code, 409)
+        self.assertIn("reset", str(cm.exception.detail))
         opened.assert_called_once_with(self.src)
         self.assertTrue(demo_copies.copy_path(self.src).exists())
 

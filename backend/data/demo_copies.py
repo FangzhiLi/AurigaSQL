@@ -121,13 +121,6 @@ def _write_copy(source: DataSource) -> Path:
     return target
 
 
-def _original_changed(source: DataSource, recorded: dict) -> bool:
-    stat = Path(source.db_path).stat()
-    if stat.st_size == recorded.get("size") and stat.st_mtime_ns == recorded.get("mtime_ns"):
-        return False
-    return _sha256(Path(source.db_path)) != recorded.get("sha256")
-
-
 def _read_fingerprint(source: DataSource) -> dict | None:
     try:
         data = json.loads(_fingerprint_path(source).read_text(encoding="utf-8"))
@@ -136,12 +129,46 @@ def _read_fingerprint(source: DataSource) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _original_changed(source: DataSource, recorded: dict) -> bool:
+    """Caller holds the per-source copy lock. Refreshes size/mtime when only those changed."""
+    stat = Path(source.db_path).stat()
+    if stat.st_size == recorded.get("size") and stat.st_mtime_ns == recorded.get("mtime_ns"):
+        return False
+    if _sha256(Path(source.db_path)) != recorded.get("sha256"):
+        return True
+    refreshed = dict(recorded, size=stat.st_size, mtime_ns=stat.st_mtime_ns)
+    try:
+        _atomic_write(
+            _fingerprint_path(source),
+            lambda tmp: tmp.write_text(json.dumps(refreshed), encoding="utf-8"),
+        )
+    except OSError:
+        pass  # best effort; the next check just hashes again
+    return False
+
+
+def _has_copy(source: DataSource) -> bool:
+    try:
+        return copy_path(source).stat().st_size > 0  # a 0-byte file is a stray empty DB, not a copy
+    except OSError:
+        return False
+
+
+def original_changed(source: DataSource) -> bool:
+    """Whether the bundled original differs from what the copy was made from. Never creates a copy."""
+    with _lock_for(source.id):
+        if not _has_copy(source):
+            return False
+        recorded = _read_fingerprint(source)
+        return recorded is not None and _original_changed(source, recorded)
+
+
 def ensure_copy(source: DataSource) -> CopyState:
     """Return the copy, creating it on first use. Never overwrites an existing copy."""
     path = copy_path(source)
     with _lock_for(source.id):
         recorded = _read_fingerprint(source)
-        if path.exists():
+        if _has_copy(source):
             changed = recorded is not None and _original_changed(source, recorded)
             return CopyState(path, created=False, recreated=False, original_changed=changed)
         _write_copy(source)

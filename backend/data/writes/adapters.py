@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import time
+from pathlib import Path
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -188,11 +189,18 @@ class _SqliteTxn:
 
 
 class SqliteWriteAdapter:
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str, must_exist: bool = False):
         self.db_path = str(db_path)
+        self.must_exist = must_exist
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, isolation_level=None, timeout=30)
+        if self.must_exist:
+            # mode=rw: a copy deleted under an open chat raises instead of becoming an empty DB.
+            conn = sqlite3.connect(
+                f"{Path(self.db_path).resolve().as_uri()}?mode=rw", uri=True, isolation_level=None, timeout=30
+            )
+        else:
+            conn = sqlite3.connect(self.db_path, isolation_level=None, timeout=30)
         conn.execute("PRAGMA busy_timeout = 30000")
         # Interrupt the connection's statements once WRITE_TIMEOUT_SECS have passed.
         deadline = time.monotonic() + WRITE_TIMEOUT_SECS
@@ -544,7 +552,7 @@ class PostgresWriteAdapter:
 
 def adapter_for(source: DataSource) -> WriteAdapter:
     if demo_copies.is_demo_writable(source):
-        return SqliteWriteAdapter(str(demo_copies.copy_path(source)))
+        return SqliteWriteAdapter(str(demo_copies.copy_path(source)), must_exist=True)
     if source.engine == "sqlite" and source.db_path:
         return SqliteWriteAdapter(str(source.db_path))
     if source.engine == "postgres" and source.dsn:
