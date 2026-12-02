@@ -95,6 +95,8 @@ const THREAD_FOCUS = { padding: 0.3, maxZoom: 1, upperBias: 0 };
 // Fit shows everything; it never zooms past 100%, so a lone composer stays its normal size.
 const FIT_ALL = { padding: 0.2, maxZoom: 1, upperBias: 0 };
 const REVEAL_DURATION = 240;
+// A running thread pushes the threads below it in steps of this height.
+const RUN_GROWTH_STEP = 320;
 // How long the camera keeps following after a run settles.
 const FOLLOW_SETTLE_MS = 1500;
 
@@ -1100,6 +1102,8 @@ function CanvasInner(props: {
           id: conv.id,
           parent: parentConv && parentCanvasNodeId ? { threadId: parentConv.id, cardId: parentCanvasNodeId } : undefined,
           gap: parentCanvasNodeId ? BRANCH_GAP_Y : GAP_Y,
+          // While running, push the threads below in steps rather than on every new card.
+          growthStep: conv.status === "starting" || conv.status === "active" ? RUN_GROWTH_STEP : undefined,
           cards: groups.map((group) => {
             const tn = groupCardContent(group.nodes);
             const id = `${conv.id}:${tn.id}`;

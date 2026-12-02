@@ -61,8 +61,9 @@ export function resolveCanvasRowY(
 //   - a root thread stores its axis centre and top (absolute flow coordinates);
 //   - a follow-up stores its offset from the parent's axis and from the top of
 //     the card it continues from, so it moves with that card.
-// Blocks that overlap after content grows are pushed down for display only;
-// the stored anchors never change unless the user drags.
+// Threads that overlap after content grows are pushed down for display only,
+// one thread (with its follow-ups) at a time; the stored anchors never change
+// unless the user drags.
 // ---------------------------------------------------------------------------
 
 export type CanvasBox = CanvasLayoutBlocker;
@@ -85,6 +86,12 @@ export type LayoutThread = {
   cards: LayoutCard[];
   /** Vertical gap between this thread's cards. */
   gap: number;
+  /**
+   * Set while the thread is running: towards others it counts as taller,
+   * rounded up to the next multiple of this step (after some slack), so the
+   * threads below are pushed once per step instead of once per new card.
+   */
+  growthStep?: number;
 };
 
 export type RootAnchor = { cx: number; top: number };
@@ -106,6 +113,8 @@ export type CanvasLayoutResult = {
 };
 
 export const BLOCK_GAP = 48;
+/** Slack kept below a running thread before its stepped height is rounded up. */
+export const GROWTH_SLACK = 160;
 
 type RelativeThread = {
   cards: Array<{ id: string; x: number; y: number }>;
@@ -135,7 +144,9 @@ function relativeThread(thread: LayoutThread): RelativeThread {
     right = 0;
     reserveRight = 0;
   }
-  const bottom = Math.max(0, cursor - thread.gap);
+  const contentBottom = Math.max(0, cursor - thread.gap);
+  const step = thread.growthStep;
+  const bottom = step && step > 0 ? Math.ceil((contentBottom + GROWTH_SLACK) / step) * step : contentBottom;
   return {
     cards,
     box: { left, right, top: 0, bottom },
@@ -194,6 +205,7 @@ export function layoutCanvas(input: {
     }
   });
   // Siblings in the order of the card they hang from, then by creation.
+  const siblingRank = new Map<string, number>();
   children.forEach((list, parentId) => {
     const parentCards = byId.get(parentId)!.cards.map((card) => card.id);
     list.sort((a, b) => {
@@ -201,76 +213,72 @@ export function layoutCanvas(input: {
       const bi = parentCards.indexOf(b.parent!.cardId);
       return ai - bi || order.get(a.id)! - order.get(b.id)!;
     });
+    list.forEach((thread, index) => siblingRank.set(thread.id, index));
   });
 
-  type Cluster = { placements: Map<string, ThreadPlacement>; sortTop: number; sortCx: number };
-
-  function buildCluster(root: LayoutThread, rootAnchor: RootAnchor): Cluster {
-    const placements = new Map<string, ThreadPlacement>();
-    const placedBoxes: CanvasBox[] = [];
-    const place = (thread: LayoutThread, cx: number, desiredTop: number) => {
-      const rel = relative.get(thread.id)!;
-      const top = resolveCanvasRowY(desiredTop, rel.box.bottom, gap, cx + rel.box.left, cx + rel.box.right, placedBoxes);
-      const box = shiftBox(rel.box, cx, top);
-      placements.set(thread.id, { cx, top, box, reserve: shiftBox(rel.reserve, cx, top) });
-      placedBoxes.push(box);
-      (children.get(thread.id) ?? []).forEach((child) => {
-        const anchor = input.anchors[child.id]!;
-        if (isRootAnchor(anchor)) {
-          place(child, anchor.cx, anchor.top);
-          return;
-        }
-        const anchorTop = rel.cardTop.get(child.parent!.cardId) ?? 0;
-        place(child, cx + anchor.dx, top + anchorTop + anchor.dy);
-      });
-    };
-    place(root, rootAnchor.cx, rootAnchor.top);
-    return { placements, sortTop: rootAnchor.top, sortCx: rootAnchor.cx };
-  }
-
-  type SweepItem =
-    | { kind: "cluster"; cluster: Cluster; sortTop: number; sortCx: number }
-    | { kind: "obstacle"; obstacle: LayoutObstacle; sortTop: number; sortCx: number };
-
-  const items: SweepItem[] = [
-    ...roots.map((root) => {
-      const cluster = buildCluster(root, input.anchors[root.id] as RootAnchor);
-      return { kind: "cluster" as const, cluster, sortTop: cluster.sortTop, sortCx: cluster.sortCx };
+  // Each thread is placed on its own, highest first. A follow-up becomes
+  // placeable once its parent is placed, at its offset from the parent's
+  // final position, so it moves with its parent; but pushing a follow-up
+  // never moves its parent or anything else that it did not hit.
+  type Item =
+    | { kind: "thread"; thread: LayoutThread; cx: number; top: number; rank: number }
+    | { kind: "obstacle"; obstacle: LayoutObstacle; cx: number; top: number; rank: number };
+  const ready: Item[] = [
+    ...roots.map((thread) => {
+      const anchor = input.anchors[thread.id] as RootAnchor;
+      return { kind: "thread" as const, thread, cx: anchor.cx, top: anchor.top, rank: order.get(thread.id)! };
     }),
-    ...(input.obstacles ?? []).map((obstacle) => ({
+    ...(input.obstacles ?? []).map((obstacle, index) => ({
       kind: "obstacle" as const,
       obstacle,
-      sortTop: obstacle.box.top,
-      sortCx: (obstacle.box.left + obstacle.box.right) / 2,
+      cx: (obstacle.box.left + obstacle.box.right) / 2,
+      top: obstacle.box.top,
+      rank: input.threads.length + index,
     })),
-  ].sort((a, b) => a.sortTop - b.sortTop || a.sortCx - b.sortCx);
+  ];
+  const before = (a: Item, b: Item) => a.top - b.top || a.cx - b.cx || a.rank - b.rank;
 
   const result: CanvasLayoutResult = { cards: {}, threads: {}, obstacles: {} };
   const placed: CanvasBox[] = [];
-  items.forEach((item) => {
+  while (ready.length > 0) {
+    let next = 0;
+    for (let i = 1; i < ready.length; i++) if (before(ready[i], ready[next]) < 0) next = i;
+    const item = ready.splice(next, 1)[0];
+
     if (item.kind === "obstacle") {
       const dy = pushDown([item.obstacle.box], placed, gap);
       const box = shiftBox(item.obstacle.box, 0, dy);
       result.obstacles[item.obstacle.id] = box;
       placed.push(box);
-      return;
+      continue;
     }
-    const boxes = [...item.cluster.placements.values()].map((placement) => placement.box);
-    const dy = pushDown(boxes, placed, gap);
-    item.cluster.placements.forEach((placement, threadId) => {
-      const shifted: ThreadPlacement = {
-        cx: placement.cx,
-        top: placement.top + dy,
-        box: shiftBox(placement.box, 0, dy),
-        reserve: shiftBox(placement.reserve, 0, dy),
-      };
-      result.threads[threadId] = shifted;
-      placed.push(shifted.box);
-      relative.get(threadId)!.cards.forEach((card) => {
-        result.cards[card.id] = { x: shifted.cx + card.x, y: shifted.top + card.y };
-      });
+
+    const rel = relative.get(item.thread.id)!;
+    const dy = pushDown([shiftBox(rel.box, item.cx, item.top)], placed, gap);
+    const top = item.top + dy;
+    const placement: ThreadPlacement = {
+      cx: item.cx,
+      top,
+      box: shiftBox(rel.box, item.cx, top),
+      reserve: shiftBox(rel.reserve, item.cx, top),
+    };
+    result.threads[item.thread.id] = placement;
+    placed.push(placement.box);
+    rel.cards.forEach((card) => {
+      result.cards[card.id] = { x: item.cx + card.x, y: top + card.y };
     });
-  });
+
+    (children.get(item.thread.id) ?? []).forEach((child) => {
+      const anchor = input.anchors[child.id]!;
+      const rank = siblingRank.get(child.id) ?? 0;
+      if (isRootAnchor(anchor)) {
+        ready.push({ kind: "thread", thread: child, cx: anchor.cx, top: anchor.top, rank });
+        return;
+      }
+      const anchorTop = rel.cardTop.get(child.parent!.cardId) ?? 0;
+      ready.push({ kind: "thread", thread: child, cx: item.cx + anchor.dx, top: top + anchorTop + anchor.dy, rank });
+    });
+  }
   return result;
 }
 
