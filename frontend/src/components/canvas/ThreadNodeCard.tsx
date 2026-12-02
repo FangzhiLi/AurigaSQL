@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { RevertedTag, WriteNote, WriteNoteGate } from "../result/WriteNote";
+import { RoundChangeChip, WriteNote, WriteNoteGate } from "../result/WriteNote";
+import type { RoundChange } from "../../lib/writeState";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
   ArrowUp,
@@ -70,6 +71,7 @@ export type CardData = {
   actionGap?: number; // vertical gap to the next card; the action pills centre in it
   reverted?: boolean; // write_confirm and answer cards of a reverted turn: dimmed, answer card tagged
   hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
+  change?: RoundChange | null; // answer cards: what the round did to the data, as a chip at the top
   writeNote?: string | null; // why nothing changed (answer cards only), shown at the top of the card
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
@@ -912,12 +914,12 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
                 )}
               </div>
             )}
+            {isAnswer && <RoundChangeChip change={data.change} className="mb-1.5" />}
             {isAnswer && <WriteNote text={writeNote} />}
             {isAnswer && (
               <div className="mb-1 flex items-center gap-1">
                 <CardCopyButton card={tn} compact={compact} />
                 <span className="text-[11px] font-medium text-accent">Final Result</span>
-                {dimmed && <RevertedTag className="ml-auto" />}
               </div>
             )}
             {tn.kind === "agent_question" && (

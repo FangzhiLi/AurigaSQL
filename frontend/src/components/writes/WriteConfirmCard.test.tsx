@@ -14,6 +14,8 @@ const write: WriteSummary = {
   ],
 };
 const noop = () => {};
+/** The card as plain text: tags dropped, whitespace collapsed. */
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 function plan(over: Partial<RevertPlan>): RevertPlan {
   return {
@@ -25,32 +27,42 @@ function plan(over: Partial<RevertPlan>): RevertPlan {
 }
 
 describe("WriteConfirmCard", () => {
-  it("shows the title, numbered rows and the buttons with the primary last", () => {
+  it("asks a question, shows the rows as before → after and names the action on the primary button", () => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} />);
-    expect(html).toContain("AurigaSQL wants to change data");
-    expect(html).toContain("1. #1042 status pending → cancelled");
-    expect(html).toContain("2. #1043 status pending → cancelled");
+    expect(text(html)).toContain("Update 2 rows in orders?");
+    expect(text(html)).toContain("Write Data · paused until you answer");
+    expect(text(html)).toContain("id status 1042 pending → cancelled 1043 pending → cancelled");
+    expect(html).toContain("<s class=\"rounded bg-danger-soft px-1 text-danger\">pending</s>");
+    expect(text(html)).toContain("Nothing changes until you confirm");
     expect(html).toContain(">Don&#x27;t apply</button>");
-    expect(html).toContain(">Apply</button>");
-    expect(html.indexOf("Don&#x27;t apply")).toBeLessThan(html.indexOf(">Apply<"));
+    expect(html).toContain(">Update 2 rows</button>");
+    expect(html.indexOf("Don&#x27;t apply")).toBeLessThan(html.indexOf(">Update 2 rows<"));
     expect(html).not.toContain("aria-label");
   });
 
   it("renders the same content on the canvas", () => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={write} onAnswer={noop} />);
-    expect(html).toContain("AurigaSQL wants to change data");
-    expect(html).toContain(">Apply</button>");
+    expect(text(html)).toContain("Update 2 rows in orders?");
+    expect(html).toContain(">Update 2 rows</button>");
+  });
+
+  it("collapses a discarded write to one line without buttons", () => {
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status: "discarded" }} onAnswer={noop} />);
+    expect(html).toContain("Discarded · nothing was changed");
+    expect(html).not.toContain("<button");
+  });
+
+  it.each(["applied", "reverted"] as const)("leaves a %s write to the round chip in chat", (status) => {
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status }} onAnswer={noop} />)).toBe("");
   });
 
   it.each([
     ["applied", "Applied · update 1 rows in orders"],
-    ["discarded", "Discarded"],
     ["reverted", "Reverted"],
-  ] as const)("collapses a %s write to one line without buttons", (status, line) => {
-    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
+  ] as const)("keeps one line for a %s write on the canvas", (status, line) => {
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
     expect(html).toContain(line);
     expect(html).not.toContain("<button");
-    expect(html).not.toContain("wants to change data");
   });
 
   it("collapses a write discarded for a conflict to the reason", () => {
@@ -71,7 +83,9 @@ describe("WriteConfirmCard", () => {
       rows: [{ before: null, after: { name: "Cy", customer_id: 8 } }],
     };
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={pgWrite} onAnswer={noop} />);
-    expect(html).toContain("1. #8 inserted: name Cy");
+    expect(text(html)).toContain("Add 1 row to orders?");
+    expect(text(html)).toContain("customer_id name 8 Cy");
+    expect(html).toContain(">Add 1 row</button>");
   });
 });
 
@@ -87,8 +101,9 @@ describe("RevertOutcomeLine", () => {
 describe("RevertConfirmCard", () => {
   it("ok: asks to revert and puts Revert last", () => {
     const html = renderToStaticMarkup(<RevertConfirmCard variant="chat" plan={plan({})} onAnswer={noop} onDismiss={noop} />);
-    expect(html).toContain("AurigaSQL wants to revert a change");
-    expect(html).toContain("1. #1042 status cancelled → pending");
+    expect(text(html)).toContain("Revert 2 rows in orders?");
+    expect(text(html)).toContain("Revert · paused until you answer");
+    expect(text(html)).toContain("id status 1042 cancelled → pending");
     expect(html.indexOf(">Cancel<")).toBeLessThan(html.indexOf(">Revert<"));
   });
 
@@ -102,8 +117,10 @@ describe("RevertConfirmCard", () => {
     const html = renderToStaticMarkup(
       <RevertConfirmCard variant="chat" plan={plan({ writes, targetIds: ["w2", "w1"] })} onAnswer={noop} onDismiss={noop} />,
     );
-    expect(html).toContain("1. #8 deleted: name Cy");
-    expect(html).toContain("2. #7 inserted: name Ann");
+    expect(text(html)).toContain("Revert 2 rows in customers?");
+    expect(text(html)).toContain("customer_id name 8 Cy");
+    expect(text(html)).toContain("customer_id name 7 Ann");
+    expect(html.indexOf(">8<")).toBeLessThan(html.indexOf(">7<"));
   });
 
   it("joins a composite key of a blocked row", () => {
@@ -130,7 +147,7 @@ describe("RevertConfirmCard", () => {
     const html = renderToStaticMarkup(
       <RevertConfirmCard variant="canvas" plan={plan({ status: "cascade", writes, targetIds: ["w1"] })} onAnswer={noop} onDismiss={noop} />,
     );
-    expect(html).toContain("Reverting this needs 2 later change(s) reverted first");
+    expect(text(html)).toContain("Revert this and 2 later changes?");
     expect(html.indexOf("Newest thread")).toBeLessThan(html.indexOf("Middle thread"));
     expect(html.indexOf("Middle thread")).toBeLessThan(html.indexOf("Oldest thread"));
     expect(html.indexOf(">Cancel<")).toBeLessThan(html.indexOf(">Revert all<"));
@@ -146,7 +163,7 @@ describe("RevertConfirmCard", () => {
         onDismiss={noop}
       />,
     );
-    expect(html).toContain("Reverting this needs 1 later change(s) reverted first");
+    expect(text(html)).toContain("Revert this and 1 later change?");
   });
 
   it("unwraps decimal and timestamp tags in blocked rows", () => {

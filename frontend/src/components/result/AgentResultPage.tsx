@@ -37,12 +37,12 @@ import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
 import { IconHint } from "./IconHint";
 import { RevertIcon } from "./RevertIcon";
-import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
+import { awaitingConfirmation, isTurnReverted, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
-import { RevertedResult, WriteNote, WriteNoteGate } from "./WriteNote";
+import { RevertedResult, WriteNote, WriteNoteGate, RoundChangeChip } from "./WriteNote";
 import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 
 type Clarification = { q: string; a: string | null };
@@ -661,6 +661,7 @@ export function AgentResultPage(props: {
                         i > 0 && "border-t border-line/70 pt-5",
                       )}
                     >
+                      <RoundChangeChip change={roundChange(conv, i)} />
                       <QuestionBubble
                         text={round.question}
                         database={i === 0 ? conv.database : undefined}
@@ -804,7 +805,7 @@ export function AgentResultPage(props: {
                       {isLast && conv.provisional && (
                         <ChatStartupNotice conversation={conv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
                       )}
-                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && (
+                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && !awaitingConfirmation(conv) && (
                         <RunningState
                           title={conv.provisional ? (conv.source ? "Starting your chat" : "Choosing a database") : undefined}
                           currentStep={conv.provisional && !conv.source ? "Matching your question to your connected data" : result.currentStep}

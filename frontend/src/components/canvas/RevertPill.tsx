@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { RotateCcw } from "lucide-react";
+import { Undo } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { revertTooltip, type RevertButtonState } from "../../lib/writeState";
 
@@ -64,7 +64,7 @@ export function RevertPill({
       )}
       aria-label="Revert this change"
     >
-      <RotateCcw className={cn("shrink-0", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
+      <Undo className={cn("shrink-0", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
       Revert
       <span className="text-muted">R</span>
     </button>

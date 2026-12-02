@@ -63,3 +63,32 @@ export function revertTooltip(status: RevertButtonState["status"]): string {
 export function isTurnReverted(conv: Conversation, turn: number): boolean {
   return revertStateForTurn(conv, turn).status === "reverted";
 }
+
+/** True while a write or a revert waits for the user's answer: the agent is paused, so the
+ *  progress card gives way to the confirm card. */
+export function awaitingConfirmation(conv: Conversation): boolean {
+  if (Object.values(conv.writes ?? {}).some((w) => w.status === "pending")) return true;
+  return isLivePlan(conv.pendingRevert) && !conv.pendingRevert.answering;
+}
+
+export type RoundChange = { state: "changed" | "reverted"; rows: number; tables: string[] };
+
+/** What a round did to the data, for the chip at its top: null for a round that changed nothing. */
+export function roundChange(conv: Conversation, turn: number): RoundChange | null {
+  const settled = Object.values(conv.writes ?? {}).filter(
+    (w) => w.turn === turn && (w.status === "applied" || w.status === "reverted"),
+  );
+  if (settled.length === 0) return null;
+  const applied = settled.filter((w) => w.status === "applied");
+  const shown = applied.length > 0 ? applied : settled;
+  const tables = [...new Set(shown.map((w) => w.table))];
+  return { state: applied.length > 0 ? "changed" : "reverted", rows: shown.reduce((n, w) => n + w.rowCount, 0), tables };
+}
+
+/** "Changed data · 3 rows in orders", "Changed data · 5 rows in 2 tables", "Reverted · 3 rows restored". */
+export function roundChangeText(change: RoundChange): string {
+  const rows = `${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
+  if (change.state === "reverted") return `Reverted · ${rows} restored`;
+  const where = change.tables.length === 1 ? change.tables[0] : `${change.tables.length} tables`;
+  return `Changed data · ${rows} in ${where}`;
+}

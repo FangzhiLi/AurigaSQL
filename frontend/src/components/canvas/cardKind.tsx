@@ -6,9 +6,9 @@ import {
   MessageCircleQuestion,
   MessageSquare,
   Pencil,
-  RotateCcw,
   Sparkles,
   TriangleAlert,
+  Undo,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -30,7 +30,7 @@ export const cardKindMeta: Record<CardContent["kind"], { label: string; Icon: Lu
   answer: { label: "Final result", Icon: Code2, tone: "accent" },
   agent_text: { label: "Answer", Icon: Sparkles, tone: "accent" },
   write_confirm: { label: "Change data", Icon: Pencil, tone: "accent" },
-  revert_confirm: { label: "Revert a change", Icon: RotateCcw, tone: "accent" },
+  revert_confirm: { label: "Revert a change", Icon: Undo, tone: "accent" },
   working: { label: "Working", Icon: Loader2, tone: "muted" },
   error: { label: "Error", Icon: TriangleAlert, tone: "danger" },
 };

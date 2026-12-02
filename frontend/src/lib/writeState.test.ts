@@ -3,7 +3,7 @@ import { reducer } from "../state/reducer";
 import { initialState, type AppState, type RevertPlan } from "../state/types";
 import type { DataSource } from "../api/bff";
 import type { StreamEvent } from "../api/eventStream";
-import { isTurnReverted, revertStateForTurn } from "./writeState";
+import { awaitingConfirmation, isTurnReverted, revertStateForTurn, roundChange, roundChangeText } from "./writeState";
 
 const source = { id: "src1", source_type: "test_write" } as DataSource;
 const rows = [{ before: { id: 1, n: "a" }, after: { id: 1, n: "b" } }];
@@ -100,5 +100,51 @@ describe("isTurnReverted", () => {
     s = reducer(s, { type: "WRITES_SYNCED", id: "t2", writes: [w("w9", "applied")] });
     s = reducer(s, { type: "REVERT_SETTLED", id: "other", reverted: true, writeIds: ["w9"], sourceId: "src1", outcome: undefined } as never);
     expect(isTurnReverted(s.conversations[0], 0)).toBe(true);
+  });
+});
+
+describe("awaitingConfirmation", () => {
+  it("is true while a write is pending and false once it is answered", () => {
+    let s = start();
+    expect(awaitingConfirmation(conv(s))).toBe(false);
+    s = send(s, request("w1"));
+    expect(awaitingConfirmation(conv(s))).toBe(true);
+    s = send(s, applied("w1"));
+    expect(awaitingConfirmation(conv(s))).toBe(false);
+  });
+
+  it("is true for a live revert plan that is not being answered", () => {
+    const base = { ...conv(start()), writes: {} };
+    const plan = { revertId: "r", status: "ok", answering: false } as RevertPlan;
+    expect(awaitingConfirmation({ ...base, pendingRevert: plan })).toBe(true);
+    expect(awaitingConfirmation({ ...base, pendingRevert: { ...plan, answering: true } })).toBe(false);
+    expect(awaitingConfirmation({ ...base, pendingRevert: { ...plan, status: "blocked" } })).toBe(false);
+  });
+});
+
+describe("roundChange", () => {
+  const w = (id: string, status: "applied" | "reverted" | "discarded" | "pending", table = "orders", rowCount = 3, turn = 0) =>
+    ({ writeId: id, turn, table, kind: "update" as const, rowCount, rows: [], status });
+  const c = (writes: Record<string, ReturnType<typeof w>>) => ({ ...conv(start()), writes });
+
+  it("is null for a round that changed nothing", () => {
+    expect(roundChange(c({}), 0)).toBeNull();
+    expect(roundChange(c({ a: w("a", "discarded"), b: w("b", "pending") }), 0)).toBeNull();
+    expect(roundChange(c({ a: w("a", "applied", "orders", 3, 1) }), 0)).toBeNull();
+  });
+
+  it("counts applied rows and names the table, or the number of tables", () => {
+    const one = roundChange(c({ a: w("a", "applied") }), 0)!;
+    expect(roundChangeText(one)).toBe("Changed data · 3 rows in orders");
+    const two = roundChange(c({ a: w("a", "applied"), b: w("b", "applied", "items", 2) }), 0)!;
+    expect(roundChangeText(two)).toBe("Changed data · 5 rows in 2 tables");
+  });
+
+  it("reads reverted once every applied write is reverted, counting restored rows", () => {
+    const all = roundChange(c({ a: w("a", "reverted", "orders", 1), b: w("b", "reverted", "orders", 2) }), 0)!;
+    expect(all.state).toBe("reverted");
+    expect(roundChangeText(all)).toBe("Reverted · 3 rows restored");
+    expect(roundChangeText(roundChange(c({ a: w("a", "reverted", "orders", 1) }), 0)!)).toBe("Reverted · 1 row restored");
+    expect(roundChange(c({ a: w("a", "reverted"), b: w("b", "applied", "orders", 2) }), 0)).toEqual({ state: "changed", rows: 2, tables: ["orders"] });
   });
 });

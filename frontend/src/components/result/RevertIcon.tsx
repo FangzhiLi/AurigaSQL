@@ -1,4 +1,4 @@
-import { RotateCcw } from "lucide-react";
+import { Undo } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { revertTooltip, type RevertButtonState } from "../../lib/writeState";
 import { IconHint } from "./IconHint";
@@ -29,7 +29,7 @@ export function RevertIcon({
             enabled ? "hover:bg-hover hover:text-ink" : "cursor-not-allowed opacity-40",
           )}
         >
-          <RotateCcw className="h-4 w-4" />
+          <Undo className="h-4 w-4" />
         </button>
       </IconHint>
     </>

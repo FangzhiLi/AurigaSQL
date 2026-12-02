@@ -1,11 +1,25 @@
 import type { ReactNode } from "react";
+import { Sparkles } from "lucide-react";
 import { cn } from "../../lib/cn";
 
 export type CardVariant = "chat" | "canvas";
 
-/** Shared frame of the confirm cards. In chat it is a card of its own; on the canvas the node
- *  card already provides the frame, so only the content styling is applied. */
-export function ConfirmShell({ variant, title, children }: { variant: CardVariant; title: string; children: ReactNode }) {
+/** Shared frame of the confirm cards. It stands in for the progress card while the agent waits:
+ *  the same sparkle icon, a question as the title and a status line under it. In chat it is a
+ *  card of its own; on the canvas the node card already provides the frame. */
+export function ConfirmShell({
+  variant,
+  title,
+  status,
+  icon,
+  children,
+}: {
+  variant: CardVariant;
+  title: string;
+  status?: string;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section
       className={cn(
@@ -13,7 +27,15 @@ export function ConfirmShell({ variant, title, children }: { variant: CardVarian
         variant === "chat" && "rounded-2xl border border-accent/40 bg-accent-soft/40 p-4 shadow-sm",
       )}
     >
-      <div className="mb-2 text-[13px] font-semibold text-accent">{title}</div>
+      <div className="mb-2.5 flex items-center gap-3">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+          {icon ?? <Sparkles className="h-4 w-4" />}
+        </span>
+        <div className="min-w-0">
+          <div className="text-[14px] font-semibold leading-snug text-ink">{title}</div>
+          {status && <div className="text-[12px] text-muted">{status}</div>}
+        </div>
+      </div>
       {children}
     </section>
   );
@@ -33,36 +55,41 @@ export function CardError({ message }: { message: string | null | undefined }) {
   return message ? <div className="mt-2 text-[12px] text-danger">{message}</div> : null;
 }
 
-/** Secondary on the left, primary rightmost, bottom-right. */
+/** Secondary on the left, primary rightmost, bottom-right; an optional note on the left. */
 export function CardButtons({
   secondary,
   primary,
   disabled,
+  note,
 }: {
   secondary?: { label: string; onClick: () => void };
   primary: { label: string; onClick: () => void };
   disabled?: boolean;
+  note?: string;
 }) {
   return (
-    <div className="nodrag nopan mt-3 flex items-center justify-end gap-2">
-      {secondary && (
+    <div className={cn("nodrag nopan mt-3 flex items-center gap-2", note ? "justify-between" : "justify-end")}>
+      {note && <span className="min-w-0 text-[12px] text-muted">{note}</span>}
+      <span className="flex shrink-0 items-center gap-2">
+        {secondary && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={secondary.onClick}
+            className="rounded-full border border-line bg-card px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {secondary.label}
+          </button>
+        )}
         <button
           type="button"
           disabled={disabled}
-          onClick={secondary.onClick}
-          className="rounded-full border border-line bg-card px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={primary.onClick}
+          className="rounded-full bg-invert px-3.5 py-1.5 text-[13px] font-medium text-invert-ink hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {secondary.label}
+          {primary.label}
         </button>
-      )}
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={primary.onClick}
-        className="rounded-full bg-invert px-3.5 py-1.5 text-[13px] font-medium text-invert-ink hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {primary.label}
-      </button>
+      </span>
     </div>
   );
 }
