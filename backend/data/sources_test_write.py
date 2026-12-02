@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from . import demo_copies
 from .models import DataSource
 
 SQLITE_ID = "test-write:sqlite"
@@ -18,7 +19,7 @@ SOURCE_GROUP = "test_write"
 SUFFIX = " · test, writable"
 
 WRITABLE_PROMPT_RULES = (
-    "This is a writable test database. Inspect the schema and validate your SQL first. "
+    "This database is writable. Inspect the schema and validate your SQL first. "
     "Data changes are allowed ONLY through the write_data tool, never in the final SQL. "
     "After a write is applied the app shows the changed rows: don't SELECT them; finish with one short sentence, "
     "or propose the next write if the request needs one. Never split one change into several writes to get "
@@ -64,4 +65,4 @@ def list_test_write_sources() -> list[DataSource]:
 
 
 def is_writable(source: DataSource) -> bool:
-    return _enabled() and source.source_type == "test_write"
+    return (_enabled() and source.source_type == "test_write") or demo_copies.is_demo_writable(source)

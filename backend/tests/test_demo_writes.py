@@ -14,6 +14,8 @@ from data.writes import registry
 from data.writes.adapters import SqliteWriteAdapter, adapter_for
 from data.writes.service import source_lock
 from data.writes.demo import demo_write_state, open_demo_copy, reset_demo_source
+from data.engines.session import create_data_session, execute_final_sql
+from data.sources_test_write import is_writable
 
 
 def sha(path):
@@ -172,6 +174,76 @@ class DemoWritesTests(unittest.TestCase):
         adapter = adapter_for(self.src)
         self.assertEqual(adapter.db_path, str(self.orig))
         self.assertNotEqual(adapter.db_path, str(demo_copies.copy_path(self.src)))
+
+    def test_is_writable_covers_demo_sources(self):
+        self.assertTrue(is_writable(self.src))
+        os.environ["AURIGASQL_DEMO_WRITES"] = "false"
+        self.assertFalse(is_writable(self.src))
+
+    def test_writable_demo_session_reads_the_copy(self):
+        s = create_data_session(self.src, "t1")
+        self.assertTrue(s.writable)
+        self.assertEqual(Path(s.run_config.db_path), demo_copies.copy_path(self.src))
+        self.assertEqual(s.cleanup_paths, [])
+        self.assertIn("This database is writable.", s.run_config.prompt_prefix)
+        self.assertNotIn("test database", s.run_config.prompt_prefix)
+        self.assertIn(f"SQLite database path: {demo_copies.copy_path(self.src)}", s.run_config.prompt_prefix)
+
+    def test_second_chat_sees_first_chats_write(self):
+        a = create_data_session(self.src, "a")
+        self._apply()
+        b = create_data_session(self.src, "b")
+        self.assertIn("x", execute_final_sql(b, "SELECT status FROM items WHERE id=1"))
+        self.assertIn("x", execute_final_sql(a, "SELECT status FROM items WHERE id=1"))
+
+    def test_open_session_reads_original_after_reset(self):
+        a = create_data_session(self.src, "a")
+        self._apply()
+        reset_demo_source(self.src)
+        out = execute_final_sql(a, "SELECT status FROM items WHERE id=1")
+        self.assertNotIn("Error", out)
+        self.assertIn("a", out)
+        self.assertNotIn("x", out)
+
+    def test_revert_after_restart_uses_copy(self):
+        create_data_session(self.src, "a")
+        before = sha(self.orig)
+        service, rec = self._apply()
+        registry._services.clear()
+        log_mod._logs.clear()
+        service = registry.service_for(self.src)
+        plan = service.plan_revert([rec.id])
+        self.assertEqual(plan.status, "ok")
+        service.execute_revert(plan.id)
+        self.assertEqual(self._status(demo_copies.copy_path(self.src)), "a")
+        self.assertEqual(sha(self.orig), before)
+
+    def test_switch_off_demo_session_is_read_only_copy_per_session(self):
+        os.environ["AURIGASQL_DEMO_WRITES"] = "false"
+        s = create_data_session(self.src, "t1")
+        self.assertFalse(s.writable)
+        self.assertNotEqual(Path(s.run_config.db_path), demo_copies.copy_path(self.src))
+        self.assertEqual(Path(s.run_config.db_path).parent, s.workspace_dir)
+        self.assertEqual(s.cleanup_paths, [Path(s.run_config.db_path)])
+        self.assertFalse((self.root / "copies").exists())
+        self.assertNotIn("writable", s.run_config.prompt_prefix)
+        from data.engines import sqlite as eng
+        eng.cleanup(s)
+
+    def test_temporary_demo_session_is_not_writable(self):
+        s = create_data_session(self.src, "t1", temporary=True)
+        self.addCleanup(s.temporary_workspace.cleanup)
+        self.assertFalse(s.writable)
+        self.assertNotEqual(Path(s.run_config.db_path), demo_copies.copy_path(self.src))
+        self.assertFalse((self.root / "copies").exists())
+
+    def test_original_never_changes_through_full_flow(self):
+        before = sha(self.orig)
+        create_data_session(self.src, "a")
+        service, rec = self._apply()
+        service.plan_revert([rec.id])
+        reset_demo_source(self.src)
+        self.assertEqual(sha(self.orig), before)
 
 
 if __name__ == "__main__":

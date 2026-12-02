@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from dbagent.agents.dbtools import DBType
+from data import demo_copies
 from data.models import DataSource
 from data.sources_test_write import WRITABLE_PROMPT_RULES, is_writable
 from shared.config import LOGS_DIR
@@ -46,10 +47,15 @@ def create_session(
     workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     kb_entries, column_meanings = _load_knowledge(source)
-    # Test-write sources are opened in place so writes persist; temporary sessions
+    # Demo sources use their shared per-user copy and test-write sources are opened in place, so writes persist; temporary sessions
     # (always given a workspace_dir) and every other source work on a copy.
     if is_writable(source) and not temporary:
-        db_path = Path(source.db_path)
+        if demo_copies.is_demo_writable(source):
+            from data.writes.demo import open_demo_copy  # local: data.writes.* import the engines
+
+            db_path = open_demo_copy(source).path
+        else:
+            db_path = Path(source.db_path)
         cleanup_paths: list[Path] = []
         prefix = (
             f"SQLite database: {source.display_name}\n"
