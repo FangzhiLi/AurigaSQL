@@ -5,9 +5,13 @@ import type { SpotCandidate, ThreadAnchor } from "./canvasLayout";
  * canvas work so that leaving the canvas, reloading, or remounting it (which
  * starting the first question does) brings back the same layout.
  */
+export type CanvasViewport = { x: number; y: number; zoom: number };
+
 export type StoredCanvasLayout = {
   anchors: Record<string, ThreadAnchor>;
   expanded: string[];
+  /** Where the camera was when the user last left this canvas. */
+  viewport?: CanvasViewport;
 };
 
 type StoredEntry = StoredCanvasLayout & { touchedAt: number };
@@ -37,6 +41,13 @@ function readAnchor(value: unknown): ThreadAnchor | null {
   return null;
 }
 
+function readViewport(value: unknown): CanvasViewport | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (!isFiniteNumber(record.x) || !isFiniteNumber(record.y) || !isFiniteNumber(record.zoom) || record.zoom <= 0) return null;
+  return { x: record.x, y: record.y, zoom: record.zoom };
+}
+
 function readAll(storage: StorageLike | null): Record<string, StoredEntry> {
   if (!storage) return {};
   try {
@@ -54,7 +65,8 @@ function readAll(storage: StorageLike | null): Record<string, StoredEntry> {
         });
       }
       const expanded = Array.isArray(entry.expanded) ? entry.expanded.filter((id): id is string => typeof id === "string") : [];
-      out[workId] = { anchors, expanded, touchedAt: isFiniteNumber(entry.touchedAt) ? entry.touchedAt : 0 };
+      const viewport = readViewport(entry.viewport);
+      out[workId] = { anchors, expanded, ...(viewport ? { viewport } : {}), touchedAt: isFiniteNumber(entry.touchedAt) ? entry.touchedAt : 0 };
     });
     return out;
   } catch {
@@ -64,7 +76,18 @@ function readAll(storage: StorageLike | null): Record<string, StoredEntry> {
 
 export function loadCanvasLayout(workId: string, storage: StorageLike | null = defaultStorage()): StoredCanvasLayout {
   const entry = readAll(storage)[workId];
-  return { anchors: entry?.anchors ?? {}, expanded: entry?.expanded ?? [] };
+  return { anchors: entry?.anchors ?? {}, expanded: entry?.expanded ?? [], ...(entry?.viewport ? { viewport: entry.viewport } : {}) };
+}
+
+function writeAll(storage: StorageLike, all: Record<string, StoredEntry>) {
+  const kept = Object.entries(all)
+    .sort((a, b) => b[1].touchedAt - a[1].touchedAt)
+    .slice(0, MAX_WORKS);
+  try {
+    storage.setItem(CANVAS_LAYOUT_STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
+  } catch {
+    // Storage full or unavailable: the layout still works for this session.
+  }
 }
 
 export function saveCanvasLayout(
@@ -75,15 +98,24 @@ export function saveCanvasLayout(
 ) {
   if (!storage) return;
   const all = readAll(storage);
-  all[workId] = { anchors: layout.anchors, expanded: layout.expanded, touchedAt: now };
-  const kept = Object.entries(all)
-    .sort((a, b) => b[1].touchedAt - a[1].touchedAt)
-    .slice(0, MAX_WORKS);
-  try {
-    storage.setItem(CANVAS_LAYOUT_STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-  } catch {
-    // Storage full or unavailable: the layout still works for this session.
-  }
+  // The viewport is saved on its own (on every camera move); keep it.
+  const viewport = layout.viewport ?? all[workId]?.viewport;
+  all[workId] = { anchors: layout.anchors, expanded: layout.expanded, ...(viewport ? { viewport } : {}), touchedAt: now };
+  writeAll(storage, all);
+}
+
+/** Saves only where the camera is, leaving the rest of the canvas's layout alone. */
+export function saveCanvasViewport(
+  workId: string,
+  viewport: CanvasViewport,
+  storage: StorageLike | null = defaultStorage(),
+  now = Date.now(),
+) {
+  if (!storage || !readViewport(viewport)) return;
+  const all = readAll(storage);
+  const entry = all[workId] ?? { anchors: {}, expanded: [], touchedAt: now };
+  all[workId] = { ...entry, viewport: { x: viewport.x, y: viewport.y, zoom: viewport.zoom }, touchedAt: now };
+  writeAll(storage, all);
 }
 
 // ---------------------------------------------------------------------------

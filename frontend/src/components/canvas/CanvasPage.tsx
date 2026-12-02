@@ -37,7 +37,7 @@ import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
-import { FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
+import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import { FollowUpEdge } from "./FollowUpEdge";
 import type { BranchTarget } from "./CanvasComposer";
@@ -61,6 +61,7 @@ import {
   registerPendingSpawn,
   rootSpawnKey,
   saveCanvasLayout,
+  saveCanvasViewport,
   type StoredCanvasLayout,
 } from "../../lib/canvasLayoutStore";
 import { panToReveal, visibleCanvasRect } from "../../lib/canvasCamera";
@@ -123,6 +124,10 @@ const nodeTypes = {
 };
 
 const edgeTypes = { followUp: FollowUpEdge };
+
+function toolRowKey(cardId: string, toolId: string) {
+  return `${cardId}#tool:${toolId}`;
+}
 
 function canvasWorkKey(conversationsById: Map<string, Conversation>, conv: Conversation) {
   return conversationWorkId([...conversationsById.values()], conv);
@@ -760,6 +765,11 @@ function CanvasInner(props: {
       const parentPlacement = result.threads[parentThreadId];
       const anchorCard = result.cards[parentCanvasNodeId];
       if (!parentPlacement || !anchorCard) return;
+      // A follow-up from a tool row lines up with that row, so its connector runs straight.
+      const rowHandle = sourceHandle
+        ? rf.getInternalNode(parentCanvasNodeId)?.internals.handleBounds?.source?.find((handle) => handle.id === sourceHandle)
+        : undefined;
+      const anchorTop = rowHandle ? anchorCard.y + rowHandle.y + rowHandle.height / 2 - FOLLOW_UP_HANDLE_TOP : anchorCard.y;
       // Earlier follow-ups of the same card, so this one lines up under them.
       const siblingBoxes = visibleConversations.flatMap((conv) => {
         if (conv.parentThreadId !== parentThreadId || !conv.parentNodeId) return [];
@@ -771,7 +781,7 @@ function CanvasInner(props: {
       });
       const spot = followUpSpot({
         parentReserve: parentPlacement.reserve,
-        anchorTop: anchorCard.y,
+        anchorTop,
         siblingBoxes,
         size: { width: NEW_THREAD_W, height: BRANCH_DRAFT_H },
         occupied: [
@@ -794,7 +804,7 @@ function CanvasInner(props: {
       revealNodeIdRef.current = draftId;
       setNodes((current) => current.map((node) => ({ ...node, selected: node.id === draftId })));
     },
-    [allConversationById, setNodes, threadNodes, visibleConversations],
+    [allConversationById, rf, setNodes, threadNodes, visibleConversations],
   );
 
   const emptyWorkspace = visibleConversations.length === 0;
@@ -839,6 +849,19 @@ function CanvasInner(props: {
         const has = prev.expanded.includes(id);
         if (has === open) return prev;
         return { ...prev, expanded: open ? [...prev.expanded, id] : prev.expanded.filter((item) => item !== id) };
+      });
+    },
+    [layoutKey],
+  );
+
+  // One tool row per group shows its details; kept with the expanded cards.
+  const setToolRowExpanded = useCallback(
+    (cardId: string, toolId: string | null) => {
+      setLayout((prev) => {
+        if (prev.key !== layoutKey) return prev;
+        const prefix = toolRowKey(cardId, "");
+        const others = prev.expanded.filter((item) => !item.startsWith(prefix));
+        return { ...prev, expanded: toolId ? [...others, toolRowKey(cardId, toolId)] : others };
       });
     },
     [layoutKey],
@@ -1026,6 +1049,22 @@ function CanvasInner(props: {
       return true;
     },
     [moveCamera, rf, visibleRect],
+  );
+
+  // Whether any node would be on screen at this viewport (a saved one can point
+  // at empty space once its threads are deleted).
+  const viewportShowsContent = useCallback(
+    (viewport: { x: number; y: number; zoom: number }) => {
+      const visible = visibleRect();
+      return rf.getNodes().some((node) => {
+        const width = (node.measured?.width ?? 0) * viewport.zoom;
+        const height = (node.measured?.height ?? 0) * viewport.zoom;
+        const left = node.position.x * viewport.zoom + viewport.x;
+        const top = node.position.y * viewport.zoom + viewport.y;
+        return left < visible.x + visible.width && left + width > visible.x && top < visible.y + visible.height && top + height > visible.y;
+      });
+    },
+    [rf, visibleRect],
   );
 
   const stopFollowing = useCallback(() => {
@@ -1262,6 +1301,11 @@ function CanvasInner(props: {
                   : undefined,
               expanded: expandedCards.has(id),
               onExpandedChange: (open) => setCardExpanded(id, open),
+              expandedToolId:
+                tn.kind === "tool_group"
+                  ? tn.tools.find((tool) => expandedCards.has(toolRowKey(id, tool.id)))?.id ?? null
+                  : undefined,
+              onExpandedToolChange: tn.kind === "tool_group" ? (toolId) => setToolRowExpanded(id, toolId) : undefined,
             } satisfies CardData,
           };
           out.push(node);
@@ -1285,6 +1329,7 @@ function CanvasInner(props: {
     selectedBranchDraftId,
     setCardExpanded,
     setNodes,
+    setToolRowExpanded,
     showConnectDataHint,
     startCanvasQuestion,
     threadNodes,
@@ -1417,8 +1462,9 @@ function CanvasInner(props: {
     return es;
   }, [allConversationById, branchDrafts, ordered, threadNodes]);
 
-  // Entry: fit everything once per canvas, after every node has been measured
-  // and laid out at its real height. Nothing else refits automatically.
+  // Entry: once per canvas, after every node has been measured and laid out at
+  // its real height, put the camera back where the user left it, or fit
+  // everything on a first visit. Nothing else refits automatically.
   const entryKey = focusedConversation ? canvasWorkKey(allConversationById, focusedConversation) : "empty";
   const contentReady =
     nodes.length > 0 &&
@@ -1435,14 +1481,16 @@ function CanvasInner(props: {
     const first = requestAnimationFrame(() => {
       second = requestAnimationFrame(() => {
         fittedEntryKeyRef.current = entryKey;
-        fitAllView(0);
+        const saved = layoutKey ? loadCanvasLayout(layoutKey).viewport : undefined;
+        if (saved && viewportShowsContent(saved)) moveCamera(saved, 0);
+        else fitAllView(0);
       });
     });
     return () => {
       cancelAnimationFrame(first);
       cancelAnimationFrame(second);
     };
-  }, [contentReady, entryKey, fitAllView]);
+  }, [contentReady, entryKey, fitAllView, layoutKey, moveCamera, viewportShowsContent]);
 
   // Starting the first question remounts the canvas, which drops the ref.
   useEffect(() => {
@@ -1771,6 +1819,10 @@ function CanvasInner(props: {
                 if (!event) return;
                 stopFollowing();
                 cameraTargetRef.current = null;
+              }}
+              // Remember where the camera is for the next visit, once entry has run.
+              onMoveEnd={(_, viewport) => {
+                if (layoutKey && fittedEntryKeyRef.current === entryKey) saveCanvasViewport(layoutKey, viewport);
               }}
               minZoom={0.2}
               maxZoom={2}

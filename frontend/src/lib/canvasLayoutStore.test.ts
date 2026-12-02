@@ -8,6 +8,7 @@ import {
   registerPendingSpawn,
   rootSpawnKey,
   saveCanvasLayout,
+  saveCanvasViewport,
 } from "./canvasLayoutStore";
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -46,6 +47,30 @@ describe("canvas layout store", () => {
     expect(Object.keys(stored)).toHaveLength(100);
     expect(stored.w0).toBeUndefined();
     expect(stored.w104).toBeDefined();
+  });
+
+  it("keeps the viewport separately from anchors and expanded cards", () => {
+    const storage = memoryStorage();
+    saveCanvasLayout("w", { anchors: { a: { cx: 1, top: 2 } }, expanded: [] }, storage);
+    saveCanvasViewport("w", { x: -120, y: 40, zoom: 0.75 }, storage);
+    expect(loadCanvasLayout("w", storage).viewport).toEqual({ x: -120, y: 40, zoom: 0.75 });
+    // A later layout save does not drop the viewport.
+    saveCanvasLayout("w", { anchors: { a: { cx: 5, top: 2 } }, expanded: ["a:n1"] }, storage);
+    expect(loadCanvasLayout("w", storage)).toEqual({
+      anchors: { a: { cx: 5, top: 2 } },
+      expanded: ["a:n1"],
+      viewport: { x: -120, y: 40, zoom: 0.75 },
+    });
+    // A viewport for a canvas with no layout yet creates the entry.
+    saveCanvasViewport("fresh", { x: 0, y: 0, zoom: 1 }, storage);
+    expect(loadCanvasLayout("fresh", storage)).toEqual({ anchors: {}, expanded: [], viewport: { x: 0, y: 0, zoom: 1 } });
+  });
+
+  it("ignores an invalid viewport", () => {
+    const storage = memoryStorage();
+    saveCanvasViewport("w", { x: Number.NaN, y: 0, zoom: 1 }, storage);
+    saveCanvasViewport("w", { x: 0, y: 0, zoom: 0 }, storage);
+    expect(loadCanvasLayout("w", storage).viewport).toBeUndefined();
   });
 
   it("works without storage", () => {
