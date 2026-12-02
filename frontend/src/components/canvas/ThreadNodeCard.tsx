@@ -77,6 +77,9 @@ export type CardData = {
   /** Controlled fold state; the canvas keeps it so it survives remounts. */
   expanded?: boolean;
   onExpandedChange?: (open: boolean) => void;
+  /** For tool groups: which tool row shows its details. */
+  expandedToolId?: string | null;
+  onExpandedToolChange?: (toolId: string | null) => void;
   compact?: boolean;
   canvasTone?: CanvasToneId;
 };
@@ -410,6 +413,9 @@ function ToolGroupCard(props: {
   onToggle: () => void;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
   onFollowUpTool?: (tool: ThreadNode) => void;
+  /** Controlled: which tool row shows its details. */
+  expandedToolId?: string | null;
+  onExpandedToolChange?: (toolId: string | null) => void;
 }) {
   const itemHeight = 44;
   const itemGap = 8;
@@ -417,7 +423,10 @@ function ToolGroupCard(props: {
   const buttonHeight = 44;
   const buttonCenterY = buttonHeight / 2;
   const connectorWidth = 44;
-  const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
+  const [localExpandedToolId, setLocalExpandedToolId] = useState<string | null>(null);
+  const expandedToolId = props.expandedToolId !== undefined ? props.expandedToolId : localExpandedToolId;
+  const setExpandedToolId = (toolId: string | null) =>
+    props.onExpandedToolChange ? props.onExpandedToolChange(toolId) : setLocalExpandedToolId(toolId);
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   const followUpToolId = props.selected && props.onFollowUpTool ? activeToolId : null;
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -537,9 +546,7 @@ function ToolGroupCard(props: {
                     onClick={(event) => {
                       event.stopPropagation();
                       setActiveToolId(tool.id);
-                      setExpandedToolId((current) =>
-                        hasInlineToolDetails(tool) ? (current === tool.id ? null : tool.id) : null,
-                      );
+                      setExpandedToolId(hasInlineToolDetails(tool) && expandedToolId !== tool.id ? tool.id : null);
                       props.onInspectTool?.(tool, false);
                     }}
                     onDoubleClick={(event) => {
@@ -850,6 +857,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             onToggle={() => setDetailsOpen(!detailsOpen)}
             onInspectTool={onInspectTool}
             onFollowUpTool={onCreateToolBranchDraft}
+            expandedToolId={data.expandedToolId}
+            onExpandedToolChange={data.onExpandedToolChange}
           />
         ) : tn.kind === "write_confirm" || tn.kind === "revert_confirm" ? (
           tn.kind === "write_confirm" && data.confirm?.write ? (
