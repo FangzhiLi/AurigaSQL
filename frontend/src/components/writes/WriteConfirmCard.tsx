@@ -83,7 +83,7 @@ export function WriteConfirmCard({
           <div className="mt-3 flex items-start gap-1.5 text-[12px] text-accent">
             <Pencil className="mt-0.5 h-3 w-3 shrink-0" />
             <span>
-              This changes your copy of <b>{demoCopyOf}</b>. The original demo data stays safe, and you can reset it anytime from Data.
+              This changes your copy of <b>{demoCopyOf}</b>. The original data stays safe, and you can reset it anytime from the Data Source panel.
             </span>
           </div>
         )}
