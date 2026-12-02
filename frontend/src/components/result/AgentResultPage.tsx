@@ -664,7 +664,8 @@ export function AgentResultPage(props: {
                         i > 0 && "border-t border-line/70 pt-5",
                       )}
                     >
-                      <RoundFrame change={roundChange(conv, i)}>
+                      {/* The frame shows once the round has settled, with its result, not while the agent is still answering. */}
+                      <RoundFrame change={isLast && isRunning ? null : roundChange(conv, i)}>
                       <QuestionBubble
                         text={round.question}
                         database={i === 0 ? conv.database : undefined}
