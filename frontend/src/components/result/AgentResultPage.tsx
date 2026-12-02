@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   BarChart3,
@@ -790,23 +790,16 @@ export function AgentResultPage(props: {
 
                       </RoundFrame>
 
-                      {/* A revert started from a round's button is shown after the last round; it stays
-                          outside that round's frame, since it may undo an earlier round. */}
+                      {/* A revert started from a round's button is shown after the last round, with no
+                          question bubble of its own; it stays outside that round's frame, since it may
+                          undo an earlier round. */}
                       {(conv.revertOutcomes ?? [])
                         .filter((outcome) => outcome.turn === i && outcome.startedByButton)
                         .map((outcome) => (
-                          <Fragment key={outcome.revertId}>
-                            <QuestionBubble text="Revert this change" />
-                            <RevertOutcomeLine variant="chat" restoredRows={outcome.restoredRows} />
-                          </Fragment>
+                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} />
                         ))}
 
-                      {placement && placement.round === i && placement.afterProducts && (
-                        <>
-                          <QuestionBubble text="Revert this change" />
-                          {revertCard}
-                        </>
-                      )}
+                      {placement && placement.round === i && placement.afterProducts && revertCard}
 
                       {isLast && conv.provisional && (
                         <ChatStartupNotice conversation={conv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
