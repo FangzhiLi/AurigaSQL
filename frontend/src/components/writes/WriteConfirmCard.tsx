@@ -8,6 +8,7 @@ import { RowDiffTable } from "./RowDiffTable";
 import { diffTable, writeAction, writeQuestion } from "./rowTable";
 
 export const DISCARDED_LINE = "Discarded · nothing was changed";
+export const PROCESSING_LINE = "Processing…";
 
 /** The settled card as one muted line. In chat an applied or reverted write needs no line: the
  *  round's chip says what happened. On the canvas the line keeps the thread readable. */
@@ -18,6 +19,15 @@ function collapsedLine(write: WriteSummary, variant: CardVariant): string | null
   if (variant === "chat") return null;
   if (write.status === "applied") return `Applied · ${write.kind} ${write.rowCount} rows in ${write.table}`;
   return "Reverted";
+}
+
+/** After Don't apply the agent still finishes its turn; until it does, the card reads "Processing…". */
+function Processing({ variant }: { variant: CardVariant }) {
+  return (
+    <div className={cn("text-[12px]", variant === "chat" && "px-1")} role="status">
+      <span className="shimmer-text font-medium">{PROCESSING_LINE}</span>
+    </div>
+  );
 }
 
 function Line({ text, variant, error }: { text: string; variant: CardVariant; error?: string | null }) {
@@ -34,16 +44,20 @@ export function WriteConfirmCard({
   variant,
   write,
   onAnswer,
+  settling = false,
 }: {
   variant: CardVariant;
   write: WriteSummary;
   onAnswer: (decision: "apply" | "discard") => void | Promise<void>;
+  settling?: boolean; // the agent is still finishing this write's turn
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pop = usePopDismiss();
 
-  if (write.status === "pending" && pop.phase === "popped") return <Line text={DISCARDED_LINE} variant={variant} />;
+  const declined = (write.status === "pending" && pop.phase === "popped")
+    || (write.status === "discarded" && write.reason !== "conflict" && pop.phase !== "popping");
+  if (declined) return settling ? <Processing variant={variant} /> : <Line text={DISCARDED_LINE} variant={variant} />;
   if (write.status !== "pending" && pop.phase !== "popping") {
     const line = collapsedLine(write, variant);
     return line ? <Line text={line} variant={variant} error={error} /> : null;

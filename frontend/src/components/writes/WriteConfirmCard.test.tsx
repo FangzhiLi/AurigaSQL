@@ -261,3 +261,18 @@ describe("guardAnswer", () => {
     expect(await guardAnswer(() => { throw "boom"; })).toBe("boom");
   });
 });
+
+describe("WriteConfirmCard after Don't apply", () => {
+  it("reads Processing… while the agent finishes the turn, then the Discarded line", () => {
+    const declined = { ...write, status: "discarded" as const, reason: "declined" };
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={declined} settling onAnswer={noop} />)).toContain("Processing…");
+    const done = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={declined} onAnswer={noop} />);
+    expect(done).toContain("Discarded · nothing was changed");
+    expect(done).not.toContain("Processing");
+  });
+
+  it("shows a conflict at once, even while the turn runs", () => {
+    const conflict = { ...write, status: "discarded" as const, reason: "conflict" };
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={conflict} settling onAnswer={noop} />)).toContain("Not applied: data changed since preview");
+  });
+});

@@ -684,6 +684,7 @@ export function AgentResultPage(props: {
                             key={writeId}
                             variant="chat"
                             write={write}
+                            settling={isLast && isRunning}
                             onAnswer={(decision) => props.onAnswerWrite?.(conv.id, writeId, decision)}
                           />
                         ) : null;

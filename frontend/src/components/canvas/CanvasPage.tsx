@@ -1110,6 +1110,7 @@ function CanvasInner(props: {
         let cursorY = baseY;
         let questionsSeen = 0;
         const roundTexts = buildRounds(conv).map((round) => round.finalText);
+        const lastTurn = Math.max(0, groups.filter((g) => groupCardContent(g.nodes).kind === "question").length - 1);
         groups.forEach((group, gi) => {
           const lastGroup = gi === groups.length - 1;
           const tn = groupCardContent(group.nodes);
@@ -1215,6 +1216,7 @@ function CanvasInner(props: {
                       onAnswerWrite: (decision) => props.onAnswerWrite?.(conv.id, tn.refId ?? "", decision),
                       onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),
+                      settling: isRunningConversation(conv) && turn === lastTurn,
                     }
                   : undefined,
               actionGap: rowGapY,
