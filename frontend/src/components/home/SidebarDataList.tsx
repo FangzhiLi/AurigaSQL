@@ -209,7 +209,8 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
     </button>
   );
 
-  const resettable = !!props.onResetSource && needsReset(source);
+  // The reset endpoint only accepts demo sources, so test_write sources never get Reset.
+  const resettable = !!props.onResetSource && source.source_type === "demo" && needsReset(source);
   const resetButton = resettable && (
     <button
       type="button"
@@ -222,7 +223,8 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
       Reset
     </button>
   );
-  const resetLine = resettable && (
+  const changesOnly = !resettable && source.source_type !== "demo" && (source.write_state?.changes ?? 0) > 0;
+  const resetLine = (resettable || changesOnly) && (
     <ResetLine
       source={source}
       confirming={confirming}
@@ -303,6 +305,7 @@ function GroupHeader(props: {
   const Chevron = props.open ? ChevronDown : ChevronRight;
   const count = props.filtering ? `${group.sources.length} of ${group.total}` : String(group.total);
   const hint = groupHint(group);
+  const disconnectable = !!props.onDisconnect && isDemoGroupId(group.id);
   return (
     <div className="group mt-1 flex items-center gap-1 rounded-[9px] pr-1 hover:bg-hover">
       <button
@@ -315,26 +318,33 @@ function GroupHeader(props: {
         <span className="truncate">{group.label}</span>
         <span className="font-normal text-faint">{count}</span>
       </button>
-      {hint && (
-        <span
-          title={hint.title}
-          className={cn("mr-1.5 flex shrink-0 items-center gap-1 text-[11px] text-faint", props.onDisconnect && isDemoGroupId(group.id) && "group-hover:hidden")}
-        >
-          <hint.Icon className="h-3 w-3" />
-          {hint.label}
+      {(hint || disconnectable) && (
+        <span data-group-slot="true" className="mr-1.5 grid shrink-0 items-center justify-items-end">
+          {hint && (
+            <span
+              title={hint.title}
+              className={cn(
+                "col-start-1 row-start-1 flex items-center gap-1 text-[11px] text-faint transition",
+                disconnectable && "group-hover:opacity-0 group-focus-within:opacity-0",
+              )}
+            >
+              <hint.Icon className="h-3 w-3" />
+              {hint.label}
+            </span>
+          )}
+          {disconnectable && (
+            <button
+              type="button"
+              title={`Disconnect ${group.label}`}
+              aria-label={`Disconnect ${group.label}`}
+              onClick={() => props.onDisconnect?.(group.id as DemoGroupId)}
+              className={cn(HOVER_ACTION, "col-start-1 row-start-1 group-focus-within:opacity-100")}
+            >
+              <Unplug className="h-3 w-3" />
+              Disconnect
+            </button>
+          )}
         </span>
-      )}
-      {props.onDisconnect && isDemoGroupId(group.id) && (
-        <button
-          type="button"
-          title={`Disconnect ${group.label}`}
-          aria-label={`Disconnect ${group.label}`}
-          onClick={() => props.onDisconnect?.(group.id as DemoGroupId)}
-          className={HOVER_ACTION}
-        >
-          <Unplug className="h-3 w-3" />
-          Disconnect
-        </button>
       )}
     </div>
   );

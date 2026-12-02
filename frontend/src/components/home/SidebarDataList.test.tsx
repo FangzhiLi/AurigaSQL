@@ -278,4 +278,24 @@ describe("demo write state in the sidebar", () => {
   it("has no editable hint when no source in the group is writable", () => {
     expect(view([bird[1]])).not.toContain("editable");
   });
+
+  it("keeps the hint and Disconnect in one right-aligned slot on a demo header", () => {
+    const html = view([financial, bird[2]], { openAll: true });
+    const slot = html.match(/<span data-group-slot="true"[^>]*>(.*?)<\/span><\/div>/)?.[1] ?? "";
+    expect(slot).toContain("editable");
+    expect(slot).toContain('aria-label="Disconnect BIRD"');
+    expect(slot).toContain("group-focus-within:opacity-100");
+    expect(slot).toContain("group-focus-within:opacity-0");
+  });
+
+  it("shows changes but no Reset on a test_write source", () => {
+    const testWrite = { ...source("t1", "test_write", "sandbox"), source_type: "test_write" as const };
+    const html = view([withWrites(testWrite, 2)], { openAll: true });
+    expect(html).toContain("2 changes");
+    expect(html).not.toContain("Reset to the original data");
+    expect(html).not.toContain("Demo data was updated");
+    const updated = view([withWrites(testWrite, 0, true)], { openAll: true });
+    expect(updated).not.toContain("Demo data was updated");
+    expect(updated).not.toContain("Reset to the original data");
+  });
 });
