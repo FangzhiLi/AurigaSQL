@@ -129,6 +129,30 @@ describe("layoutCanvas", () => {
     expect(result.threads.bc.top).toBe(result.cards["b:n1"].y);
   });
 
+  it("pushes only the follow-up that hits another thread, not its parent", () => {
+    // a's follow-up sits under b; b grows into it.
+    const threads = [thread("a", [64, 43, 133]), thread("b", [64, 600]), thread("ac", [82, 43], { threadId: "a", cardId: "a:n2" })];
+    const anchors: Record<string, ThreadAnchor> = { a: { cx: 200, top: 100 }, b: { cx: 840, top: 0 }, ac: { dx: 640, dy: 0 } };
+    const result = layoutCanvas({ threads, anchors });
+    expect(result.threads.a.top).toBe(100);
+    expect(result.threads.ac.top).toBe(result.threads.b.box.bottom + GAP);
+    expectNoOverlap(Object.values(result.threads).map((t) => t.box));
+  });
+
+  it("lets a running thread push the threads below once per step, not once per card", () => {
+    const running = (heights: number[]): LayoutThread => ({ ...thread("a", heights), growthStep: 320 });
+    const anchors: Record<string, ThreadAnchor> = { a: { cx: 200, top: 0 }, b: { cx: 200, top: 600 } };
+    const below = (heights: number[]) => layoutCanvas({ threads: [running(heights), thread("b", [100])], anchors }).threads.b.top;
+    // 100 tall + slack fits the first step (320): b stays.
+    expect(below([100])).toBe(600);
+    // 350 tall: the second step (640) reaches b, which moves once.
+    expect(below([100, 200])).toBe(640 + GAP);
+    // 420 tall: still inside the second step, so b does not move again.
+    expect(below([100, 200, 20])).toBe(640 + GAP);
+    // Finished (no step): b goes back to where the content alone puts it.
+    expect(layoutCanvas({ threads: [thread("a", [100, 200, 20]), thread("b", [100])], anchors }).threads.b.top).toBe(600);
+  });
+
   it("pushes an open question box out of a growing thread's way", () => {
     const result = layoutCanvas({
       threads: [thread("a", [100, 500])],
