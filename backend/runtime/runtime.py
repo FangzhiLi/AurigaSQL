@@ -394,6 +394,13 @@ class DbAgentRuntime:
             "error": state.error,
         }
 
+    def source_busy(self, source_id: str) -> bool:
+        """True while a chat on this source is running or a write/revert on it awaits confirmation."""
+        if any(s.running and s.data_session.source.id == source_id for s in self._sessions.values()):
+            return True
+        waits = (*self.writes._write_waits, *self.writes._revert_waits)
+        return any(key[0] == source_id for key in waits)
+
     def has_session(self, task_id: str) -> bool:
         return task_id in self._sessions
 
