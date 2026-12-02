@@ -259,4 +259,16 @@ describe("buildNodes", () => {
     const nodes = buildNodes(timeline, "q");
     expect(nodes.map((n) => n.id)).toEqual(["n0", "n1"]);
   });
+
+  it("turns write and revert requests into confirm nodes carrying the ref id", () => {
+    const timeline: TimelineEvent[] = [
+      { kind: "write_request", writeId: "w1" },
+      { kind: "revert_request", revertId: "r1" },
+      { kind: "write_request", writeId: "w1" },
+    ];
+    const nodes = buildNodes(timeline, "q");
+    expect(nodes.map((n) => n.kind)).toEqual(["question", "write_confirm", "revert_confirm"]);
+    expect(nodes[1]).toMatchObject({ refId: "w1", body: "" });
+    expect(nodes[2]).toMatchObject({ refId: "r1" });
+  });
 });

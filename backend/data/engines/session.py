@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from data.models import DataSource
+from data.sources_test_write import is_writable
 
 from .models import DataSourceSession
 
@@ -23,7 +24,9 @@ def create_data_session(source: DataSource, task_id: str, *, temporary: bool = F
         raise ValueError(f"Unsupported data engine: {source.engine}")
 
     if not temporary:
-        return engine.create_session(source, task_id)
+        session = engine.create_session(source, task_id)
+        session.writable = is_writable(source)
+        return session
 
     workspace = TemporaryDirectory(prefix="aurigasql-temporary-")
     try:

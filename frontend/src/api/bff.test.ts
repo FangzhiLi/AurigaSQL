@@ -247,4 +247,58 @@ describe("bff api contract", () => {
     const { models } = await bff.models();
     expect(models[0].label).toBe(expected);
   });
+
+  it("parses a blocked revert plan with its blocked rows and SQL", async () => {
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      revert_id: "r1", source_id: "src1", status: "blocked", target_ids: ["w1"], reason: "changed outside",
+      writes: [{ write_id: "w1", thread_label: "Chat", table: "t", kind: "update", rows: [{ before: { id: 1 }, after: { id: 2 } }] }],
+      blocked_rows: [{ table: "t", key: { id: 1 }, expected: { id: 2 }, current: { id: 9 }, found_by_write: null }],
+      sql: ["UPDATE t SET id = 1"],
+    }), { status: 200, statusText: "OK" })));
+    const { bff } = await import("./bff");
+    await expect(bff.revert("src1", ["w1"])).resolves.toMatchObject({
+      revertId: "r1", sourceId: "src1", status: "blocked", targetIds: ["w1"], reason: "changed outside", answering: false, startedByButton: false,
+      blockedRows: [{ table: "t", key: { id: 1 }, expected: { id: 2 }, current: { id: 9 }, foundByWrite: null }],
+      sql: ["UPDATE t SET id = 1"],
+    });
+  });
+  const stubJson = (body: unknown) => {
+    vi.stubGlobal("window", {
+      aurigaDesktop: { backendBase: "http://bff.test" },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 200, statusText: "OK" })));
+  };
+
+  it("carries the primary key columns of writes and revert plan writes", async () => {
+    const rows = [{ before: { name: "Ann", customer_id: 7 }, after: { name: "Bo", customer_id: 7 } }];
+    stubJson({ writes: [{
+      write_id: "w1", turn: 0, table: "customers", kind: "update", pk: ["customer_id"], row_count: 1, rows, status: "applied",
+    }] });
+    let { bff } = await import("./bff");
+    expect((await bff.listWrites("t1", "src1")).writes[0].pk).toEqual(["customer_id"]);
+    vi.resetModules();
+    stubJson({
+      revert_id: "r1", source_id: "src1", status: "ok", target_ids: ["w1"], reason: "", sql: [], blocked_rows: [],
+      writes: [{ write_id: "w1", thread_label: "", table: "customers", kind: "update", pk: ["customer_id"], rows }],
+    });
+    ({ bff } = await import("./bff"));
+    expect((await bff.revert("src1", ["w1"])).writes[0].pk).toEqual(["customer_id"]);
+  });
+
+  it("counts the rows a confirmed revert restored", async () => {
+    stubJson({ status: "reverted", revert_id: "r1", writes: [
+      { write_id: "w2", row_count: 2, rows: [] }, { write_id: "w1", row_count: 1, rows: [] },
+    ] });
+    const { bff } = await import("./bff");
+    await expect(bff.confirmRevert("src1", "r1", "revert")).resolves.toEqual({
+      status: "reverted", writeIds: ["w2", "w1"], restoredRows: 3,
+    });
+  });
 });

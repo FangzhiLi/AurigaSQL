@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { RevertedTag, WriteNote, WriteNoteGate } from "../result/WriteNote";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
   ArrowUp,
@@ -19,6 +20,10 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import type { ThreadNode } from "../../lib/buildNodes";
+import type { RevertOutcome, RevertPlan, WriteSummary } from "../../state/types";
+import { WriteConfirmCard } from "../writes/WriteConfirmCard";
+import { RevertConfirmCard } from "../writes/RevertConfirmCard";
+import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
 import { formatCell, parseResultTable } from "../../lib/parseResultTable";
 import { stripSystemNote } from "../../lib/stripSystemNote";
 import { getCanvasTone, type CanvasToneId } from "../../lib/canvasTones";
@@ -28,6 +33,8 @@ import { cardLabel, toolActionLabel, toolGroupButtonLabel } from "./cardKind";
 import { isRunSqlTool, isSqlInputTool, isValidationTool } from "../../lib/toolLabels";
 import { cardCopyPayload, writeCopyPayload, type CopyableCard } from "../../lib/cardCopy";
 import { ToolResultView } from "./ToolPresentation";
+import { ActionPillRow, RevertPill, pillClass } from "./RevertPill";
+import type { RevertButtonState } from "../../lib/writeState";
 
 /** Real action nodes come from buildNodes; "working" (ghost while the agent
  *  runs) and "error" are synthesized per-thread by CanvasPage — every action
@@ -40,14 +47,30 @@ export type CardContent =
 
 export type ThreadFooter = { state: "ended" } | null;
 
+/** What a write_confirm / revert_confirm card needs: the live write or plan and its actions. */
+export type ConfirmData = {
+  write?: WriteSummary;
+  plan?: RevertPlan;
+  outcome?: RevertOutcome; // a revert that went through: shown as one collapsed line
+  onAnswerWrite?: (decision: "apply" | "discard") => void | Promise<void>;
+  onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;
+  onDismissRevert?: () => void;
+};
+
 export type CardData = {
   tn: CardContent;
+  confirm?: ConfirmData;
   pulse: boolean;       // waiting for the user's answer — click to target the composer
   footer: ThreadFooter; // "— ended —" under the LAST node of a finished thread
   onHeightChange?: (height: number) => void;
   onBranch?: (prompt: string) => void | Promise<void>;
   onCreateToolBranchDraft?: (tool: ThreadNode) => void;
   onCreateBranchDraft?: () => void;
+  revert?: { status: RevertButtonState["status"]; onRevert: () => void };
+  actionGap?: number; // vertical gap to the next card; the action pills centre in it
+  reverted?: boolean; // write_confirm and answer cards of a reverted turn: dimmed, answer card tagged
+  hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
+  writeNote?: string | null; // why nothing changed (answer cards only), shown at the top of the card
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
   branchOrigin?: { label: string };
@@ -559,7 +582,7 @@ function ToolGroupCard(props: {
 }
 
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
-  const { tn, pulse, footer, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, branchOrigin, compact } = data;
+  const { tn, pulse, footer, writeNote, hideResult, reverted, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
   const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
   const [answerDraft, setAnswerDraft] = useState("");
@@ -593,6 +616,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
   const groupTargetHandleStyle = tn.kind === "tool_group" ? { left: 160 } : undefined;
   const groupSourceHandleStyle =
     tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 44 } : undefined;
+  const dimmed = !!reverted && (isAnswer || tn.kind === "write_confirm");
   const cardClassName =
     tn.kind === "tool_group"
       ? cn(cardWidthClass, "transition-shadow")
@@ -601,10 +625,12 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           "rounded-2xl border px-4 py-3 transition-shadow",
           isMe ? "border-line bg-card" : "border-accent/30 bg-card",
           isAnswer && "border-accent bg-accent-soft",
-          tn.kind === "agent_question" && "border-accent/60 bg-accent-soft/60",
+          (tn.kind === "agent_question" || tn.kind === "write_confirm" || tn.kind === "revert_confirm") && "border-accent/60 bg-accent-soft/60",
           detailsOpen ? "shadow-lg" : "shadow-sm",
           selected && "border-accent shadow-[0_0_0_4px_var(--accent-soft)]",
           pulse && "animate-pulse border-accent",
+          dimmed && "opacity-60",
+          dimmed && !selected && "!border-line",
         );
 
   useEffect(() => {
@@ -754,31 +780,33 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       />
 
       {selected && branchable && onCreateBranchDraft && (
+        <ActionPillRow
+          gap={actionGap ?? 50}
+          compact={compact}
+          secondary={revert ? <RevertPill status={revert.status} onRevert={revert.onRevert} compact={compact} /> : undefined}
+          primary={
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             onCreateBranchDraft();
           }}
-          className={cn(
-            "nodrag nopan absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 border border-line bg-card/95 font-semibold text-ink shadow-[0_14px_34px_rgba(15,23,42,0.12)] transition hover:bg-card",
-            compact
-              ? "top-[calc(100%+7px)] rounded-[13px] px-2.5 py-1 text-[11px]"
-              : "top-[calc(100%+10px)] rounded-[15px] px-3 py-1.5 text-[13px]",
-          )}
+          className={cn(pillClass(compact), "hover:bg-card")}
           aria-label="Follow up from this card"
         >
-          <GitBranch className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
+          <GitBranch className={cn("shrink-0", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
           Follow Up
           <span className="text-muted">F</span>
         </button>
+          }
+        />
       )}
 
       <div
         ref={cardRef}
         className={cardClassName}
         style={
-          canvasTone
+          canvasTone && !(dimmed && !selected)
             ? {
                 borderColor: canvasTone.border,
                 boxShadow: selected
@@ -799,6 +827,19 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             onInspectTool={onInspectTool}
             onFollowUpTool={onCreateToolBranchDraft}
           />
+        ) : tn.kind === "write_confirm" || tn.kind === "revert_confirm" ? (
+          tn.kind === "write_confirm" && data.confirm?.write ? (
+            <WriteConfirmCard variant="canvas" write={data.confirm.write} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
+          ) : tn.kind === "revert_confirm" && data.confirm?.plan ? (
+            <RevertConfirmCard
+              variant="canvas"
+              plan={data.confirm.plan}
+              onAnswer={(d) => data.confirm?.onAnswerRevert?.(d)}
+              onDismiss={() => data.confirm?.onDismissRevert?.()}
+            />
+          ) : tn.kind === "revert_confirm" && data.confirm?.outcome ? (
+            <RevertOutcomeLine variant="canvas" restoredRows={data.confirm.outcome.restoredRows} />
+          ) : null
         ) : foldable ? (
           <>
             {/* fold level 0: name only */}
@@ -871,10 +912,12 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
                 )}
               </div>
             )}
+            {isAnswer && <WriteNote text={writeNote} />}
             {isAnswer && (
               <div className="mb-1 flex items-center gap-1">
                 <CardCopyButton card={tn} compact={compact} />
                 <span className="text-[11px] font-medium text-accent">Final Result</span>
+                {dimmed && <RevertedTag className="ml-auto" />}
               </div>
             )}
             {tn.kind === "agent_question" && (
@@ -887,7 +930,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             )}
 
             {isAnswer ? (
-              <FinalAnswerPreview result={result} />
+              <WriteNoteGate hide={!!hideResult}><FinalAnswerPreview result={result} /></WriteNoteGate>
             ) : (
               result !== undefined && <ResultBlock result={result} />
             )}

@@ -26,6 +26,7 @@ class DataSourceSession:
     workspace_dir: Path
     cleanup_paths: list[Path] | None = None
     temporary_workspace: TemporaryDirectory | None = None
+    writable: bool = False
 
     def public_source(self) -> dict:
         return self.source.to_public_dict()

@@ -22,6 +22,8 @@ function conv(id: string, timeline: TimelineEvent[], extra: Partial<Conversation
     sseConnected: true,
     error: null,
     createdAt: 1,
+    writes: {},
+    pendingRevert: null,
     ...extra,
   };
 }
@@ -130,5 +132,11 @@ describe("buildBranchParentContext", () => {
 
   it("returns undefined without a target", () => {
     expect(buildBranchParentContext([threadA], null)).toBeUndefined();
+  });
+
+  it("leaves confirm cards out of the branch context", () => {
+    const c = conv("C", [...sqlTool("c1", "C-r1"), { kind: "write_request", writeId: "w1" }, ...sqlTool("c2", "C-r2")]);
+    const cards = branchContextCards([c], { parentThreadId: "C", parentNodeId: null } as never);
+    expect(cards.map((x) => x.node.kind)).toEqual(["question", "tool", "tool"]);
   });
 });

@@ -22,6 +22,8 @@ function conv(timeline: TimelineEvent[], title = "Q1"): Conversation {
     sseConnected: true,
     error: null,
     createdAt: 1,
+    writes: {},
+    pendingRevert: null,
   };
 }
 
@@ -83,5 +85,27 @@ describe("buildRounds", () => {
     ];
     const rounds = buildRounds(conv(timeline));
     expect(rounds[0].clarifications).toEqual([{ q: "which year?", a: "2024" }]);
+  });
+
+  it("collects the write and revert ids of each round", () => {
+    const rounds = buildRounds(conv([
+      { kind: "write_request", writeId: "w1" },
+      { kind: "revert_request", revertId: "r1" },
+      { kind: "user_msg", text: "Q2" },
+      { kind: "write_request", writeId: "w2" },
+    ]));
+    expect(rounds.map((r) => r.writeIds)).toEqual([["w1"], ["w2"]]);
+    expect(rounds.map((r) => r.revertIds)).toEqual([["r1"], []]);
+  });
+});
+
+describe("buildRounds finalText", () => {
+  it("is the final_answer text only, not other agent text", () => {
+    const r = buildRounds(conv([
+      { kind: "final", text: "narration" },
+      { kind: "final_answer", text: "Sorry, no.", sql: null, result: null },
+    ]))[0];
+    expect(r.finalText).toBe("Sorry, no.");
+    expect(buildRounds(conv([{ kind: "final", text: "narration" }]))[0].finalText).toBeNull();
   });
 });

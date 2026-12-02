@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { toast } from "sonner";
 import { HomePage } from "./components/home/HomePage";
 import { WorkspaceSetupPage } from "./components/workspace/WorkspaceSetupPage";
@@ -62,7 +62,10 @@ function canvasWorkIdForStart(
 
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState, loadAppState);
-  const chat = useChat(dispatch);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const getConversation = useCallback((id: string) => stateRef.current.conversations.find((c) => c.id === id), []);
+  const chat = useChat(dispatch, getConversation);
   const startingChats = useRef(new Map<string, ChatStartup>());
   const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
   const [temporarySession, setTemporarySession] = useState<TemporarySession | null>(null);
@@ -147,6 +150,11 @@ export default function App() {
   }, [chat.subscribe, state.conversations]);
 
   const activeConversation = state.conversations.find((c) => c.id === state.activeId) ?? null;
+  // Opening (or reloading into) a conversation on a writable source rebuilds its write cards.
+  const activeWritableId = activeConversation?.source?.source_type === "test_write" ? activeConversation.id : null;
+  useEffect(() => {
+    if (activeWritableId) void chat.syncWrites(activeWritableId);
+  }, [activeWritableId, chat.syncWrites]);
   useEffect(() => {
     if (!temporarySession) return;
     const onPageHide = (event: PageTransitionEvent) => {
@@ -453,6 +461,10 @@ export default function App() {
         onOpen={openConversation}
         onDeleteConversation={onDeleteConversation}
         onAnswer={chat.answerPending}
+        onAnswerWrite={chat.answerWrite}
+        onAnswerRevert={chat.answerRevert}
+        onRevertTurn={chat.revertTurn}
+        onDismissRevert={(id) => dispatch({ type: "DISMISS_REVERT", id })}
         onFollowUp={(_database, query) =>
           Promise.resolve(
             chat.sendMessage(activeConversation.id, query, modelId, activeConversation.rawEvents.length - 1),
@@ -535,6 +547,10 @@ export default function App() {
           );
         }}
         onAnswer={chat.answerPending}
+        onAnswerWrite={chat.answerWrite}
+        onAnswerRevert={chat.answerRevert}
+        onRevertTurn={chat.revertTurn}
+        onDismissRevert={(id) => dispatch({ type: "DISMISS_REVERT", id })}
         onStop={stopConversation}
         onConfirmStartupSource={confirmSubmittedSource}
         onNewFlow={newFlow}

@@ -1,7 +1,8 @@
-import { buildTimeline, type RawAgentEvent } from "../lib/buildTimeline";
+import { blockedRevertId, buildTimeline, isWriteEvent, type RawAgentEvent, type WriteEvent } from "../lib/buildTimeline";
 import { conversationWorkId } from "../lib/conversationHistory";
-import type { Action, AppState, Conversation } from "./types";
+import type { Action, AppState, Conversation, RevertOutcome, RevertPlan, WriteRejection, WriteSummary } from "./types";
 import { normalizeSidebarWidth } from "../lib/sidebarWidth";
+import { isLivePlan, isStale, toBlockedRows } from "../lib/writeState";
 import { assignHistoryAvatar } from "../lib/historyAvatar";
 
 function patch(
@@ -26,6 +27,131 @@ function statusFromEvents(events: RawAgentEvent[], fallback: Conversation["statu
   if (events.some((evt) => evt.type === "error")) return "error";
   if (events.some((evt) => evt.type === "final_answer" || evt.type === "done" || isSubmitEvent(evt))) return "done";
   return events.length > 0 ? "active" : fallback;
+}
+
+function markWrites(
+  writes: Record<string, WriteSummary>, ids: string[], status: WriteSummary["status"], reason?: string,
+) {
+  const next = { ...writes };
+  for (const id of ids) if (next[id]) next[id] = { ...next[id], status, reason };
+  return next;
+}
+
+/** A pk list from the wire, only when it is one (older payloads have none). */
+function pkOf(value: unknown): { pk?: string[] } {
+  return Array.isArray(value) && value.every((c) => typeof c === "string") ? { pk: value } : {};
+}
+
+function addOutcome(outcomes: RevertOutcome[] | undefined, outcome: RevertOutcome | undefined): RevertOutcome[] | undefined {
+  if (!outcome || outcomes?.some((o) => o.revertId === outcome.revertId)) return outcomes;
+  return [...(outcomes ?? []), outcome];
+}
+
+/** Sets a write's status from an event or snapshot, unless a newer status is already known. */
+function setWrite(writes: Record<string, WriteSummary>, write: WriteSummary): Record<string, WriteSummary> {
+  const known = writes[write.writeId];
+  if (known && isStale(write.status, known.status)) return writes;
+  return { ...writes, [write.writeId]: write };
+}
+
+function markWritesRanked(writes: Record<string, WriteSummary>, ids: string[], status: WriteSummary["status"]) {
+  let next = writes;
+  for (const id of ids) if (writes[id]) next = setWrite(next, { ...writes[id], status });
+  return next;
+}
+
+type WriteState = Pick<Conversation, "writes" | "pendingRevert" | "writeRejections">;
+
+/** Applies a stream event to the write state. Never touches the conversation status. */
+function applyWriteEvent(c: Conversation, evt: RawAgentEvent): WriteState {
+  const { writes, pendingRevert, writeRejections } = c;
+  if (evt.type === "runtime_status") {
+    // The agent resumes once a revert it proposed is settled (declined or timed out).
+    const stale = evt.status === "running" && isLivePlan(pendingRevert) && !pendingRevert.startedByButton;
+    return { writes, pendingRevert: stale ? null : pendingRevert, writeRejections };
+  }
+  if (!isWriteEvent(evt)) return { writes, pendingRevert, writeRejections };
+  if (evt.type === "write_rejected") {
+    const rejection: WriteRejection = {
+      category: evt.category as WriteRejection["category"], rows: evt.rows ?? null, limit: evt.limit ?? null,
+    };
+    return { writes, pendingRevert, writeRejections: { ...writeRejections, [evt.turn]: rejection } };
+  }
+  switch (evt.type) {
+    case "write_confirmation_request":
+      return {
+        pendingRevert,
+        writes: setWrite(writes, {
+          writeId: evt.write_id, turn: evt.turn, table: evt.table, kind: evt.kind,
+          rowCount: evt.row_count, rows: evt.rows, status: "pending", ...pkOf(evt.pk),
+        }),
+      };
+    case "write_applied": {
+      const known = writes[evt.write_id];
+      return {
+        pendingRevert,
+        writes: setWrite(writes, {
+          writeId: evt.write_id, turn: evt.turn, table: evt.table, kind: evt.kind,
+          rows: known?.rows ?? [], rowCount: evt.row_count, status: "applied", ...pkOf(known?.pk),
+        }),
+      };
+    }
+    case "write_discarded": {
+      const known = writes[evt.write_id];
+      return {
+        pendingRevert,
+        writes: known ? setWrite(writes, { ...known, status: "discarded", reason: evt.reason }) : writes,
+      };
+    }
+    case "revert_confirmation_request": {
+      const plan: RevertPlan = {
+        revertId: evt.revert_id,
+        sourceId: c.source?.id ?? "",
+        status: evt.status,
+        targetIds: evt.target_ids ?? [],
+        writes: evt.writes.map((w) => ({
+          writeId: w.write_id, threadLabel: w.thread_label, table: w.table, kind: w.kind, rows: w.rows, ...pkOf(w.pk),
+        })),
+        reason: "",
+        startedByButton: false,
+        blockedRows: [],
+        sql: [],
+        answering: false,
+      };
+      return { writes, pendingRevert: plan };
+    }
+    case "write_reverted":
+      return {
+        writes: markWritesRanked(writes, evt.write_ids, "reverted"),
+        pendingRevert: pendingRevert?.writes.some((w) => evt.write_ids.includes(w.writeId)) ? null : pendingRevert,
+      };
+    case "revert_blocked": {
+      const plan: RevertPlan = {
+        revertId: blockedRevertId(evt.write_ids),
+        sourceId: c.source?.id ?? "",
+        status: "blocked",
+        targetIds: evt.write_ids,
+        writes: evt.write_ids.flatMap((id) => {
+          const w = writes[id];
+          return w ? [{ writeId: id, threadLabel: "", table: w.table, kind: w.kind, rows: w.rows, ...pkOf(w.pk) }] : [];
+        }),
+        reason: evt.reason,
+        startedByButton: false,
+        blockedRows: toBlockedRows(evt.rows),
+        sql: Array.isArray(evt.sql) ? evt.sql : [],
+        answering: false,
+      };
+      return { writes, pendingRevert: plan };
+    }
+  }
+}
+
+/** Folds the events a snapshot adds (those beyond what is already held) into the write state. */
+function foldWriteEvents(c: Conversation, events: RawAgentEvent[]): WriteState {
+  return events.slice(c.rawEvents.length).reduce<WriteState>(
+    (acc, evt) => applyWriteEvent({ ...c, ...acc }, evt),
+    { writes: c.writes, pendingRevert: c.pendingRevert, writeRejections: c.writeRejections },
+  );
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -54,6 +180,9 @@ export function reducer(state: AppState, action: Action): AppState {
         sseConnected: false,
         error: null,
         createdAt: action.createdAt,
+        writes: {},
+        writeRejections: {},
+        pendingRevert: null,
       };
       Object.assign(conversation, assignHistoryAvatar(state.conversations, conversation));
       return {
@@ -115,6 +244,9 @@ export function reducer(state: AppState, action: Action): AppState {
         sseConnected: false,
         error: null,
         createdAt: pending?.createdAt ?? action.createdAt,
+        writes: {},
+        writeRejections: {},
+        pendingRevert: null,
       };
       Object.assign(conv, pending ? {
         historyAvatar: pending.historyAvatar, historyAvatarVariant: pending.historyAvatarVariant,
@@ -170,6 +302,9 @@ export function reducer(state: AppState, action: Action): AppState {
         sseConnected: false,
         error: null,
         createdAt: action.createdAt,
+        writes: {},
+        writeRejections: {},
+        pendingRevert: null,
       };
       Object.assign(conv, assignHistoryAvatar(state.conversations, conv));
       return {
@@ -208,6 +343,14 @@ export function reducer(state: AppState, action: Action): AppState {
         };
       }
       const evt = action.event as RawAgentEvent;
+      if (isWriteEvent(evt)) {
+        // Applied even after done/stopped (a cancel's write_discarded can trail `done`), and it
+        // never reopens the conversation: only the write state changes.
+        return patch(state, action.id, (c) => {
+          const rawEvents = [...c.rawEvents, evt];
+          return { ...c, ...applyWriteEvent(c, evt), rawEvents, timeline: buildTimeline(rawEvents) };
+        });
+      }
       const isDone = evt.type === "final_answer" || evt.type === "done" || isSubmitEvent(evt);
       const isError = evt.type === "error";
       return patch(state, action.id, (c) => {
@@ -229,6 +372,7 @@ export function reducer(state: AppState, action: Action): AppState {
           status,
           turnInFlight: isDone || isError || status === "done" || status === "stopped" ? false : running || c.turnInFlight,
           error,
+          pendingRevert: applyWriteEvent(c, evt).pendingRevert,
         };
       });
     }
@@ -245,13 +389,48 @@ export function reducer(state: AppState, action: Action): AppState {
         const running = snapshot.execution_status === "running";
         const status = stopped ? "stopped" : error ? "error" : done ? "done" : pendingQuestion ? "waiting_user" : running ? "active" : statusFromEvents(events, c.status);
         return {
-          ...c, rawEvents: events, timeline: buildTimeline(events),
+          ...c, ...foldWriteEvents(c, events), rawEvents: events, timeline: buildTimeline(events),
           pendingQuestion: stopped || done || error ? null : pendingQuestion,
           status, error, turnInFlight: !stopped && !done && !error && (running || !!pendingQuestion || (snapshot.execution_status === "idle" && c.turnInFlight)),
         };
       });
       const restored = next.conversations.find((c) => c.id === action.id);
       return { ...next, answerTarget: restored?.pendingQuestion ? action.id : next.answerTarget === action.id ? null : next.answerTarget };
+    }
+    case "WRITES_SYNCED":
+      return patch(state, action.id, (c) => ({
+        ...c,
+        writes: action.writes.reduce(setWrite, c.writes),
+      }));
+    case "WRITE_ANSWERED":
+      return patch(state, action.id, (c) => ({
+        ...c, writes: markWrites(c.writes, [action.writeId], action.status, action.reason),
+      }));
+    case "REVERT_PLANNED":
+      return patch(state, action.id, (c) => ({ ...c, pendingRevert: action.plan }));
+    case "REVERT_ANSWERING":
+      return patch(state, action.id, (c) => c.pendingRevert
+        ? { ...c, pendingRevert: { ...c.pendingRevert, answering: action.answering, error: undefined } } : c);
+    case "REVERT_FAILED":
+      return patch(state, action.id, (c) => c.pendingRevert
+        ? { ...c, pendingRevert: { ...c.pendingRevert, answering: false, error: action.message } } : c);
+    case "DISMISS_REVERT":
+      return patch(state, action.id, (c) => (c.pendingRevert && !isLivePlan(c.pendingRevert) ? { ...c, pendingRevert: null } : c));
+    case "REVERT_SETTLED": {
+      const settled = patch(state, action.id, (c) => ({
+        ...c,
+        pendingRevert: null,
+        revertOutcomes: action.reverted ? addOutcome(c.revertOutcomes, action.outcome) : c.revertOutcomes,
+      }));
+      if (!action.reverted || action.writeIds.length === 0) return settled;
+      // A cascade reverts writes of other threads too; write ids are unique per source.
+      return {
+        ...settled,
+        conversations: settled.conversations.map((c) =>
+          c.id === action.id || (action.sourceId && c.source?.id === action.sourceId)
+            ? { ...c, writes: markWritesRanked(c.writes, action.writeIds, "reverted") }
+            : c),
+      };
     }
     case "SYNC_AGENT_EVENTS":
       return patch(state, action.id, (c) => {
@@ -260,6 +439,7 @@ export function reducer(state: AppState, action: Action): AppState {
         const errorEvent = action.events.find((evt) => evt.type === "error");
         return {
           ...c,
+          ...foldWriteEvents(c, action.events),
           rawEvents: action.events,
           timeline: buildTimeline(action.events),
           status,

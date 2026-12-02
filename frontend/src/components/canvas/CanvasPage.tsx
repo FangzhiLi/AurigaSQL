@@ -27,11 +27,16 @@ import { ChatStartupNotice } from "../ChatStartupNotice";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { DialectIcon, dialectLabel } from "../home/DialectIcon";
 import { buildNodes } from "../../lib/buildNodes";
+import { confirmNodesFor } from "../../lib/confirmNodes";
+import { buildRounds } from "../../lib/buildRounds";
+import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 import type { ThreadNode } from "../../lib/buildNodes";
 import { cardLabel } from "./cardKind";
 import { cn } from "../../lib/cn";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
+import { shouldTriggerRevertShortcut } from "./revertShortcut";
+import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
 import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
@@ -115,6 +120,10 @@ function estimateHeight(tn: CardContent): number {
       return tn.tools.length * TOOL_GROUP_ITEM_H + Math.max(0, tn.tools.length - 1) * TOOL_GROUP_ITEM_GAP;
     case "error":
       return 100;
+    case "write_confirm":
+      return 220;
+    case "revert_confirm":
+      return 240;
     case "answer":
       return 120 + (tn.result !== undefined ? 190 : 0);
   }
@@ -203,7 +212,7 @@ function isCardNode(node: CanvasNode): node is CardNode {
 }
 
 function opensInspector(tn: CardContent) {
-  return tn.kind !== "user_answer";
+  return tn.kind !== "user_answer" && tn.kind !== "write_confirm" && tn.kind !== "revert_confirm";
 }
 
 function syntheticTail(conv: Conversation): CardContent | null {
@@ -364,6 +373,10 @@ function CanvasInner(props: {
   canvasDb: string;
   activeId: string | null;
   onStart: (database: string, query: string, branchTarget?: BranchTarget | null, canvasTone?: CanvasToneId) => Promise<boolean | void>;
+  onAnswerWrite?: (id: string, writeId: string, decision: "apply" | "discard") => void | Promise<void>;
+  onAnswerRevert?: (id: string, revertId: string, decision: "revert" | "cancel") => void | Promise<void>;
+  onRevertTurn?: (id: string, turn: number) => void | Promise<void>;
+  onDismissRevert?: (id: string) => void;
   onAnswer: (id: string, text: string) => void | Promise<void>;
   onStop: (id: string) => void;
   onDeleteConversation: (id: string) => void;
@@ -399,6 +412,7 @@ function CanvasInner(props: {
 }) {
   const [nodes, setNodes] = useNodesState<CanvasNode>([]);
   const nodesRef = useRef<CanvasNode[]>([]);
+  const [revertError, setRevertError] = useState<string | null>(null);
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
   const baseCardPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const manualCardPositionIdsRef = useRef<Set<string>>(new Set());
@@ -427,7 +441,7 @@ function CanvasInner(props: {
   const canvasHostRef = useRef<HTMLElement | null>(null);
 
   const threadNodes = useCallback((conv: Conversation): CardContent[] => {
-    const base = buildNodes(conv.timeline, conv.title);
+    const base = confirmNodesFor(conv, buildNodes(conv.timeline, conv.title));
     if (conv.pendingQuestion && !base.some((node) => node.kind === "agent_question" && node.body === conv.pendingQuestion && node.answer === undefined)) {
       base.push({ id: "pending-question", kind: "agent_question", body: conv.pendingQuestion });
     }
@@ -508,6 +522,12 @@ function CanvasInner(props: {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented) return;
+      if (event.key.toLowerCase() === "r") {
+        if (!shouldTriggerRevertShortcut(event, selectedNode?.data)) return;
+        event.preventDefault();
+        selectedNode?.data.revert?.onRevert();
+        return;
+      }
       if (event.key.toLowerCase() !== "f") return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -1072,9 +1092,13 @@ function CanvasInner(props: {
         let threadCenterX = baseX + CARD_W / 2;
 
         let cursorY = baseY;
+        let questionsSeen = 0;
+        const roundTexts = buildRounds(conv).map((round) => round.finalText);
         groups.forEach((group, gi) => {
           const lastGroup = gi === groups.length - 1;
           const tn = groupCardContent(group.nodes);
+          if (tn.kind === "question") questionsSeen += 1;
+          const turn = Math.max(0, questionsSeen - 1);
           const id = `${conv.id}:${tn.id}`;
           const rowHeight = nodeHeights[id] ?? estimateHeight(tn);
           const rowX = cardPositionForCenter(tn, threadCenterX);
@@ -1143,6 +1167,17 @@ function CanvasInner(props: {
                             : "manual",
                       })
                   : undefined,
+              revert:
+                !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
+                  ? {
+                      status: revertStateForTurn(conv, turn).status,
+                      onRevert: () => {
+                        Promise.resolve(props.onRevertTurn?.(conv.id, turn)).catch((err) => {
+                          setRevertError(err instanceof Error ? err.message : "Could not revert this change.");
+                        });
+                      },
+                    }
+                  : undefined,
               onCreateToolBranchDraft:
                 !conv.provisional && tn.kind === "tool_group"
                   ? (tool) =>
@@ -1153,6 +1188,23 @@ function CanvasInner(props: {
                         mode: "manual",
                       }, toolHandleId(tool.id))
                   : undefined,
+              confirm:
+                tn.kind === "write_confirm" || tn.kind === "revert_confirm"
+                  ? {
+                      write: tn.kind === "write_confirm" ? conv.writes?.[tn.refId ?? ""] : undefined,
+                      plan: tn.kind === "revert_confirm" && conv.pendingRevert?.revertId === tn.refId
+                        ? conv.pendingRevert ?? undefined : undefined,
+                      outcome: tn.kind === "revert_confirm"
+                        ? conv.revertOutcomes?.find((o) => o.revertId === tn.refId) : undefined,
+                      onAnswerWrite: (decision) => props.onAnswerWrite?.(conv.id, tn.refId ?? "", decision),
+                      onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
+                      onDismissRevert: () => props.onDismissRevert?.(conv.id),
+                    }
+                  : undefined,
+              actionGap: rowGapY,
+              reverted: tn.kind === "answer" || tn.kind === "write_confirm" ? isTurnReverted(conv, tn.kind === "write_confirm" ? conv.writes?.[tn.refId ?? ""]?.turn ?? turn : turn) : undefined,
+              hideResult: tn.kind === "answer" ? hideResultFor(conv, turn, roundTexts[turn]) : undefined,
+              writeNote: tn.kind === "answer" ? writeNoteFor(conv, turn, roundTexts[turn]) : undefined,
               onAnswer:
                 tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined
                   ? (text) => props.onAnswer(conv.id, text)
@@ -1535,6 +1587,16 @@ function CanvasInner(props: {
                     />
                   )}
                 </div>
+              </div>
+            )}
+
+            {revertError && (
+              <div
+                role="alert"
+                onClick={() => setRevertError(null)}
+                className="absolute left-1/2 top-4 z-30 -translate-x-1/2 cursor-pointer rounded-xl border border-line bg-card px-3 py-1.5 text-[12px] text-red-600 shadow-sm"
+              >
+                {revertError}
               </div>
             )}
 

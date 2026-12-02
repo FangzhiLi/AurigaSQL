@@ -1,0 +1,348 @@
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from data.models import DataSource
+from data.writes import service as service_mod
+from data.writes.adapters import PostgresWriteAdapter, SqliteWriteAdapter
+from data.writes.guard import WriteRejected
+from data.writes.log import WriteLog
+from data.writes.service import WriteConflict, WriteService
+
+PG_DSN = os.environ.get("AURIGASQL_TEST_PG_ADMIN_DSN")
+
+
+class ServiceCases:
+    """Shared behaviour; subclasses provide service, run (raw SQL), rows and the dialect."""
+
+    def preview(self, sql):
+        return self.service.preview(task_id="t1", turn=1, sql=sql)
+
+    def test_preview_update_is_pending_and_leaves_data(self):
+        rec = self.preview("UPDATE items SET status='x' WHERE id IN (1,2)")
+        self.assertEqual(rec.status, "pending")
+        self.assertEqual(rec.kind, "update")
+        self.assertEqual(rec.table, "items")
+        self.assertEqual(rec.pk, ["id"])
+        self.assertEqual(sorted(c.after["id"] for c in rec.preview), [1, 2])
+        self.assertEqual({c.before["status"] for c in rec.preview}, {"a", "b"})
+        self.assertEqual({c.after["status"] for c in rec.preview}, {"x"})
+        self.assertEqual(rec.changes, [])
+        self.assertEqual(self.rows(), [(1, "a"), (2, "b"), (3, "c")])
+        self.assertEqual(self.log.get(rec.id).status, "pending")
+
+    def test_preview_delete_and_insert(self):
+        d = self.preview("DELETE FROM items WHERE id = 3")
+        self.assertEqual([c.op for c in d.preview], ["delete"])
+        self.assertEqual(d.preview[0].before["id"], 3)
+        self.assertEqual(d.preview[0].before["status"], "c")
+        self.assertIsNone(d.preview[0].after)
+        i = self.preview("INSERT INTO items (status) VALUES ('n')")
+        self.assertEqual([c.op for c in i.preview], ["insert"])
+        self.assertEqual(i.preview[0].after["status"], "n")
+        self.assertIsNone(i.preview[0].before)
+        self.assertEqual(self.rows(), [(1, "a"), (2, "b"), (3, "c")])
+
+    def test_apply_update_changes_data_and_stores_changes(self):
+        rec = self.service.apply(self.preview("UPDATE items SET status='x' WHERE id IN (1,2)").id)
+        self.assertEqual(rec.status, "applied")
+        self.assertIsNotNone(rec.applied_at)
+        self.assertEqual(len(rec.changes), 2)
+        self.assertEqual(self.rows(), [(1, "x"), (2, "x"), (3, "c")])
+        self.assertEqual(self.log.get(rec.id).status, "applied")
+
+    def test_apply_delete(self):
+        rec = self.service.apply(self.preview("DELETE FROM items WHERE id = 3").id)
+        self.assertEqual(rec.status, "applied")
+        self.assertEqual(self.rows(), [(1, "a"), (2, "b")])
+
+    def test_apply_insert_without_column_list_ignores_generated_pk(self):
+        rec = self.service.apply(self.preview("INSERT INTO items (status) VALUES ('n')").id)
+        self.assertEqual(rec.status, "applied")
+        self.assertEqual(rec.changes[0].after["status"], "n")
+        self.assertEqual(len(self.rows()), 4)
+
+    def test_apply_conflict_when_previewed_row_changed(self):
+        rec = self.preview("UPDATE items SET status='x' WHERE status IN ('a','b')")
+        self.run_sql("UPDATE items SET status='z' WHERE id = 2")
+        with self.assertRaises(WriteConflict):
+            self.service.apply(rec.id)
+        self.assertEqual(self.rows(), [(1, "a"), (2, "z"), (3, "c")])
+        self.assertEqual(self.log.get(rec.id).status, "discarded")
+
+    def test_apply_conflict_when_extra_row_matches(self):
+        rec = self.preview("DELETE FROM items WHERE status IN ('a','b')")
+        self.run_sql("UPDATE items SET status='a' WHERE id = 3")
+        with self.assertRaises(WriteConflict):
+            self.service.apply(rec.id)
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_apply_update_with_volatile_value(self):
+        rec = self.service.apply(self.preview(f"UPDATE items SET ts = {self.now} WHERE id = 1").id)
+        self.assertEqual(rec.status, "applied")
+        self.assertIsNotNone(rec.changes[0].after["ts"])
+
+    def test_apply_insert_with_volatile_value(self):
+        rec = self.service.apply(self.preview(f"INSERT INTO items (status, ts) VALUES ('n', {self.now})").id)
+        self.assertEqual(rec.status, "applied")
+        self.assertEqual(len(self.rows()), 4)
+
+    def test_delete_conflicts_when_non_key_column_changed(self):
+        rec = self.preview("DELETE FROM items WHERE id = 3")
+        self.run_sql("UPDATE items SET status='zzz' WHERE id = 3")
+        with self.assertRaises(WriteConflict):
+            self.service.apply(rec.id)
+        self.assertEqual(self.rows()[-1], (3, "zzz"))
+        self.assertEqual(self.log.get(rec.id).status, "discarded")
+
+    def test_update_conflicts_when_set_column_changed(self):
+        rec = self.preview("UPDATE items SET status='x' WHERE id = 1")
+        self.run_sql("UPDATE items SET status='other' WHERE id = 1")
+        with self.assertRaises(WriteConflict):
+            self.service.apply(rec.id)
+        self.assertEqual(self.rows()[0], (1, "other"))
+
+    def test_failed_apply_rolls_back_and_discards(self):
+        rec = self.preview("INSERT INTO items (id, status) VALUES (10, 'n')")
+        self.run_sql("INSERT INTO items (id, status) VALUES (10, 'taken')")
+        with self.assertRaises(Exception) as ctx:
+            self.service.apply(rec.id)
+        self.assertNotIsInstance(ctx.exception, ValueError)
+        self.assertEqual(self.log.get(rec.id).status, "discarded")
+        self.assertEqual(self.rows()[-1], (10, "taken"))
+
+    def _race(self, second):
+        """Run apply on one service while it sits inside run_captured, then `second` on another."""
+        entered, release = threading.Event(), threading.Event()
+        real = self.adapter
+
+        class Gated:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def run_captured(self, stmt, **kw):
+                entered.set()
+                release.wait(10)
+                return real.run_captured(stmt, **kw)
+
+        rec = self.preview("INSERT INTO items (status) VALUES ('n')")
+        first = WriteService(self.source, Gated(), self.log)
+        other = WriteService(self.source, self.adapter, self.log)
+        t = threading.Thread(target=first.apply, args=(rec.id,))
+        t.start()
+        self.assertTrue(entered.wait(10))
+        outcome = []
+
+        def run_second():
+            try:
+                second(other, rec.id)
+                outcome.append("ok")
+            except ValueError:
+                outcome.append("value-error")
+
+        t2 = threading.Thread(target=run_second)
+        t2.start()
+        t2.join(0.3)
+        self.assertTrue(t2.is_alive(), "second caller should wait for the source lock")
+        release.set()
+        t.join(10)
+        t2.join(10)
+        return rec, outcome
+
+    def test_two_services_for_one_source_apply_once(self):
+        rec, outcome = self._race(lambda svc, wid: svc.apply(wid))
+        self.assertEqual(outcome, ["value-error"])
+        self.assertEqual(len(self.rows()), 4)
+        self.assertEqual(self.log.get(rec.id).status, "applied")
+
+    def test_discard_racing_apply_loses(self):
+        rec, outcome = self._race(lambda svc, wid: svc.discard(wid))
+        self.assertEqual(outcome, ["value-error"])
+        self.assertEqual(self.log.get(rec.id).status, "applied")
+
+    def test_rejects_zero_rows(self):
+        with self.assertRaises(WriteRejected):
+            self.preview("UPDATE items SET status='x' WHERE id = 99")
+        self.assertEqual(self.log.for_task("t1"), [])
+
+    def test_rejects_too_many_rows(self):
+        with mock.patch.object(service_mod, "MAX_WRITE_ROWS", 2):
+            with self.assertRaises(WriteRejected):
+                self.preview("UPDATE items SET status='x'")
+        self.assertEqual(self.rows(), [(1, "a"), (2, "b"), (3, "c")])
+
+    def test_rejects_update_that_changes_nothing(self):
+        with self.assertRaisesRegex(WriteRejected, "^This change would not modify any rows.$"):
+            self.preview("UPDATE items SET status='a' WHERE id = 1")
+        self.assertEqual(self.log.for_task("t1"), [])
+        # One row really changing is enough.
+        self.assertEqual(self.preview("UPDATE items SET status='a' WHERE id IN (1, 2)").status, "pending")
+
+    def test_row_limit_comes_from_env(self):
+        with mock.patch.dict(os.environ, {"AURIGASQL_TEST_WRITE_MAX_ROWS": "2"}):
+            with self.assertRaisesRegex(WriteRejected, "the limit is 2"):
+                self.preview("UPDATE items SET status='x'")
+            self.assertEqual(self.preview("UPDATE items SET status='x' WHERE id IN (1, 2)").status, "pending")
+        for bad in ("", "zero", "0", "-5"):
+            with mock.patch.dict(os.environ, {"AURIGASQL_TEST_WRITE_MAX_ROWS": bad}):
+                self.assertEqual(service_mod.max_write_rows(), service_mod.MAX_WRITE_ROWS, bad)
+
+    def test_rejects_table_without_primary_key(self):
+        with self.assertRaisesRegex(WriteRejected, "primary key"):
+            self.preview("UPDATE nopk SET v = 2")
+
+    def test_rejection_categories(self):
+        def category(sql):
+            with self.assertRaises(WriteRejected) as ctx:
+                self.preview(sql)
+            return ctx.exception
+        self.assertEqual(category("UPDATE items SET status='a' WHERE id = 1").category, "already_matches")
+        self.assertEqual(category("UPDATE items SET status='x' WHERE id = 99").category, "no_rows")
+        self.assertEqual(category("UPDATE nopk SET v = 2").category, "unsafe_table")
+        with mock.patch.dict(os.environ, {"AURIGASQL_TEST_WRITE_MAX_ROWS": "2"}):
+            exc = category("UPDATE items SET status='x'")
+        self.assertEqual((exc.category, exc.rows, exc.limit), ("too_many_rows", 3, 2))
+
+    def test_rejects_non_write_statement(self):
+        with self.assertRaises(WriteRejected):
+            self.preview("DROP TABLE items")
+
+    def test_apply_and_discard_require_pending(self):
+        applied = self.service.apply(self.preview("DELETE FROM items WHERE id = 1").id)
+        with self.assertRaises(ValueError):
+            self.service.apply(applied.id)
+        with self.assertRaises(ValueError):
+            self.service.discard(applied.id)
+        gone = self.service.discard(self.preview("DELETE FROM items WHERE id = 2").id)
+        self.assertEqual(gone.status, "discarded")
+        with self.assertRaises(ValueError):
+            self.service.apply(gone.id)
+        with self.assertRaises(ValueError):
+            self.service.discard(gone.id)
+        self.assertEqual(self.rows(), [(2, "b"), (3, "c")])
+
+    def test_apply_unknown_id_raises_key_error(self):
+        with self.assertRaises(KeyError):
+            self.service.apply("W404")
+
+
+class SqliteServiceTests(ServiceCases, unittest.TestCase):
+    dialect = "sqlite"
+    now = "datetime('now')"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = str(Path(tmp.name) / "t.db")
+        conn = sqlite3.connect(self.db)
+        conn.executescript(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, status TEXT, ts TEXT);"
+            "INSERT INTO items (id, status) VALUES (1,'a'),(2,'b'),(3,'c');"
+            "CREATE TABLE nopk (v INTEGER); INSERT INTO nopk VALUES (1);"
+        )
+        conn.commit()
+        conn.close()
+        source = DataSource(id="s", source_group="g", engine="sqlite", display_name="s", ready=True, db_path=self.db)
+        self.log = WriteLog(Path(tmp.name) / "log.json")
+        self.source = source
+        self.adapter = SqliteWriteAdapter(self.db)
+        self.service = WriteService(source, self.adapter, self.log)
+
+    def run_sql(self, sql):
+        conn = sqlite3.connect(self.db)
+        conn.execute(sql)
+        conn.commit()
+        conn.close()
+
+    def rows(self):
+        conn = sqlite3.connect(self.db)
+        try:
+            return conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
+        finally:
+            conn.close()
+
+
+@unittest.skipUnless(PG_DSN, "AURIGASQL_TEST_PG_ADMIN_DSN not set")
+class PostgresServiceTests(ServiceCases, unittest.TestCase):
+    dialect = "postgres"
+    now = "now()"
+
+    def setUp(self):
+        import psycopg
+
+        self.conn = psycopg.connect(PG_DSN, autocommit=True)
+        self.addCleanup(self.conn.close)
+        self.conn.execute("DROP TABLE IF EXISTS items, nopk")
+        self.addCleanup(lambda: self.conn.execute("DROP TABLE IF EXISTS items, nopk"))
+        self.conn.execute("CREATE TABLE items (id SERIAL PRIMARY KEY, status TEXT, ts TIMESTAMPTZ)")
+        self.conn.execute("INSERT INTO items (status) VALUES ('a'),('b'),('c')")
+        self.conn.execute("CREATE TABLE nopk (v INTEGER)")
+        self.conn.execute("INSERT INTO nopk VALUES (1)")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        source = DataSource(id="s", source_group="g", engine="postgres", display_name="s", ready=True, dsn=PG_DSN)
+        self.log = WriteLog(Path(tmp.name) / "log.json")
+        self.source = source
+        self.adapter = PostgresWriteAdapter(PG_DSN)
+        self.service = WriteService(source, self.adapter, self.log)
+
+    def run_sql(self, sql):
+        self.conn.execute(sql)
+
+    def rows(self):
+        return self.conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
+
+    def test_payloads_name_the_primary_key_columns(self):
+        """to_jsonb puts shorter column names first, so the first key of a row is not the key column."""
+        from runtime.writes_bridge import plan_payload, write_summary
+
+        self.conn.execute("DROP TABLE IF EXISTS customers")
+        self.addCleanup(lambda: self.conn.execute("DROP TABLE IF EXISTS customers"))
+        self.conn.execute("CREATE TABLE customers (customer_id INT PRIMARY KEY, name TEXT)")
+        self.conn.execute("INSERT INTO customers VALUES (7, 'Ann')")
+        rec = self.preview("UPDATE customers SET name = 'Bo' WHERE customer_id = 7")
+        self.assertEqual(next(iter(rec.preview[0].after)), "name")
+        self.assertEqual(write_summary(rec)["pk"], ["customer_id"])
+        applied = self.service.apply(rec.id)
+        plan = self.service.plan_revert([applied.id])
+        self.assertEqual(plan_payload(plan, "s")["writes"][0]["pk"], ["customer_id"])
+
+    def test_serial_insert_preview_id_differs_but_apply_succeeds(self):
+        rec = self.preview("INSERT INTO items (status) VALUES ('n')")
+        preview_id = rec.preview[0].after["id"]
+        applied = self.service.apply(rec.id)
+        self.assertEqual(applied.status, "applied")
+        real_id = applied.changes[0].after["id"]
+        self.assertNotEqual(preview_id, real_id)
+        self.assertIn((real_id, "n"), self.rows())
+
+
+class SameEffectTests(unittest.TestCase):
+    def test_insert_compares_only_row_count(self):
+        from data.writes.adapters import RowChange
+        from data.writes.guard import WriteStatement
+        from data.writes.service import same_effect
+
+        stmt = WriteStatement("insert", "t", ("v",), "")
+        a = [RowChange("insert", None, {"id": 1, "v": 1})]
+        b = [RowChange("insert", None, {"id": 2, "v": 7})]
+        self.assertTrue(same_effect(stmt, a, b, ["id"]))
+        self.assertFalse(same_effect(stmt, a, a + b, ["id"]))
+
+    def test_row_order_does_not_matter(self):
+        from data.writes.adapters import RowChange
+        from data.writes.guard import WriteStatement
+        from data.writes.service import same_effect
+
+        stmt = WriteStatement("update", "t", ("v",), "")
+        r1 = RowChange("update", {"id": 1, "v": 0}, {"id": 1, "v": 9})
+        r2 = RowChange("update", {"id": 2, "v": 0}, {"id": 2, "v": 9})
+        self.assertTrue(same_effect(stmt, [r1, r2], [r2, r1], ["id"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

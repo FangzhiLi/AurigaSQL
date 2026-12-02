@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
@@ -161,7 +161,7 @@ def list_sqlite_tables(db_path: str) -> str:
     try:
         if _ensure_db_file(db_path) is None:
             return f"Error fetching tables: database file not found: {db_path}"
-        with _connect_readonly(db_path) as conn:
+        with closing(_connect_readonly(db_path)) as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = cursor.fetchall()
@@ -183,7 +183,7 @@ def sample_sqlite_rows(db_path: str, table_name: str, limit: int = 15) -> str:
     try:
         if _ensure_db_file(db_path) is None:
             return f"Error sampling sqlite rows: database file not found: {db_path}"
-        with _connect_readonly(db_path) as conn:
+        with closing(_connect_readonly(db_path)) as conn:
             cursor = conn.cursor()
             quoted_table = f"`{table_name}`"
             cursor.execute(f"SELECT * FROM {quoted_table} ORDER BY RANDOM() LIMIT ?;", (limit,))
@@ -224,6 +224,37 @@ def _validate_readonly_sql(sql_text: str) -> tuple[bool, str]:
     return True, query
 
 
+def single_statement_error(sql_text: str, dialect: str = "postgres") -> str | None:
+    """An error message when the text holds more than one SQL statement (or cannot be checked).
+
+    A read-only session can be switched to read-write by a later statement in the same text
+    (``SET SESSION CHARACTERISTICS ...; COMMIT; UPDATE ...``), so read tools take exactly one."""
+    text = sql_text.strip()
+    if sqlglot is None:
+        return "Only one SQL statement is allowed." if ";" in text.rstrip(";") else None
+    from sqlglot.tokens import TokenType
+
+    try:
+        tokens = sqlglot.tokenize(text, read=dialect)
+    except Exception as exc:
+        return f"Could not check the SQL: {exc}"
+    while tokens and tokens[-1].token_type == TokenType.SEMICOLON:
+        tokens.pop()
+    if any(t.token_type == TokenType.SEMICOLON for t in tokens):
+        return "Only one SQL statement is allowed."
+    return None
+
+
+def _validate_postgres_sql(sql_text: str) -> tuple[bool, str]:
+    ok, query = _validate_readonly_sql(sql_text)
+    if not ok:
+        return ok, query
+    error = single_statement_error(query)
+    if error:
+        return False, f"Error: {error}"
+    return True, query
+
+
 def _validate_select_like_sql(sql_text: str) -> tuple[bool, str]:
     ok, query = _validate_readonly_sql(sql_text)
     if not ok:
@@ -240,7 +271,7 @@ def run_sqlite_readonly(db_path: str, sql_text: str) -> str:
     try:
         if _ensure_db_file(db_path) is None:
             return f"Error executing SQL: database file not found: {db_path}"
-        with _connect_readonly(db_path) as conn:
+        with closing(_connect_readonly(db_path)) as conn:
             _, rows = _execute_sqlite_with_timeout(conn, query)
         return dump_json(rows)
     except TimeoutError as exc:
@@ -256,7 +287,7 @@ def explain_sqlite_query(db_path: str, sql_text: str) -> str:
     try:
         if _ensure_db_file(db_path) is None:
             return f"Error explaining SQL: database file not found: {db_path}"
-        with _connect_readonly(db_path) as conn:
+        with closing(_connect_readonly(db_path)) as conn:
             _, rows = _execute_sqlite_with_timeout(conn, f"EXPLAIN QUERY PLAN {query}")
         return dump_json(rows)
     except TimeoutError as exc:
@@ -513,7 +544,7 @@ def sample_postgres_rows(table_name: str, schema: str | None = None, limit: int 
     )
 
 def run_postgres_readonly(sql_text: str) -> str:
-    ok, query = _validate_readonly_sql(sql_text)
+    ok, query = _validate_postgres_sql(sql_text)
     if not ok:
         return query
     try:
@@ -560,6 +591,16 @@ def validate_postgres_query(sql_text: str) -> str:
                 "ok": False,
                 "error": "Empty SQL query",
                 "next_action": "Provide a non-empty SQL query and validate again.",
+            }
+        )
+    statement_error = single_statement_error(clean_sql)
+    if statement_error:
+        return dump_json(
+            {
+                "ok": False,
+                "stage": "syntax",
+                "error": statement_error,
+                "next_action": "Validate exactly one SQL statement.",
             }
         )
     # DDL/maintenance can't be EXPLAIN-ed; only check syntax (best effort).
@@ -610,7 +651,7 @@ def validate_postgres_query(sql_text: str) -> str:
 
 
 def explain_postgres_query(sql_text: str) -> str:
-    ok, query = _validate_readonly_sql(sql_text)
+    ok, query = _validate_postgres_sql(sql_text)
     if not ok:
         return query
     if not re.match(r"^(select|with)\b", query, re.IGNORECASE):

@@ -12,6 +12,8 @@ PostgresSslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", 
 SQLITE_SUFFIXES = {".sqlite", ".sqlite3", ".db"}
 DUCKDB_SUFFIXES = {".duckdb", ".db"}
 POSTGRES_SSLMODES = {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+# Session settings that make an agent's Postgres connection read-only with a query timeout.
+POSTGRES_READ_ONLY_OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=60000"
 
 
 def normalize_local_path(path: str) -> Path:
@@ -179,7 +181,7 @@ def build_postgres_dsn(
     db = quote(database, safe="")
     # Enforce read-only and query timeout at the connection/session level for
     # agent tools that connect directly through POSTGRES_DSN.
-    options = quote("-c default_transaction_read_only=on -c statement_timeout=60000", safe="")
+    options = quote(POSTGRES_READ_ONLY_OPTIONS, safe="")
     dsn = f"postgresql://{user}:{pwd}@{host}:{port}/{db}?sslmode={sslmode}&options={options}"
     # Certificate verification needs a root certificate. libpq otherwise looks for
     # ~/.postgresql/root.crt on the backend host, which users cannot provide, so verify
@@ -189,6 +191,23 @@ def build_postgres_dsn(
     if sslmode == "verify-full" and _libpq_version() >= 160000:
         dsn += "&sslrootcert=system"
     return dsn
+
+
+def postgres_read_only_dsn(dsn: str) -> str:
+    """The DSN (URL or key=value form) with POSTGRES_READ_ONLY_OPTIONS added to its options,
+    unless it already makes sessions read-only."""
+    try:
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+    except ModuleNotFoundError:
+        from psycopg2.extensions import make_dsn, parse_dsn
+
+        conninfo_to_dict, make_conninfo = parse_dsn, (lambda **kw: make_dsn(**kw))
+    params = {k: v for k, v in conninfo_to_dict(dsn).items() if v is not None}
+    options = str(params.get("options") or "")
+    if "default_transaction_read_only=on" in options:
+        return dsn
+    params["options"] = f"{options} {POSTGRES_READ_ONLY_OPTIONS}".strip()
+    return make_conninfo(**params)
 
 
 def _user_root_certificate_exists() -> bool:

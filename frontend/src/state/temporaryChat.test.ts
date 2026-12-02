@@ -58,4 +58,31 @@ describe("temporary chat", () => {
       currentCanvasWorkId: saved.currentCanvasWorkId, conversations: saved.conversations,
     });
   });
+
+  it("keeps settled revert outcomes across a reload and loads conversations saved without them", () => {
+    const db = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => db.get(key) ?? null,
+        setItem: (key: string, value: string) => db.set(key, value),
+        removeItem: (key: string) => db.delete(key),
+      },
+    });
+    let state = reducer(initialState, {
+      type: "CONVERSATION_STARTED", id: "a", title: "Q", mode: "agent", database: "d", databases: ["d"], createdAt: 1,
+    });
+    state = reducer(state, {
+      type: "CONVERSATION_STARTED", id: "b", title: "Q2", mode: "agent", database: "d", databases: ["d"], createdAt: 2,
+    });
+    const outcome = { revertId: "R1", turn: 0, writeIds: ["W1"], restoredRows: 3, startedByButton: true };
+    state = reducer(state, { type: "REVERT_SETTLED", id: "a", sourceId: "", writeIds: ["W1"], reverted: true, outcome });
+    saveAppState(state);
+    const saved = JSON.parse(db.get("aurigasql.app-state.v1")!);
+    delete saved.conversations.find((c: { id: string }) => c.id === "b").revertOutcomes;
+    saved.conversations.find((c: { id: string }) => c.id === "a").revertOutcomes.push({ revertId: 5 });
+    db.set("aurigasql.app-state.v1", JSON.stringify(saved));
+    const loaded = loadAppState().conversations;
+    expect(loaded.find((c) => c.id === "a")!.revertOutcomes).toEqual([outcome]);
+    expect(loaded.find((c) => c.id === "b")!.revertOutcomes).toEqual([]);
+  });
 });

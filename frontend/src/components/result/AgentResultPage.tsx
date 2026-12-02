@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   BarChart3,
@@ -35,27 +35,17 @@ import { ProcessTimeline, buildCheckpointGroups, buildCheckpoints, type Checkpoi
 import { RichText } from "./RichText";
 import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
+import { IconHint } from "./IconHint";
+import { RevertIcon } from "./RevertIcon";
+import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
+import { revertPlacement } from "../../lib/confirmNodes";
+import { WriteConfirmCard } from "../writes/WriteConfirmCard";
+import { RevertConfirmCard } from "../writes/RevertConfirmCard";
+import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
+import { RevertedResult, WriteNote, WriteNoteGate } from "./WriteNote";
+import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 
 type Clarification = { q: string; a: string | null };
-
-function IconHint({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="group relative">
-      {children}
-      <div className="pointer-events-none absolute right-0 top-[calc(100%+8px)] z-30 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-        <div className="whitespace-nowrap rounded-xl border border-line bg-card px-3 py-1.5 text-[12px] text-ink shadow-sm">
-          {label}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /** The open clarification. If the agent asked several questions in one turn,
  *  they become tabs — answer any subset, then submit the combined reply. */
@@ -264,6 +254,10 @@ export function AgentResultPage(props: {
   onOpen: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onAnswer: (id: string, text: string) => void;
+  onAnswerWrite?: (id: string, writeId: string, decision: "apply" | "discard") => void | Promise<void>;
+  onAnswerRevert?: (id: string, revertId: string, decision: "revert" | "cancel") => void | Promise<void>;
+  onDismissRevert?: (id: string) => void;
+  onRevertTurn?: (id: string, turn: number) => void | Promise<void>;
   onFollowUp: (database: string, query: string) => Promise<void>;
   onConfirmStartupSource: (source: DataSource) => void;
   onStop: (id: string) => void;
@@ -285,6 +279,7 @@ export function AgentResultPage(props: {
 
   // Transcript of every Q&A round so follow-ups append instead of overwriting.
   const rounds = useMemo(() => buildRounds(conv), [conv]);
+  const placement = revertPlacement(conv.pendingRevert, rounds);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followUpInputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -294,6 +289,7 @@ export function AgentResultPage(props: {
   // show whatever partial products the agent produced before being aborted.
   const isDone = conv.status === "done" || conv.status === "stopped";
 
+  const [revertErrors, setRevertErrors] = useState<Record<number, string>>({});
   const [followUp, setFollowUp] = useState("");
   const [sending, setSending] = useState(false);
   const [processOpen, setProcessOpen] = useState(false);
@@ -648,6 +644,15 @@ export function AgentResultPage(props: {
                     clarItems.push({ q: conv.pendingQuestion, a: null });
                   }
 
+                  const revertCard = conv.pendingRevert && (
+                    <RevertConfirmCard
+                      variant="chat"
+                      plan={conv.pendingRevert}
+                      onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
+                      onDismiss={() => props.onDismissRevert?.(conv.id)}
+                    />
+                  );
+
                   return (
                     <section
                       key={round.index}
@@ -668,6 +673,25 @@ export function AgentResultPage(props: {
                         />
                       )}
 
+                      {round.writeIds.map((writeId) => {
+                        const write = conv.writes?.[writeId];
+                        return write ? (
+                          <WriteConfirmCard
+                            key={writeId}
+                            variant="chat"
+                            write={write}
+                            onAnswer={(decision) => props.onAnswerWrite?.(conv.id, writeId, decision)}
+                          />
+                        ) : null;
+                      })}
+
+                      {placement && placement.round === i && !placement.afterProducts && revertCard}
+                      {(conv.revertOutcomes ?? [])
+                        .filter((outcome) => outcome.turn === i && !outcome.startedByButton)
+                        .map((outcome) => (
+                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} />
+                        ))}
+
                       {showProducts && (
                         <>
                           {/* {round.answerText && (
@@ -682,7 +706,11 @@ export function AgentResultPage(props: {
                             </section>
                           )} */}
 
-                          <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
+                          <WriteNote text={writeNoteFor(conv, i, round.finalText)} />
+                          <WriteNoteGate hide={hideResultFor(conv, i, round.finalText)}>
+                          <RevertedResult reverted={isTurnReverted(conv, i)}>
+                            <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
+                          </RevertedResult>
                           {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />
                           )}
@@ -726,6 +754,19 @@ export function AgentResultPage(props: {
                                       <Sparkles className="h-4 w-4" />
                                     </button>
                                   </IconHint>
+                                  <RevertIcon
+                                    status={revertStateForTurn(conv, round.index).status}
+                                    error={revertErrors[round.index]}
+                                    onRevert={() => {
+                                      setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));
+                                      Promise.resolve(props.onRevertTurn?.(conv.id, round.index)).catch((err) => {
+                                        setRevertErrors((prev) => ({
+                                          ...prev,
+                                          [round.index]: err instanceof Error ? err.message : "Could not revert this change.",
+                                        }));
+                                      });
+                                    }}
+                                  />
                                 </div>
 
                                 {openInsightRounds[round.index] && (
@@ -740,6 +781,23 @@ export function AgentResultPage(props: {
                               No result was produced. Open the details panel to see what happened.
                             </section>
                           )}
+                          </WriteNoteGate>
+                        </>
+                      )}
+
+                      {(conv.revertOutcomes ?? [])
+                        .filter((outcome) => outcome.turn === i && outcome.startedByButton)
+                        .map((outcome) => (
+                          <Fragment key={outcome.revertId}>
+                            <QuestionBubble text="Revert this change" />
+                            <RevertOutcomeLine variant="chat" restoredRows={outcome.restoredRows} />
+                          </Fragment>
+                        ))}
+
+                      {placement && placement.round === i && placement.afterProducts && (
+                        <>
+                          <QuestionBubble text="Revert this change" />
+                          {revertCard}
                         </>
                       )}
 

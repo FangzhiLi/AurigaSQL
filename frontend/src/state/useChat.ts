@@ -1,8 +1,11 @@
 import { useCallback, useRef, type Dispatch } from "react";
 import { bff } from "../api/bff";
 import type { EventStreamHandle } from "../api/eventStream";
+import { isLivePlan, revertStateForTurn } from "../lib/writeState";
+import { buildRounds } from "../lib/buildRounds";
+import { revertPlacement } from "../lib/confirmNodes";
 import { openTaskStream } from "../api/eventSocket";
-import type { Action, CanvasScope, QueryMode } from "./types";
+import type { Action, CanvasScope, Conversation, QueryMode, RevertOutcome, RevertPlan } from "./types";
 import type { DataSource } from "../api/bff";
 import type { CanvasToneId } from "../lib/canvasTones";
 
@@ -20,12 +23,25 @@ type TaskStream = {
   turn?: symbol;
 };
 
+/** The settled outcome of a confirmed revert: where its card was and how many rows came back. */
+function revertOutcome(conv: Conversation, plan: RevertPlan | null, revertId: string, writeIds: string[], restoredRows: number): RevertOutcome {
+  const rows = plan?.writes.reduce((sum, w) => sum + w.rows.length, 0) ?? 0;
+  const rounds = buildRounds(conv);
+  const turn = (plan && revertPlacement(plan, rounds)?.round) ?? Math.max(0, rounds.length - 1);
+  return { revertId, turn, writeIds, restoredRows: restoredRows || rows, startedByButton: plan?.startedByButton ?? false };
+}
+
 function isSessionNotFound(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /^404(?:\s|:|$)/.test(message);
 }
 
-export function useChat(dispatch: Dispatch<Action>) {
+function httpStatus(error: unknown): number | undefined {
+  return error && typeof error === "object" && "status" in error ? Number((error as { status: unknown }).status) : undefined;
+}
+
+/** `getConversation` lets actions that need the conversation's source and writes read the current state. */
+export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: string) => Conversation | undefined) {
   const streams = useRef(new Map<string, TaskStream>());
 
   const unsubscribe = useCallback(
@@ -267,6 +283,102 @@ export function useChat(dispatch: Dispatch<Action>) {
     [dispatch],
   );
 
+  /** The user's answer to a write the agent is waiting on. The card disables at once. */
+  const answerWrite = useCallback(
+    async (taskId: string, writeId: string, decision: "apply" | "discard") => {
+      dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: decision === "apply" ? "applied" : "discarded" });
+      try {
+        await bff.confirmWrite(taskId, writeId, decision);
+      } catch (error) {
+        const status = httpStatus(error);
+        const message = error instanceof Error ? error.message : String(error);
+        // 404: nothing is waiting any more (e.g. the backend restarted), so the write is gone.
+        if (status === 404) dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: "discarded" });
+        // 409 "already ...": decided elsewhere; the next event or sync settles the real state.
+        else if (status === 409 && /already/i.test(message)) return;
+        // 409 otherwise: approved, but the data changed since the preview, so nothing was applied.
+        else if (status === 409) {
+          dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: "discarded", reason: "conflict" });
+          throw error;
+        } else {
+          dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: "pending" });
+          throw error;
+        }
+      }
+    },
+    [dispatch],
+  );
+
+  /** Conversations whose Revert button is planning right now (a double click or held R plans once). */
+  const planningReverts = useRef(new Set<string>());
+
+  /** Plan reverting a turn's applied writes from its Revert button. */
+  const revertTurn = useCallback(
+    async (taskId: string, turn: number) => {
+      const conv = getConversation?.(taskId);
+      if (!conv?.source || isLivePlan(conv.pendingRevert) || planningReverts.current.has(taskId)) return;
+      const writeIds = revertStateForTurn(conv, turn).writeIds;
+      if (writeIds.length === 0) return;
+      planningReverts.current.add(taskId);
+      try {
+        const plan = await bff.revert(conv.source.id, writeIds);
+        dispatch({ type: "REVERT_PLANNED", id: taskId, plan: { ...plan, sourceId: conv.source.id, startedByButton: true } });
+      } finally {
+        planningReverts.current.delete(taskId);
+      }
+    },
+    [dispatch, getConversation],
+  );
+
+  /** The user's answer to a revert plan, from the agent's request or from the Revert button. */
+  const answerRevert = useCallback(
+    async (taskId: string, revertId: string, decision: "revert" | "cancel") => {
+      const conv = getConversation?.(taskId);
+      const plan = conv?.pendingRevert?.revertId === revertId ? conv.pendingRevert : null;
+      const sourceId = plan?.sourceId || conv?.source?.id;
+      if (!sourceId) return;
+      const planIds = plan?.writes.map((w) => w.writeId) ?? [];
+      dispatch(decision === "cancel"
+        ? { type: "REVERT_SETTLED", id: taskId, sourceId, writeIds: [], reverted: false }
+        : { type: "REVERT_ANSWERING", id: taskId, answering: true });
+      try {
+        const result = await bff.confirmRevert(sourceId, revertId, decision);
+        if (decision === "revert" && result.status === "reverted") {
+          const writeIds = result.writeIds.length ? result.writeIds : planIds;
+          const outcome = conv ? revertOutcome(conv, plan, revertId, writeIds, result.restoredRows) : undefined;
+          dispatch({ type: "REVERT_SETTLED", id: taskId, sourceId, writeIds, reverted: true, outcome });
+        }
+      } catch (error) {
+        const status = httpStatus(error);
+        const message = error instanceof Error ? error.message : String(error);
+        if (status === 404) dispatch({ type: "REVERT_SETTLED", id: taskId, sourceId, writeIds: [], reverted: false });
+        // Already running or decided: the first request (or the write_reverted event) settles it.
+        else if (status === 409 && /already/i.test(message)) return;
+        else if (status === 409) dispatch({ type: "REVERT_FAILED", id: taskId, message });
+        else {
+          dispatch({ type: "REVERT_ANSWERING", id: taskId, answering: false });
+          throw error;
+        }
+      }
+    },
+    [dispatch, getConversation],
+  );
+
+  /** Rebuild a reloaded conversation's write cards from the backend's log (writable sources only). */
+  const syncWrites = useCallback(
+    async (taskId: string) => {
+      const source = getConversation?.(taskId)?.source;
+      if (!source || source.source_type !== "test_write") return;
+      try {
+        const { writes } = await bff.listWrites(taskId, source.id);
+        dispatch({ type: "WRITES_SYNCED", id: taskId, writes });
+      } catch {
+        // Best-effort: write events and the next open retry the sync.
+      }
+    },
+    [dispatch, getConversation],
+  );
+
   const deleteConversation = useCallback(
     async (taskId: string) => {
       streams.current.get(taskId)?.handle?.close();
@@ -297,6 +409,10 @@ export function useChat(dispatch: Dispatch<Action>) {
     answerLocalBranch,
     sendMessage,
     answerPending,
+    answerWrite,
+    revertTurn,
+    answerRevert,
+    syncWrites,
     cancel,
     subscribe,
     deleteConversation,

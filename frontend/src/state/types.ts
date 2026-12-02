@@ -19,6 +19,51 @@ export type SourceMismatch = {
   suggestedSource: DataSource;
 };
 
+export type WriteRow = { before: Record<string, unknown> | null; after: Record<string, unknown> | null };
+export type WriteSummary = {
+  writeId: string;
+  turn: number;
+  table: string;
+  kind: "insert" | "update" | "delete";
+  rowCount: number;
+  rows: WriteRow[];
+  status: "pending" | "applied" | "discarded" | "reverted";
+  pk?: string[]; // the table's primary key columns (rows are keyed by these)
+  reason?: string; // why a discarded write was not applied ("conflict", "declined", ...)
+};
+export type WriteRejectionCategory =
+  | "already_matches" | "no_rows" | "unsupported" | "unsafe_table" | "too_many_rows" | "read_only";
+export type WriteRejection = { category: WriteRejectionCategory; rows: number | null; limit: number | null };
+export type BlockedRow = {
+  table: string;
+  key: Record<string, unknown>;
+  expected: Record<string, unknown> | null;
+  current: Record<string, unknown> | null;
+  foundByWrite: string | null;
+};
+export type RevertPlan = {
+  revertId: string;
+  sourceId: string;
+  status: "ok" | "cascade" | "blocked";
+  targetIds: string[]; // the writes the user asked to revert; the rest of `writes` are later ones that must go first
+  writes: { writeId: string; threadLabel: string; table: string; kind: string; rows: WriteRow[]; pk?: string[] }[];
+  reason: string;
+  startedByButton: boolean;
+  blockedRows: BlockedRow[]; // rows changed outside AurigaSQL (blocked plans)
+  sql: string[]; // the statements the revert runs or would have run
+  answering: boolean; // the user's answer is in flight
+  error?: string; // the server's reason a confirmed revert did not run
+};
+
+/** A revert that went through: its card collapses into "Reverted · restored {n} rows". */
+export type RevertOutcome = {
+  revertId: string;
+  turn: number; // the round its card was shown in
+  writeIds: string[];
+  restoredRows: number;
+  startedByButton: boolean; // chat shows the "Revert this change" bubble before the line
+};
+
 export type Conversation = {
   id: string; // backend task_id
   historyAvatar?: number; // legacy/default shape index; per-collection assignments take precedence
@@ -45,6 +90,10 @@ export type Conversation = {
   sseConnected: boolean;
   error: string | null;
   createdAt: number;
+  writes: Record<string, WriteSummary>; // database writes the agent proposed, by write id
+  pendingRevert: RevertPlan | null; // a revert plan waiting for the user's confirmation
+  writeRejections?: Record<number, WriteRejection>; // latest refused write per turn (absent in conversations saved before)
+  revertOutcomes?: RevertOutcome[]; // reverts that went through (absent in conversations saved before)
 };
 
 export type View = "home" | "workspace_setup" | "result" | "canvas";
@@ -118,6 +167,20 @@ export type Action =
       answer: string;
     }
   | { type: "SSE_EVENT"; id: string; event: StreamEvent; eventIndex?: number }
+  | { type: "WRITES_SYNCED"; id: string; writes: WriteSummary[] }
+  | { type: "WRITE_ANSWERED"; id: string; writeId: string; status: WriteSummary["status"]; reason?: string }
+  | { type: "REVERT_PLANNED"; id: string; plan: RevertPlan }
+  | { type: "REVERT_ANSWERING"; id: string; answering: boolean }
+  | { type: "REVERT_FAILED"; id: string; message: string }
+  | { type: "DISMISS_REVERT"; id: string }
+  | {
+      type: "REVERT_SETTLED";
+      id: string;
+      sourceId: string; // write ids are unique per source: every conversation on it gets the reverted status
+      writeIds: string[];
+      reverted: boolean;
+      outcome?: RevertOutcome;
+    }
   | { type: "SYNC_AGENT_EVENTS"; id: string; events: RawAgentEvent[] }
   | { type: "SYNC_SESSION_STATE"; id: string; state: Record<string, unknown> }
   | { type: "SSE_STATUS"; id: string; connected: boolean }
