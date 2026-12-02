@@ -60,6 +60,7 @@ describe("WriteConfirmCard", () => {
 
   it.each([
     ["applied", "Updated 1 row in orders"],
+    ["reset", "Updated 1 row in orders"],
     ["reverted", "Reverted"],
   ] as const)("keeps one line for a %s write on the canvas", (status, line) => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);

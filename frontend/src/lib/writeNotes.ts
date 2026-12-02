@@ -25,7 +25,7 @@ export function proseOutsideFences(text: string | null | undefined): string | nu
 
 function hasLiveWrite(conv: Conversation, turn: number): boolean {
   return Object.values(conv.writes ?? {}).some(
-    (w) => w.turn === turn && (w.status === "applied" || w.status === "reverted" || w.status === "pending"),
+    (w) => w.turn === turn && (w.status === "applied" || w.status === "reverted" || w.status === "reset" || w.status === "pending"),
   );
 }
 

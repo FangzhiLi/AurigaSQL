@@ -9,13 +9,14 @@ import { diffTable, writeAction, writeDone, writeQuestion } from "./rowTable";
 
 export const DISCARDED_LINE = "You declined this change · nothing was changed";
 
-/** The settled card as one muted line. A reverted write still reads "Updated …" in chat: the
- *  round's grey frame and its "Reverted" tag say it was undone. */
+/** The settled card as one muted line. A reset write reads "Updated …" like an applied one. A
+ *  reverted write still reads "Updated …" in chat: the round's grey frame and its "Reverted" tag
+ *  say it was undone. */
 function collapsedLine(write: WriteSummary, variant: CardVariant): string {
   if (write.status === "discarded") {
     return write.reason === "conflict" ? "Not applied: data changed since preview" : DISCARDED_LINE;
   }
-  if (write.status === "applied" || variant === "chat") return writeDone(write.kind, write.rowCount, write.table);
+  if (write.status === "applied" || write.status === "reset" || variant === "chat") return writeDone(write.kind, write.rowCount, write.table);
   return "Reverted";
 }
 

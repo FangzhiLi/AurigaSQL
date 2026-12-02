@@ -12,7 +12,7 @@ function conv(extra: Partial<Conversation> = {}, sourceType = "test_write"): Con
     ...extra,
   };
 }
-const write = (status: "pending" | "applied" | "discarded" | "reverted", turn = 0) =>
+const write = (status: "pending" | "applied" | "discarded" | "reverted" | "reset", turn = 0) =>
   ({ writeId: "w1", turn, table: "t", kind: "update" as const, rowCount: 1, rows: [], status });
 
 describe("rejectionNote", () => {
@@ -95,6 +95,11 @@ describe("hideResultFor", () => {
     expect(hideResultFor(conv({ writeRejections: rej }), 0, null)).toBe(true);
     expect(hideResultFor(conv({ writeRejections: rej, writes: { w1: write("discarded") } }), 0, null)).toBe(true);
     expect(hideResultFor(conv(), 0, prose)).toBe(true);
+  });
+
+  it("shows the result of a reset round like an applied one", () => {
+    expect(hideResultFor(conv({ writes: { w1: write("reset") } }), 0, "Done.")).toBe(false);
+    expect(writeNoteFor(conv({ writeRejections: { 0: { category: "no_rows", rows: null, limit: null } }, writes: { w1: write("reset") } }), 0, null)).toBeNull();
   });
 
   it("shows the result when a write of the turn is applied, reverted or pending", () => {
