@@ -242,10 +242,17 @@ describe("demo write state in the sidebar", () => {
     expect(html).not.toMatch(/\d changes?</);
   });
 
-  it("offers Reset when the bundled demo was updated", () => {
-    const html = view([withWrites(bird[1], 0, true)], { openAll: true });
-    expect(html).toContain("Demo data was updated · Reset to get it");
+  it("notes a demo update after the change count, with the usual Reset", () => {
+    const html = view([withWrites(bird[1], 3, true)], { openAll: true });
+    expect(html).toContain("3 changes · Demo data was updated");
     expect(html).toContain('title="Reset to the original data"');
+    expect(html).not.toContain("Reset to get it");
+  });
+
+  it("shows nothing for a clean source even if flagged updated", () => {
+    const html = view([withWrites(bird[1], 0, true)], { openAll: true });
+    expect(html).not.toContain("Demo data was updated");
+    expect(html).not.toContain("Reset to the original data");
   });
 
   it("asks before undoing, and Cancel and Reset are wired", () => {
@@ -259,7 +266,6 @@ describe("demo write state in the sidebar", () => {
     buttonNamed(asking, "Reset").onClick();
     expect(calls).toEqual(["cancel", "confirm"]);
     expect(renderToStaticMarkup(line(true, withWrites(bird[1], 1)))).toContain("Undo 1 change?");
-    expect(renderToStaticMarkup(line(true, withWrites(bird[1], 0, true)))).toContain("Reset to the new demo data?");
   });
 
   it("disables the confirm buttons while a reset runs", () => {

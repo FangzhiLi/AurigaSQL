@@ -377,7 +377,8 @@ export function useChat(
   const syncWrites = useCallback(
     async (taskId: string) => {
       const source = getConversation?.(taskId)?.source;
-      if (!source || source.source_type !== "test_write") return;
+      // Demo sources are writable too; the backend answers [] when a source is not writable.
+      if (!source || (source.source_type !== "test_write" && source.source_type !== "demo")) return;
       try {
         const { writes } = await bff.listWrites(taskId, source.id);
         dispatch({ type: "WRITES_SYNCED", id: taskId, writes });

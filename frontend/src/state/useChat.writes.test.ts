@@ -150,11 +150,22 @@ describe("useChat writes", () => {
     vi.mocked(bff.listWrites).mockResolvedValue({ writes: [
       { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "pending" },
     ] });
-    await setup("demo").syncWrites("t1");
+    await setup("user_connection").syncWrites("t1");
     expect(bff.listWrites).not.toHaveBeenCalled();
     await setup("test_write").syncWrites("t1");
     expect(bff.listWrites).toHaveBeenCalledWith("t1", "src1");
     expect(conv().writes.w1.status).toBe("pending");
+  });
+
+  it("syncWrites rebuilds a reloaded demo conversation's available and reset writes", async () => {
+    vi.mocked(bff.listWrites).mockResolvedValue({ writes: [
+      { writeId: "w1", turn: 1, table: "t", kind: "update", rowCount: 1, rows, status: "applied" },
+      { writeId: "w2", turn: 2, table: "t", kind: "update", rowCount: 1, rows, status: "reset" },
+    ] as never });
+    await setup("demo").syncWrites("t1");
+    expect(bff.listWrites).toHaveBeenCalledWith("t1", "src1");
+    expect(conv().writes.w1.status).toBe("applied");
+    expect(conv().writes.w2.status).toBe("reset");
   });
 
   const plan = (over = {}) => ({

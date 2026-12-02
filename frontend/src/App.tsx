@@ -152,7 +152,9 @@ export default function App() {
 
   const activeConversation = state.conversations.find((c) => c.id === state.activeId) ?? null;
   // Opening (or reloading into) a conversation on a writable source rebuilds its write cards.
-  const activeWritableId = activeConversation?.source?.source_type === "test_write" ? activeConversation.id : null;
+  const activeSourceType = activeConversation?.source?.source_type;
+  const activeWritableId =
+    activeConversation && (activeSourceType === "test_write" || activeSourceType === "demo") ? activeConversation.id : null;
   useEffect(() => {
     if (activeWritableId) void chat.syncWrites(activeWritableId);
   }, [activeWritableId, chat.syncWrites]);
@@ -411,10 +413,8 @@ export default function App() {
     await resetSourceFlow(source, {
       reset: (id) => bff.resetDataSource(id),
       onReset: (writeIds) => dispatch({ type: "SOURCE_RESET", sourceId: source.id, writeIds }),
-      refresh: async () => {
-        await refreshWorkspaceSources();
-        setDataConnectionVersion((version) => version + 1);
-      },
+      // The version bump re-fetches the sources (and HomePage relies on it); it cannot be skipped by a failed fetch.
+      refresh: async () => setDataConnectionVersion((version) => version + 1),
       success: (message) => toast.success(message),
       error: (message) => toast.error(message),
     });
@@ -440,10 +440,8 @@ export default function App() {
     await confirmAndDeleteConnection(source, inUse, {
       confirm: (message) => window.confirm(message),
       remove: (connectionId) => bff.deleteDatabaseConnection(connectionId),
-      refresh: async () => {
-        await refreshWorkspaceSources();
-        setDataConnectionVersion((version) => version + 1);
-      },
+      // The version bump re-fetches the sources (and HomePage relies on it); it cannot be skipped by a failed fetch.
+      refresh: async () => setDataConnectionVersion((version) => version + 1),
     });
   }
 

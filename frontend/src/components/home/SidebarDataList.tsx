@@ -103,10 +103,10 @@ function changesLabel(count: number) {
   return `${count} ${count === 1 ? "change" : "changes"}`;
 }
 
-/** A demo copy that differs from the original: changed by the user, or the bundled demo moved on. */
+/** A demo copy that differs from the original: it has changes made by the user. */
 function needsReset(source: DataSource) {
   const state = source.write_state;
-  return !!state && (state.changes > 0 || state.demo_updated);
+  return !!state && state.changes > 0;
 }
 
 /** Second line of a changed source: the change count, or the inline "undo all?" confirm. */
@@ -120,16 +120,15 @@ export function ResetLine(props: {
   const changes = props.source.write_state?.changes ?? 0;
   const indent = "flex min-h-6 items-center gap-1.5 pb-1 pl-[34px] pr-2.5 text-[11px]";
   if (!props.confirming) {
-    return changes > 0 ? (
+    const updated = props.source.source_type === "demo" && props.source.write_state?.demo_updated;
+    return (
       <div className={cn(indent, "text-accent")}>
         <Pencil className="h-3 w-3 shrink-0" />
-        <span>{changesLabel(changes)}</span>
+        <span>{changesLabel(changes)}{updated ? " · Demo data was updated" : ""}</span>
       </div>
-    ) : (
-      <div className={cn(indent, "text-faint")}>Demo data was updated · Reset to get it</div>
     );
   }
-  const question = changes === 0 ? "Reset to the new demo data?" : changes === 1 ? "Undo 1 change?" : `Undo all ${changes} changes?`;
+  const question = changes === 1 ? "Undo 1 change?" : `Undo all ${changes} changes?`;
   return (
     <div className={cn(indent, "gap-1")}>
       <span className="mr-auto text-muted">{question}</span>
@@ -162,6 +161,12 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
   const name = <Highlighted text={source.display_name} query={props.query} />;
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
+  // The reset endpoint only accepts demo sources, so test_write sources never get Reset.
+  const resettable = !!props.onResetSource && source.source_type === "demo" && needsReset(source);
+  // A row that stops being resettable (e.g. after a reset elsewhere) must not keep a stale confirm open.
+  useEffect(() => {
+    if (!resettable) setConfirming(false);
+  }, [resettable]);
 
   async function confirmReset() {
     if (!props.onResetSource) return;
@@ -209,8 +214,6 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
     </button>
   );
 
-  // The reset endpoint only accepts demo sources, so test_write sources never get Reset.
-  const resettable = !!props.onResetSource && source.source_type === "demo" && needsReset(source);
   const resetButton = resettable && (
     <button
       type="button"
