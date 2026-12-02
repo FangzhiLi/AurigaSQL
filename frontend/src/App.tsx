@@ -19,7 +19,7 @@ import type { Conversation } from "./state/types";
 import type { BranchTarget } from "./components/canvas/CanvasComposer";
 import type { CanvasToneId } from "./lib/canvasTones";
 import { SidebarWidthContext } from "./state/sidebarWidthContext";
-import { confirmAndDeleteConnection, disconnectDemoGroupMessage } from "./lib/dataSourceActions";
+import { confirmAndDeleteConnection, disconnectDemoGroupMessage, resetSourceFlow } from "./lib/dataSourceActions";
 
 const CANVAS_TRANSITION_MS = 520;
 const AUTO_MATCH_MANUAL_SELECT_HINT =
@@ -408,16 +408,16 @@ export default function App() {
 
   /** Put a demo source back to its original data. Rethrows so the sidebar keeps its confirm open. */
   async function resetDataSource(source: DataSource) {
-    try {
-      const { reset_write_ids } = await bff.resetDataSource(source.id);
-      dispatch({ type: "SOURCE_RESET", sourceId: source.id, writeIds: reset_write_ids });
-      await refreshWorkspaceSources();
-      setDataConnectionVersion((version) => version + 1);
-      toast.success(`${source.display_name} is back to the original`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-      throw error;
-    }
+    await resetSourceFlow(source, {
+      reset: (id) => bff.resetDataSource(id),
+      onReset: (writeIds) => dispatch({ type: "SOURCE_RESET", sourceId: source.id, writeIds }),
+      refresh: async () => {
+        await refreshWorkspaceSources();
+        setDataConnectionVersion((version) => version + 1);
+      },
+      success: (message) => toast.success(message),
+      error: (message) => toast.error(message),
+    });
   }
 
   /** Pre-select a source (null = Auto) for the next new chat on the home page. */

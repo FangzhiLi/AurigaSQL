@@ -5,6 +5,7 @@ import {
   confirmAndDeleteConnection,
   deleteConnectionMessage,
   disconnectDemoGroupMessage,
+  resetSourceFlow,
   resolveSelectedSource,
 } from "./dataSourceActions";
 
@@ -106,5 +107,36 @@ describe("confirmAndDeleteConnection", () => {
     const d = deps(true);
     expect(await confirmAndDeleteConnection({ ...source("a"), connection_id: null }, false, d)).toBe(false);
     expect(d.calls).toEqual([]);
+  });
+});
+
+describe("resetSourceFlow", () => {
+  function deps(overrides: Partial<Parameters<typeof resetSourceFlow>[1]> = {}) {
+    const log: string[] = [];
+    return {
+      log,
+      deps: {
+        reset: async () => ({ reset_write_ids: ["w1"] }),
+        onReset: (ids: string[]) => log.push(`reset:${ids.join(",")}`),
+        refresh: async () => {
+          log.push("refresh");
+        },
+        success: (m: string) => log.push(`ok:${m}`),
+        error: (m: string) => log.push(`err:${m}`),
+        ...overrides,
+      },
+    };
+  }
+
+  it("resolves with a success toast even when the refresh fails", async () => {
+    const { log, deps: d } = deps({ refresh: async () => { throw new Error("offline"); } });
+    await expect(resetSourceFlow(source("a"), d)).resolves.toBeUndefined();
+    expect(log).toEqual(["reset:w1", "ok:db a is back to the original"]);
+  });
+
+  it("toasts the server detail and rejects when the reset is refused", async () => {
+    const { log, deps: d } = deps({ reset: async () => { throw new Error("Finish or stop the chat using a first."); } });
+    await expect(resetSourceFlow(source("a"), d)).rejects.toThrow("Finish or stop");
+    expect(log).toEqual(["err:Finish or stop the chat using a first."]);
   });
 });
