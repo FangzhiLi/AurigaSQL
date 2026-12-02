@@ -24,8 +24,8 @@ function collapsedLine(write: WriteSummary, variant: CardVariant): string | null
 /** After Don't apply the agent still finishes its turn; until it does, the card reads "Processing…". */
 function Processing({ variant }: { variant: CardVariant }) {
   return (
-    <div className={cn("text-[12px]", variant === "chat" && "px-1")} role="status">
-      <span className="shimmer-text font-medium">{PROCESSING_LINE}</span>
+    <div className={cn("text-[12px] text-muted", variant === "chat" && "px-1")} role="status">
+      {PROCESSING_LINE}
     </div>
   );
 }
