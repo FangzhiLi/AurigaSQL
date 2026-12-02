@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 
 /** How long the card pops before it settles into its one-line state. */
-export const POP_MS = 560;
+export const POP_MS = 420;
 
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -19,7 +19,9 @@ export function usePopDismiss() {
     if (animate) setPhase("popping");
     let error: string | null;
     if (afterPop) {
+      // Settle as soon as the pop ends; the card comes back only if the answer fails.
       if (animate) await wait(POP_MS);
+      setPhase("popped");
       error = await answer();
     } else {
       [error] = await Promise.all([answer(), animate ? wait(POP_MS) : Promise.resolve()]);

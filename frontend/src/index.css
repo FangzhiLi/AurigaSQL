@@ -329,11 +329,11 @@ body {
   100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.3); opacity: 0; }
 }
 .confirm-pop {
-  animation: confirm-pop 0.32s ease-out forwards;
+  animation: confirm-pop 0.28s ease-out forwards;
 }
 .bubble-burst {
   opacity: 0;
-  animation: bubble-burst 0.48s cubic-bezier(0.2, 0.7, 0.3, 1) 0.08s forwards;
+  animation: bubble-burst 0.36s cubic-bezier(0.2, 0.7, 0.3, 1) 0.06s forwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .confirm-pop,

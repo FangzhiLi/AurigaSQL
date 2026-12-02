@@ -5,8 +5,8 @@ import { cn } from "../../lib/cn";
 export type CardVariant = "chat" | "canvas";
 
 /** Shared frame of the confirm cards. It stands in for the progress card while the agent waits:
- *  the same sparkle icon and a question as the title (a status line under it is optional). In
- *  chat it is a card of its own; on the canvas the node card already provides the frame. */
+ *  the same sparkle icon and a question as the title (a status line under it is optional). It
+ *  draws its own frame in chat and on the canvas (the canvas node is frameless while it asks). */
 export function ConfirmShell({
   variant,
   title,
@@ -25,6 +25,7 @@ export function ConfirmShell({
       className={cn(
         "text-[13px] leading-relaxed text-ink",
         variant === "chat" && "rounded-2xl border border-accent/40 bg-accent-soft/40 p-4 shadow-sm",
+        variant === "canvas" && "rounded-2xl border border-accent/60 bg-accent-soft/60 px-4 py-3 shadow-sm",
       )}
     >
       <div className="mb-2.5 flex items-center gap-3">

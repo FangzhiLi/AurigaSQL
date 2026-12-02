@@ -621,8 +621,9 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
   const groupSourceHandleStyle =
     tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 44 } : undefined;
   const dimmed = !!reverted && (isAnswer || tn.kind === "write_confirm");
+  // A confirm card that asks draws its own frame, so its Don't apply pop takes the whole card.
   const cardClassName =
-    tn.kind === "tool_group"
+    tn.kind === "tool_group" || askingConfirm
       ? cn(cardWidthClass, "transition-shadow")
       : cn(
           cardWidthClass,
