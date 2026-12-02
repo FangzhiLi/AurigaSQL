@@ -4,6 +4,7 @@ import {
   clearPendingSpawn,
   followUpSpawnKey,
   loadCanvasLayout,
+  pruneCanvasLayouts,
   peekPendingSpawn,
   registerPendingSpawn,
   rootSpawnKey,
@@ -71,6 +72,17 @@ describe("canvas layout store", () => {
     saveCanvasViewport("w", { x: Number.NaN, y: 0, zoom: 1 }, storage);
     saveCanvasViewport("w", { x: 0, y: 0, zoom: 0 }, storage);
     expect(loadCanvasLayout("w", storage).viewport).toBeUndefined();
+  });
+
+  it("forgets deleted threads on every canvas and drops canvases left empty", () => {
+    const storage = memoryStorage();
+    saveCanvasLayout("kept", { anchors: { a: { cx: 0, top: 0 }, gone: { dx: 1, dy: 1 } }, expanded: [] }, storage);
+    saveCanvasLayout("deleted", { anchors: { x: { cx: 0, top: 0 } }, expanded: [] }, storage);
+    saveCanvasViewport("blank", { x: 0, y: 0, zoom: 1 }, storage);
+    pruneCanvasLayouts(new Set(["a"]), storage);
+    expect(loadCanvasLayout("kept", storage).anchors).toEqual({ a: { cx: 0, top: 0 } });
+    expect(JSON.parse(storage.data.get(CANVAS_LAYOUT_STORAGE_KEY)!).deleted).toBeUndefined();
+    expect(loadCanvasLayout("blank", storage).viewport).toEqual({ x: 0, y: 0, zoom: 1 });
   });
 
   it("works without storage", () => {

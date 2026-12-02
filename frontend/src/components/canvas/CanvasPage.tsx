@@ -60,6 +60,7 @@ import {
   peekPendingSpawn,
   registerPendingSpawn,
   rootSpawnKey,
+  pruneCanvasLayouts,
   saveCanvasLayout,
   saveCanvasViewport,
   type StoredCanvasLayout,
@@ -95,6 +96,8 @@ const THREAD_FOCUS = { padding: 0.3, maxZoom: 1, upperBias: 0 };
 // Fit shows everything; it never zooms past 100%, so a lone composer stays its normal size.
 const FIT_ALL = { padding: 0.2, maxZoom: 1, upperBias: 0 };
 const REVEAL_DURATION = 240;
+// Marks the card at the other end of a hovered thread's follow-up connector.
+const FOLLOW_UP_LINK_CLASS = "canvas-follow-up-link";
 // A running thread pushes the threads below it in steps of this height.
 const RUN_GROWTH_STEP = 320;
 // How long the camera keeps following after a run settles.
@@ -479,6 +482,7 @@ function CanvasInner(props: {
   // by an older animation that is still finishing.
   const cameraTargetRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const canvasHostRef = useRef<HTMLElement | null>(null);
+  const leftPanelBoxRef = useRef<HTMLDivElement | null>(null);
 
   const threadNodes = useCallback((conv: Conversation): CardContent[] => {
     const base = confirmNodesFor(conv, buildNodes(conv.timeline, conv.title));
@@ -547,6 +551,8 @@ function CanvasInner(props: {
     const known = new Set(props.conversations.map((conv) => conv.id));
     const kept = Object.fromEntries(Object.entries(layout.anchors).filter(([id]) => known.has(id)));
     saveCanvasLayout(layout.key, { anchors: kept, expanded: layout.expanded });
+    // Canvases deleted elsewhere (the Threads panel) are not mounted to clean up after themselves.
+    pruneCanvasLayouts(known);
   }, [layout, props.conversations]);
 
   const activeConv = useMemo(
@@ -716,6 +722,13 @@ function CanvasInner(props: {
       preferred,
       size: { width: NEW_THREAD_W, height: FLOATING_DRAFT_H },
       occupied: occupiedBoxes(),
+      // The part of the canvas on screen, in canvas coordinates.
+      within: {
+        left: (visible.x - viewport.x) / viewport.zoom,
+        right: (visible.x + visible.width - viewport.x) / viewport.zoom,
+        top: (visible.y - viewport.y) / viewport.zoom,
+        bottom: (visible.y + visible.height - viewport.y) / viewport.zoom,
+      },
     });
     return { x: spot.cx - FLOATING_DRAFT_W / 2, y: spot.top };
   }
@@ -1227,6 +1240,7 @@ function CanvasInner(props: {
             position,
             measured: existing?.measured,
             selected: existing?.selected,
+            className: existing?.className,
             data: {
               tn,
               pulse: tn.kind === "agent_question" && tn.body === conv.pendingQuestion && tn.answer === undefined,
@@ -1412,7 +1426,7 @@ function CanvasInner(props: {
     });
   }, [anchors, conversationById, layout.key, layoutKey, nodeHeights, nodes, threadNodes, treeOrder, unanchoredIds, visibleConversations]);
 
-  const edges = useMemo<Edge[]>(() => {
+  const baseEdges = useMemo<Edge[]>(() => {
     const es: Edge[] = [];
     const solid = { stroke: "var(--accent)", strokeWidth: 1.5, opacity: 0.55 };
     const dashed = { strokeDasharray: "6 6", stroke: "var(--line)", strokeWidth: 1.5 };
@@ -1465,6 +1479,33 @@ function CanvasInner(props: {
 
     return es;
   }, [allConversationById, branchDrafts, ordered, threadNodes]);
+
+  // Hovering a thread lights up its follow-up connectors and the cards at their
+  // other ends, so a follow-up's origin is clear however far away it sits.
+  const [hoverThreadId, setHoverThreadId] = useState<string | null>(null);
+  const { edges, linkedCardIds } = useMemo(() => {
+    if (!hoverThreadId) return { edges: baseEdges, linkedCardIds: new Set<string>() };
+    const inThread = (id: string) => id.startsWith(`${hoverThreadId}:`);
+    const linked = new Set<string>();
+    const out = baseEdges.map((edge) => {
+      if (edge.type !== "followUp" || (!inThread(edge.source) && !inThread(edge.target))) return edge;
+      linked.add(inThread(edge.source) ? edge.target : edge.source);
+      return { ...edge, zIndex: 1, style: { ...edge.style, opacity: 1, strokeWidth: 2.25 } };
+    });
+    return { edges: out, linkedCardIds: linked };
+  }, [baseEdges, hoverThreadId]);
+  useEffect(() => {
+    setNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        const want = linkedCardIds.has(node.id) ? FOLLOW_UP_LINK_CLASS : undefined;
+        if (node.className === want) return node;
+        changed = true;
+        return { ...node, className: want };
+      });
+      return changed ? next : current;
+    });
+  }, [linkedCardIds, setNodes]);
 
   // Entry: once per canvas, after every node has been measured and laid out at
   // its real height, put the camera back where the user left it, or fit
@@ -1537,9 +1578,25 @@ function CanvasInner(props: {
   useEffect(() => {
     const previous = chromeWidthsRef.current;
     chromeWidthsRef.current = { left: leftChromeWidth, right: rightChromeWidth };
-    const grew = leftChromeWidth > previous.left || rightChromeWidth > previous.right;
-    if (!grew || !selectedNodeId) return;
-    const frame = requestAnimationFrame(() => revealNodes([selectedNodeId]));
+    const grewLeft = leftChromeWidth > previous.left;
+    const grewRight = rightChromeWidth > previous.right;
+    if ((!grewLeft && !grewRight) || !selectedNodeId) return;
+    const frame = requestAnimationFrame(() => {
+      // The left panel floats at mid-height: leave a card alone unless the panel really covers it.
+      if (grewLeft && !grewRight && leftPanelBoxRef.current) {
+        const panel = leftPanelBoxRef.current.getBoundingClientRect();
+        const card = document.querySelector(`.react-flow__node[data-id="${CSS.escape(selectedNodeId)}"]`)?.getBoundingClientRect();
+        const margin = 16;
+        const covered =
+          card &&
+          card.left < panel.right + margin &&
+          card.right > panel.left - margin &&
+          card.top < panel.bottom + margin &&
+          card.bottom > panel.top - margin;
+        if (card && !covered) return;
+      }
+      revealNodes([selectedNodeId]);
+    });
     return () => cancelAnimationFrame(frame);
   }, [leftChromeWidth, revealNodes, rightChromeWidth, selectedNodeId]);
 
@@ -1695,6 +1752,7 @@ function CanvasInner(props: {
                 style={{ left: effectiveLeftPanelLeft }}
               >
                 <div
+                  ref={leftPanelBoxRef}
                   className="nodrag nopan nowheel pointer-events-auto relative flex max-h-[calc(100vh-140px)] flex-col overflow-hidden rounded-[28px] border border-line/70 bg-[linear-gradient(180deg,#f5f7f2_0%,#fafaf8_100%)] shadow-[0_24px_60px_rgba(15,23,42,0.12)]"
                   style={{
                     width: effectiveLeftPanelWidth,
@@ -1817,6 +1875,8 @@ function CanvasInner(props: {
               onNodeClick={onNodeClick}
               onNodeDoubleClick={onNodeDoubleClick}
               onNodeDragStart={onNodeDragStart}
+              onNodeMouseEnter={(_, node) => setHoverThreadId(node.type === "card" ? node.id.split(":")[0] : null)}
+              onNodeMouseLeave={() => setHoverThreadId(null)}
               onNodeDragStop={onNodeDragStop}
               // A user pan or zoom carries an input event; our own camera moves do not.
               onMoveStart={(event) => {

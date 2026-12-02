@@ -104,6 +104,29 @@ export function saveCanvasLayout(
   writeAll(storage, all);
 }
 
+/**
+ * Drops anchors of threads that no longer exist, on every canvas, and the
+ * canvases left with none (deleted canvases). Canvases that never had any
+ * anchors (a viewport saved before the first question) are kept.
+ */
+export function pruneCanvasLayouts(knownThreadIds: ReadonlySet<string>, storage: StorageLike | null = defaultStorage()) {
+  if (!storage) return;
+  const all = readAll(storage);
+  let changed = false;
+  Object.entries(all).forEach(([workId, entry]) => {
+    const ids = Object.keys(entry.anchors);
+    const kept = ids.filter((id) => knownThreadIds.has(id));
+    if (kept.length === ids.length) return;
+    changed = true;
+    if (kept.length === 0) {
+      delete all[workId];
+      return;
+    }
+    entry.anchors = Object.fromEntries(kept.map((id) => [id, entry.anchors[id]]));
+  });
+  if (changed) writeAll(storage, all);
+}
+
 /** Saves only where the camera is, leaving the rest of the canvas's layout alone. */
 export function saveCanvasViewport(
   workId: string,

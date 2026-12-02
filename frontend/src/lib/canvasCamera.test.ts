@@ -5,10 +5,11 @@ const visible = { x: 60, y: 60, width: 1000, height: 600 };
 
 describe("visibleCanvasRect", () => {
   it("removes chrome and padding from the host", () => {
+    // Clear of the tool rail on the left.
     expect(visibleCanvasRect({ width: 1600, height: 1000 }, { left: 0, right: 0 }, false)).toEqual({
-      x: 60,
+      x: 96,
       y: 60,
-      width: 1480,
+      width: 1444,
       height: 880,
     });
     expect(visibleCanvasRect({ width: 1600, height: 1000 }, { left: 560, right: 600 }, false)).toEqual({
@@ -21,9 +22,9 @@ describe("visibleCanvasRect", () => {
 
   it("uses tighter padding when embedded", () => {
     expect(visibleCanvasRect({ width: 800, height: 600 }, { left: 0, right: 0 }, true)).toEqual({
-      x: 44,
+      x: 64,
       y: 44,
-      width: 712,
+      width: 692,
       height: 512,
     });
   });

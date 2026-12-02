@@ -205,12 +205,24 @@ describe("followUpSpot", () => {
     expect(spot).toEqual({ cx: 840, top: 1100 + GAP });
   });
 
-  it("moves right rather than far down when an unrelated thread is in the way", () => {
-    // Another thread's follow-ups fill the first column far below the card.
+  it("goes down the first column rather than drawing its connector across an unrelated thread", () => {
+    // Another thread's follow-ups fill the first column far below the card, across the connector's way.
     const unrelated = { left: 560, right: 1120, top: 0, bottom: 2400 };
     const spot = followUpSpot({ parentReserve, anchorTop: 1468, siblingBoxes: [], size, occupied: [parentReserve, unrelated] });
-    expect(spot.top).toBe(1468);
-    expect(spot.cx).toBe(840 + 640);
+    expect(spot).toEqual({ cx: 840, top: 2400 + GAP });
+  });
+
+  it("uses the next column when its connector's way there is clear", () => {
+    // Something below the connector band blocks the first column for a long way.
+    const below = { left: 560, right: 1120, top: 526 + 100, bottom: 1400 };
+    const spot = followUpSpot({ parentReserve, anchorTop: 526, siblingBoxes: [], size, occupied: [parentReserve, below] });
+    expect(spot).toEqual({ cx: 840 + 640, top: 526 });
+  });
+
+  it("never goes further than the next column", () => {
+    const wall = { left: 560, right: 2600, top: 600, bottom: 3000 };
+    const spot = followUpSpot({ parentReserve, anchorTop: 526, siblingBoxes: [], size, occupied: [parentReserve, wall] });
+    expect(spot.cx).toBe(840);
   });
 
   it("slides down a little to clear a small obstacle", () => {
@@ -227,11 +239,23 @@ describe("composerSpot", () => {
     expect(composerSpot({ preferred: { cx: 800, top: 200 }, size, occupied: [] })).toEqual({ cx: 800, top: 200 });
   });
 
-  it("moves off a thread that covers the preferred spot", () => {
+  it("takes the nearest free spot off a thread that covers the preferred one", () => {
     const busy = { left: 600, right: 1000, top: 0, bottom: 900 };
     const spot = composerSpot({ preferred: { cx: 800, top: 200 }, size, occupied: [busy] });
-    expect(spot.cx - 280).toBeGreaterThanOrEqual(1000 + GAP);
-    expect(spot.top).toBe(200);
+    const box = { left: spot.cx - 280, right: spot.cx + 280, top: spot.top, bottom: spot.top + 178 };
+    const clear = box.right + GAP <= busy.left || box.left >= busy.right + GAP || box.bottom + GAP <= busy.top || box.top >= busy.bottom + GAP;
+    expect(clear).toBe(true);
+    // Two half-steps (304px each) away at most.
+    expect(Math.hypot((spot.cx - 800) / 304, (spot.top - 200) / 113)).toBeLessThanOrEqual(2.01);
+  });
+
+  it("prefers a free spot inside the visible area", () => {
+    const busy = { left: 600, right: 1000, top: 0, bottom: 900 };
+    // The view is the right part of the canvas, so the free spot on the left is out of view.
+    const within = { left: 500, right: 2200, top: 0, bottom: 1000 };
+    const spot = composerSpot({ preferred: { cx: 800, top: 200 }, size, occupied: [busy], within });
+    expect(spot.cx - 280).toBeGreaterThanOrEqual(within.left);
+    expect(spot.cx + 280).toBeLessThanOrEqual(within.right);
   });
 });
 
