@@ -84,3 +84,12 @@ describe("revertPlacement", () => {
     expect(revertPlacement(plan({ revertId: "x" }), rounds)).toBeNull();
   });
 });
+
+describe("confirmNodesFor asking flag", () => {
+  it("marks a pending write and the current plan as asking, settled ones not", () => {
+    const nodes = [node("n0", "question"), node("n1", "write_confirm", "w1"), node("n2", "write_confirm", "w2")];
+    const writes = { w1: write, w2: { ...write, writeId: "w2", status: "applied" as const } };
+    const out = confirmNodesFor(conv([], { writes, pendingRevert: plan() }), nodes);
+    expect(out.map((n) => [n.id, !!n.asking])).toEqual([["n0", false], ["n1", true], ["n2", false], ["pending-revert", true]]);
+  });
+});

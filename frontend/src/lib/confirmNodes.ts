@@ -23,7 +23,12 @@ export function confirmNodesFor(conv: Conversation, nodes: ThreadNode[]): Thread
   if (plan && !kept.some((node) => node.kind === "revert_confirm" && node.refId === plan.revertId)) {
     kept.push({ id: "pending-revert", kind: "revert_confirm", body: "", refId: plan.revertId });
   }
-  return kept;
+  return kept.map((node) => {
+    const asking = node.kind === "write_confirm" ? conv.writes?.[node.refId ?? ""]?.status === "pending"
+      : node.kind === "revert_confirm" ? !!plan && plan.revertId === node.refId
+        : false;
+    return asking ? { ...node, asking } : node;
+  });
 }
 
 /** Where chat shows the pending revert card: in the round that asked for it, or (button-started)

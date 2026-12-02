@@ -131,6 +131,8 @@ function estimateHeight(tn: CardContent): number {
 
 function cardWidth(tn: CardContent) {
   if (tn.kind === "tool_group") return TOOL_GROUP_CARD_W;
+  // A confirm card that still asks shows its rows table at the answer width; settled, it is one line.
+  if ((tn.kind === "write_confirm" || tn.kind === "revert_confirm") && tn.asking) return ANSWER_CARD_W;
   return tn.kind === "answer" ? ANSWER_CARD_W : CARD_W;
 }
 

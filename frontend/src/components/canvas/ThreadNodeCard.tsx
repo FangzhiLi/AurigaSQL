@@ -608,7 +608,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       tn.title === "get_all_knowledge_definitions" ||
       tn.title === "get_all_external_knowledge_names");
   const branchable = tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question";
-  const cardWidthClass = isAnswer ? "w-[560px]" : tn.kind === "tool_group" ? (detailsOpen ? "w-[704px]" : "w-[320px]") : "w-[320px]";
+  const askingConfirm = (tn.kind === "write_confirm" || tn.kind === "revert_confirm") && !!tn.asking;
+  const cardWidthClass = isAnswer || askingConfirm ? "w-[560px]" : tn.kind === "tool_group" ? (detailsOpen ? "w-[704px]" : "w-[320px]") : "w-[320px]";
   const canvasTone = tn.kind === "question" ? getCanvasTone(data.canvasTone) : undefined;
   const heightSignature =
     tn.kind === "tool_group"
