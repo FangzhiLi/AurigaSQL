@@ -284,8 +284,13 @@ describe("demo write state in the sidebar", () => {
     const slot = html.match(/<span data-group-slot="true"[^>]*>(.*?)<\/span><\/div>/)?.[1] ?? "";
     expect(slot).toContain("editable");
     expect(slot).toContain('aria-label="Disconnect BIRD"');
-    expect(slot).toContain("group-focus-within:opacity-100");
-    expect(slot).toContain("group-focus-within:opacity-0");
+    expect(slot).toContain("group-has-[:focus-visible]:opacity-100");
+    expect(slot).toContain("group-has-[:focus-visible]:opacity-0");
+    expect(slot).not.toContain("focus-within");
+    const button = slot.match(/<button[^>]*>/)?.[0] ?? "";
+    expect(button).toContain("pointer-events-none");
+    expect(button).toContain("group-hover:pointer-events-auto");
+    expect(button).toContain("group-has-[:focus-visible]:pointer-events-auto");
   });
 
   it("shows changes but no Reset on a test_write source", () => {

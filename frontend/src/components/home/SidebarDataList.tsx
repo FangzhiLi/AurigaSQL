@@ -325,7 +325,7 @@ function GroupHeader(props: {
               title={hint.title}
               className={cn(
                 "col-start-1 row-start-1 flex items-center gap-1 text-[11px] text-faint transition",
-                disconnectable && "group-hover:opacity-0 group-focus-within:opacity-0",
+                disconnectable && "group-hover:opacity-0 group-has-[:focus-visible]:opacity-0",
               )}
             >
               <hint.Icon className="h-3 w-3" />
@@ -338,7 +338,10 @@ function GroupHeader(props: {
               title={`Disconnect ${group.label}`}
               aria-label={`Disconnect ${group.label}`}
               onClick={() => props.onDisconnect?.(group.id as DemoGroupId)}
-              className={cn(HOVER_ACTION, "col-start-1 row-start-1 group-focus-within:opacity-100")}
+              className={cn(
+                HOVER_ACTION,
+                "pointer-events-none col-start-1 row-start-1 group-hover:pointer-events-auto group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
+              )}
             >
               <Unplug className="h-3 w-3" />
               Disconnect
