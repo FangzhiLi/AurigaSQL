@@ -80,10 +80,13 @@ export function WriteConfirmCard({
       >
         <RowDiffTable table={diffTable(write.kind, write.rows, write.pk)} />
         {demoCopyOf && (
-          <div className="mt-3 flex items-start gap-1.5 text-[12px] text-accent">
-            <Pencil className="mt-0.5 h-3 w-3 shrink-0" />
-            <span>
-              This changes your copy of <b>{demoCopyOf}</b>. The original data stays safe, and you can reset it anytime from the Data Source panel.
+          <div className="mt-3 flex items-center gap-1.5 text-[12px] text-accent">
+            <Pencil className="h-3 w-3 shrink-0" />
+            <span
+              className="min-w-0 truncate"
+              title={`This only changes your copy of ${demoCopyOf}. Reset it anytime from the Data Source panel.`}
+            >
+              This only changes your copy of <b>{demoCopyOf}</b>. Reset it anytime from the Data Source panel.
             </span>
           </div>
         )}

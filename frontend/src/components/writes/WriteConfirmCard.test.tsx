@@ -48,7 +48,7 @@ describe("WriteConfirmCard", () => {
 
   it("on a demo source the pending card says the change goes to the user's copy", () => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} demoCopyOf="Financial" />);
-    expect(html.replace(/<[^>]+>/g, "")).toContain("This changes your copy of Financial. The original data stays safe, and you can reset it anytime from the Data Source panel.");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("This only changes your copy of Financial. Reset it anytime from the Data Source panel.");
     expect(html).toContain("<b>Financial</b>");
   });
 
