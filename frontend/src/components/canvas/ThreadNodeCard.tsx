@@ -430,12 +430,15 @@ function ToolGroupCard(props: {
     const listEl = listRef.current;
     const measure = () => {
       const listRect = listEl.getBoundingClientRect();
+      // Screen rects are scaled by the canvas zoom; the connector SVG is drawn in
+      // layout pixels. Undo the zoom so the lines reach every row at any zoom.
+      const scale = listEl.offsetHeight > 0 ? listRect.height / listEl.offsetHeight : 1;
       const centers: Record<string, number> = {};
       props.tools.forEach((tool) => {
         const itemEl = listEl.querySelector<HTMLElement>(`[data-tool-card-id="${CSS.escape(tool.id)}"]`);
         if (!itemEl) return;
         const itemRect = itemEl.getBoundingClientRect();
-        centers[tool.id] = itemRect.top - listRect.top + itemHeight / 2;
+        centers[tool.id] = Math.round((itemRect.top - listRect.top) / (scale || 1) + itemHeight / 2);
       });
       setConnectorLayout((current) => {
         const nextHeight = Math.max(itemHeight, listEl.offsetHeight);
@@ -614,8 +617,11 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         ? `${tn.body}:${"answer" in tn ? tn.answer ?? "" : ""}`
         : "";
   const groupTargetHandleStyle = tn.kind === "tool_group" ? { left: 160 } : undefined;
+  // Bottom handles are shifted down by half their height (5px) and lines leave
+  // from their lower edge; 39 puts the line's start 2.5px under the 44px button,
+  // like every other card, instead of leaving a gap below it.
   const groupSourceHandleStyle =
-    tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 44 } : undefined;
+    tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 39 } : undefined;
   const dimmed = !!reverted && (isAnswer || tn.kind === "write_confirm");
   const cardClassName =
     tn.kind === "tool_group"
