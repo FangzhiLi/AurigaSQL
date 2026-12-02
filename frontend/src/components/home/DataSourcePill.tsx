@@ -1,4 +1,4 @@
-import { Lock, Sparkles, X } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 import type { DataSource } from "../../api/bff";
 import { DialectIcon } from "./DialectIcon";
 
@@ -18,7 +18,6 @@ export function DataSourcePill(props: {
         title={`This chat uses ${source.display_name}. Start a new chat to switch.`}
         className="inline-flex max-w-[220px] shrink-0 items-center gap-1.5 rounded-full border border-line bg-hover px-2.5 py-1 text-[12.5px] text-muted"
       >
-        <Lock className="h-3 w-3 shrink-0" />
         <DialectIcon dialect={source.engine} decorative className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">{source.display_name}</span>
       </span>

@@ -65,7 +65,8 @@ export default function App() {
   const stateRef = useRef(state);
   stateRef.current = state;
   const getConversation = useCallback((id: string) => stateRef.current.conversations.find((c) => c.id === id), []);
-  const chat = useChat(dispatch, getConversation);
+  // An applied write or a revert changes a demo source's change count: reload the sources everywhere.
+  const chat = useChat(dispatch, getConversation, () => setDataConnectionVersion((version) => version + 1));
   const startingChats = useRef(new Map<string, ChatStartup>());
   const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
   const [temporarySession, setTemporarySession] = useState<TemporarySession | null>(null);
@@ -405,6 +406,20 @@ export default function App() {
     setDataConnectionVersion((version) => version + 1);
   }
 
+  /** Put a demo source back to its original data. Rethrows so the sidebar keeps its confirm open. */
+  async function resetDataSource(source: DataSource) {
+    try {
+      const { reset_write_ids } = await bff.resetDataSource(source.id);
+      dispatch({ type: "SOURCE_RESET", sourceId: source.id, writeIds: reset_write_ids });
+      await refreshWorkspaceSources();
+      setDataConnectionVersion((version) => version + 1);
+      toast.success(`${source.display_name} is back to the original`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+  }
+
   /** Pre-select a source (null = Auto) for the next new chat on the home page. */
   function preselectSourceForNewChat(source: DataSource | null) {
     setWorkspaceSource(source);
@@ -477,6 +492,7 @@ export default function App() {
         onStartChatWithSource={startNewChatWithSource}
         onDeleteDataSource={(source) => void deleteDataSourceFromChat(source)}
         onDisconnectDemoGroup={(groupId) => void disconnectDemoGroupFromChat(groupId)}
+        onResetSource={resetDataSource}
       />
     );
   } else if (state.view === "workspace_setup") {
@@ -603,6 +619,7 @@ export default function App() {
         selectedSourceToken={dataSelectionToken}
         onOpenCanvas={openWorkspace}
         onDisconnectDemoGroup={handleDisconnectWorkspaceDataGroup}
+        onResetSource={resetDataSource}
         onDeleteConnection={deleteDataSource}
         onOpenConnections={() => openSettings("connections")}
         onOpenLlmConfig={() => openSettings("models")}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Search, Sparkles, Trash2, Unplug, X } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Lock, Pencil, Search, Sparkles, Trash2, Undo, Unplug, X } from "lucide-react";
 import type { DataSource, DemoGroupId } from "../../api/bff";
 import { cn } from "../../lib/cn";
 import {
@@ -28,6 +28,8 @@ type DataListProps = {
   onSelectAuto: () => void;
   onDeleteConnection?: (source: DataSource) => void;
   onDisconnectDemoGroup?: (groupId: DemoGroupId) => void;
+  /** Put a demo source back to its original data. Rejects on failure; the caller shows why. */
+  onResetSource?: (source: DataSource) => Promise<void>;
   /** Show the filter field. The sidebar toggles it from the section header; defaults to shown. */
   showFilter?: boolean;
   /** Changing this scrolls the picked row (or the chat's source) into view. */
@@ -97,6 +99,60 @@ function AutoRow(props: DataListProps) {
   );
 }
 
+function changesLabel(count: number) {
+  return `${count} ${count === 1 ? "change" : "changes"}`;
+}
+
+/** A demo copy that differs from the original: changed by the user, or the bundled demo moved on. */
+function needsReset(source: DataSource) {
+  const state = source.write_state;
+  return !!state && (state.changes > 0 || state.demo_updated);
+}
+
+/** Second line of a changed source: the change count, or the inline "undo all?" confirm. */
+export function ResetLine(props: {
+  source: DataSource;
+  confirming: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const changes = props.source.write_state?.changes ?? 0;
+  const indent = "flex min-h-6 items-center gap-1.5 pb-1 pl-[34px] pr-2.5 text-[11px]";
+  if (!props.confirming) {
+    return changes > 0 ? (
+      <div className={cn(indent, "text-accent")}>
+        <Pencil className="h-3 w-3 shrink-0" />
+        <span>{changesLabel(changes)}</span>
+      </div>
+    ) : (
+      <div className={cn(indent, "text-faint")}>Demo data was updated · Reset to get it</div>
+    );
+  }
+  const question = changes === 0 ? "Reset to the new demo data?" : changes === 1 ? "Undo 1 change?" : `Undo all ${changes} changes?`;
+  return (
+    <div className={cn(indent, "gap-1")}>
+      <span className="mr-auto text-muted">{question}</span>
+      <button
+        type="button"
+        disabled={props.busy}
+        onClick={props.onCancel}
+        className="rounded-full border border-line bg-card px-2.5 py-0.5 text-[11px] text-ink transition hover:bg-hover disabled:opacity-50"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        disabled={props.busy}
+        onClick={props.onConfirm}
+        className="rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-accent-ink transition hover:opacity-90 disabled:opacity-50"
+      >
+        Reset
+      </button>
+    </div>
+  );
+}
+
 function SourceRow(props: DataListProps & { source: DataSource; query: string }) {
   const openSettings = useOpenSettings();
   const { source } = props;
@@ -104,6 +160,21 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
   const isCurrent = props.selectedSourceId === source.id;
   const suggested = props.suggestedSourceId === source.id && !isCurrent;
   const name = <Highlighted text={source.display_name} query={props.query} />;
+  const [confirming, setConfirming] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  async function confirmReset() {
+    if (!props.onResetSource) return;
+    setResetting(true);
+    try {
+      await props.onResetSource(source);
+      setConfirming(false);
+    } catch {
+      // The caller already told the user why; keep the confirm open so they can retry or cancel.
+    } finally {
+      setResetting(false);
+    }
+  }
 
   if (!source.ready) {
     return (
@@ -138,9 +209,33 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
     </button>
   );
 
+  const resettable = !!props.onResetSource && needsReset(source);
+  const resetButton = resettable && (
+    <button
+      type="button"
+      title="Reset to the original data"
+      disabled={resetting}
+      onClick={() => setConfirming(true)}
+      className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-accent transition hover:bg-hover disabled:opacity-50"
+    >
+      <Undo className="h-3 w-3" />
+      Reset
+    </button>
+  );
+  const resetLine = resettable && (
+    <ResetLine
+      source={source}
+      confirming={confirming}
+      busy={resetting}
+      onCancel={() => setConfirming(false)}
+      onConfirm={() => void confirmReset()}
+    />
+  );
+
   if (chat && isCurrent) {
     return (
-      <div data-source-id={source.id} data-this-chat="true" className="group flex items-center gap-1 rounded-r-[9px] shadow-[inset_2px_0_0_var(--accent)]">
+      <div data-source-id={source.id} data-this-chat="true" className="group rounded-r-[9px] shadow-[inset_2px_0_0_var(--accent)]">
+        <div className="flex items-center gap-1">
         <span className={cn(ROW, "font-medium text-accent")}>
           <DialectIcon dialect={source.engine} decorative className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{name}</span>
@@ -149,13 +244,17 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
           </span>
         </span>
         {deleteButton}
+        {resetButton}
+        </div>
+        {resetLine}
       </div>
     );
   }
 
   const selected = !chat && isCurrent;
   return (
-    <div data-source-id={source.id} className={cn("group flex items-center gap-1 rounded-[9px]", selected ? "bg-accent-soft" : "hover:bg-hover")}>
+    <div data-source-id={source.id} className={cn("group rounded-[9px]", selected ? "bg-accent-soft" : "hover:bg-hover")}>
+      <div className="flex items-center gap-1">
       <button
         type="button"
         onClick={() => props.onSelect(source)}
@@ -172,8 +271,25 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
         {chat && !suggested && <NewChatHint />}
       </button>
       {deleteButton}
+      {resetButton}
+      </div>
+      {resetLine}
     </div>
   );
+}
+
+function groupHint(group: DataSourceGroup) {
+  if (group.id === "user_connection") {
+    return { Icon: Lock, label: "read-only", title: "AurigaSQL only reads your connections. It never changes their data." };
+  }
+  if (group.sources.some((source) => source.write_state?.writable)) {
+    return {
+      Icon: Pencil,
+      label: "editable",
+      title: "AurigaSQL can change these demo databases after you approve. The original data is kept, so you can reset anytime.",
+    };
+  }
+  return null;
 }
 
 function GroupHeader(props: {
@@ -186,6 +302,7 @@ function GroupHeader(props: {
   const { group } = props;
   const Chevron = props.open ? ChevronDown : ChevronRight;
   const count = props.filtering ? `${group.sources.length} of ${group.total}` : String(group.total);
+  const hint = groupHint(group);
   return (
     <div className="group mt-1 flex items-center gap-1 rounded-[9px] pr-1 hover:bg-hover">
       <button
@@ -198,6 +315,15 @@ function GroupHeader(props: {
         <span className="truncate">{group.label}</span>
         <span className="font-normal text-faint">{count}</span>
       </button>
+      {hint && (
+        <span
+          title={hint.title}
+          className={cn("mr-1.5 flex shrink-0 items-center gap-1 text-[11px] text-faint", props.onDisconnect && isDemoGroupId(group.id) && "group-hover:hidden")}
+        >
+          <hint.Icon className="h-3 w-3" />
+          {hint.label}
+        </span>
+      )}
       {props.onDisconnect && isDemoGroupId(group.id) && (
         <button
           type="button"
