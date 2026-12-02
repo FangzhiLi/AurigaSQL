@@ -3,7 +3,7 @@ import { reducer } from "../state/reducer";
 import { initialState, type AppState, type RevertPlan } from "../state/types";
 import type { DataSource } from "../api/bff";
 import type { StreamEvent } from "../api/eventStream";
-import { awaitingConfirmation, isTurnReverted, revertStateForTurn, roundChange, roundChangeText } from "./writeState";
+import { awaitingConfirmation, declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange, roundChangeText } from "./writeState";
 
 const source = { id: "src1", source_type: "test_write" } as DataSource;
 const rows = [{ before: { id: 1, n: "a" }, after: { id: 1, n: "b" } }];
@@ -146,5 +146,27 @@ describe("roundChange", () => {
     expect(roundChangeText(all)).toBe("Reverted · 3 rows restored");
     expect(roundChangeText(roundChange(c({ a: w("a", "reverted", "orders", 1) }), 0)!)).toBe("Reverted · 1 row restored");
     expect(roundChange(c({ a: w("a", "reverted"), b: w("b", "applied", "orders", 2) }), 0)).toEqual({ state: "changed", rows: 2, tables: ["orders"] });
+  });
+});
+
+describe("declinedTurn / quietTurn", () => {
+  const w = (id: string, status: "applied" | "discarded" | "pending", reason?: string, turn = 0) =>
+    ({ writeId: id, turn, table: "t", kind: "update" as const, rowCount: 1, rows: [], status, reason });
+  const c = (writes: Record<string, ReturnType<typeof w>>) => ({ ...conv(start()), writes });
+
+  it("is true only when every write of the turn was turned down without a conflict", () => {
+    expect(declinedTurn(c({}), 0)).toBe(false);
+    expect(declinedTurn(c({ a: w("a", "discarded") }), 0)).toBe(true);
+    expect(declinedTurn(c({ a: w("a", "discarded", "declined") }), 0)).toBe(true);
+    expect(declinedTurn(c({ a: w("a", "discarded", "conflict") }), 0)).toBe(false);
+    expect(declinedTurn(c({ a: w("a", "discarded"), b: w("b", "applied") }), 0)).toBe(false);
+    expect(declinedTurn(c({ a: w("a", "discarded", "declined", 0) }), 1)).toBe(false);
+  });
+
+  it("is quiet while a card waits and after a decline, not on a plain running turn", () => {
+    expect(quietTurn(c({}), 0)).toBe(false);
+    expect(quietTurn(c({ a: w("a", "pending") }), 0)).toBe(true);
+    expect(quietTurn(c({ a: w("a", "discarded", "declined") }), 0)).toBe(true);
+    expect(quietTurn(c({ a: w("a", "discarded", "declined") }), 1)).toBe(false);
   });
 });

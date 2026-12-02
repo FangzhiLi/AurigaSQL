@@ -64,6 +64,20 @@ export function isTurnReverted(conv: Conversation, turn: number): boolean {
   return revertStateForTurn(conv, turn).status === "reverted";
 }
 
+/** True when every write the agent asked for in this turn was turned down (Don't apply, a timeout
+ *  or Stop), not a conflict, after which the agent may ask again. The agent still finishes the
+ *  turn in the background, but the round shows nothing more than its "Discarded" line. */
+export function declinedTurn(conv: Conversation, turn: number): boolean {
+  const writes = Object.values(conv.writes ?? {}).filter((w) => w.turn === turn);
+  return writes.length > 0 && writes.every((w) => w.status === "discarded" && w.reason !== "conflict");
+}
+
+/** True when the running turn shows no progress: a card waits for the user, or the user just
+ *  declined the turn's write. */
+export function quietTurn(conv: Conversation, turn: number): boolean {
+  return awaitingConfirmation(conv) || declinedTurn(conv, turn);
+}
+
 /** True while a write or a revert waits for the user's answer: the agent is paused, so the
  *  progress card gives way to the confirm card. */
 export function awaitingConfirmation(conv: Conversation): boolean {

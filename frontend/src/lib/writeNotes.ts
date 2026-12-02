@@ -1,4 +1,5 @@
 import type { Conversation, WriteRejection } from "../state/types";
+import { declinedTurn } from "./writeState";
 
 const COPY: Record<WriteRejection["category"], (r: WriteRejection) => string> = {
   already_matches: () => "No change made: the data already matches your request.",
@@ -40,5 +41,7 @@ export function writeNoteFor(conv: Conversation, turn: number, answerText: strin
     const note = rejectionNote(rejection);
     if (note) return note;
   }
+  // After a declined write the agent's closing words only repeat the "Discarded" line.
+  if (declinedTurn(conv, turn)) return null;
   return conv.source?.source_type === "test_write" ? proseOutsideFences(answerText) : null;
 }

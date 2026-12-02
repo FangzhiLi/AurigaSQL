@@ -36,7 +36,7 @@ import { cn } from "../../lib/cn";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
-import { awaitingConfirmation, isTurnReverted, revertStateForTurn, roundChange } from "../../lib/writeState";
+import { declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
@@ -161,6 +161,21 @@ function stripSqlFence(text: string): string {
   return (match?.[1] ?? trimmed).trim();
 }
 
+/** Drops the agent's words that follow a declined write in its turn: they only repeat the card's
+ *  "Discarded" line. */
+function afterDeclineHidden(conv: Conversation, nodes: CardContent[]): CardContent[] {
+  let turn = -1;
+  let declinedSeen = false;
+  return nodes.filter((node) => {
+    if (node.kind === "question") {
+      turn += 1;
+      declinedSeen = false;
+    }
+    if (node.kind === "write_confirm" && declinedTurn(conv, Math.max(0, turn))) declinedSeen = true;
+    return !(declinedSeen && node.kind === "agent_text");
+  });
+}
+
 function isRedundantFinalTextNode(node: CardContent, nodes: CardContent[]): boolean {
   if (node.kind !== "agent_text") return false;
   const text = node.body.trim();
@@ -215,12 +230,12 @@ function opensInspector(tn: CardContent) {
   return tn.kind !== "user_answer" && tn.kind !== "write_confirm" && tn.kind !== "revert_confirm";
 }
 
-function syntheticTail(conv: Conversation): CardContent | null {
+function syntheticTail(conv: Conversation, turn: number): CardContent | null {
   if (conv.provisional && (conv.sourceMismatch || conv.status === "error")) return null;
   if (conv.status === "error") return { id: "error", kind: "error", body: conv.error ?? "error" };
   const terminal = conv.status === "done" || conv.status === "stopped";
   // While a write or revert waits for the user the agent is paused: the confirm card says so.
-  if (!terminal && conv.turnInFlight && !conv.pendingQuestion && !awaitingConfirmation(conv)) return { id: "working", kind: "working", body: "" };
+  if (!terminal && conv.turnInFlight && !conv.pendingQuestion && !quietTurn(conv, turn)) return { id: "working", kind: "working", body: "" };
   return null;
 }
 
@@ -446,8 +461,8 @@ function CanvasInner(props: {
     if (conv.pendingQuestion && !base.some((node) => node.kind === "agent_question" && node.body === conv.pendingQuestion && node.answer === undefined)) {
       base.push({ id: "pending-question", kind: "agent_question", body: conv.pendingQuestion });
     }
-    const tail = syntheticTail(conv);
-    const nodes = [...base, ...(tail ? [tail] : [])];
+    const tail = syntheticTail(conv, Math.max(0, base.filter((node) => node.kind === "question").length - 1));
+    const nodes = afterDeclineHidden(conv, [...base, ...(tail ? [tail] : [])]);
     return nodes.filter((node) => !isRedundantFinalTextNode(node, nodes));
   }, []);
 

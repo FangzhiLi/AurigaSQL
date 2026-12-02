@@ -37,7 +37,7 @@ import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
 import { IconHint } from "./IconHint";
 import { RevertIcon } from "./RevertIcon";
-import { awaitingConfirmation, isTurnReverted, revertStateForTurn, roundChange } from "../../lib/writeState";
+import { awaitingConfirmation, declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
@@ -780,7 +780,7 @@ export function AgentResultPage(props: {
                             </>
                           )}
 
-                          {!roundHasOutput && (
+                          {!roundHasOutput && !declinedTurn(conv, i) && (
                             <section className="rounded-2xl border border-dashed border-line bg-card p-6 text-center text-[13px] text-muted">
                               No result was produced. Open the details panel to see what happened.
                             </section>
@@ -808,7 +808,7 @@ export function AgentResultPage(props: {
                       {isLast && conv.provisional && (
                         <ChatStartupNotice conversation={conv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
                       )}
-                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && !awaitingConfirmation(conv) && (
+                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && !quietTurn(conv, i) && (
                         <RunningState
                           title={conv.provisional ? (conv.source ? "Starting your chat" : "Choosing a database") : undefined}
                           currentStep={conv.provisional && !conv.source ? "Matching your question to your connected data" : result.currentStep}
