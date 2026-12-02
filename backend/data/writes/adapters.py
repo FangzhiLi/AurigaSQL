@@ -9,6 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Callable, ContextManager, Iterator, Literal, Protocol
 
+from data import demo_copies
 from data.models import DataSource
 from data.writes.guard import WriteRejected, WriteStatement
 
@@ -542,6 +543,8 @@ class PostgresWriteAdapter:
 
 
 def adapter_for(source: DataSource) -> WriteAdapter:
+    if demo_copies.is_demo_writable(source):
+        return SqliteWriteAdapter(str(demo_copies.copy_path(source)))
     if source.engine == "sqlite" and source.db_path:
         return SqliteWriteAdapter(str(source.db_path))
     if source.engine == "postgres" and source.dsn:

@@ -108,6 +108,28 @@ class WriteLogTests(unittest.TestCase):
         [t.join() for t in ts]
         self.assertEqual(len(set(out)), 160)
 
+    def test_mark_reset_keeps_ids_counting(self):
+        log = WriteLog(self.path)
+        w1 = make(log, status="applied", applied_at=2.0)
+        w2 = make(log, status="reverted")
+        w3 = make(log, status="discarded")
+        for rec in (w1, w2, w3):
+            log.add(rec)
+        self.assertEqual(log.active_count(), 1)
+        self.assertEqual(log.mark_reset(), ["W1"])
+        self.assertEqual([log.get(w).status for w in ("W1", "W2", "W3")], ["reset", "reverted", "discarded"])
+        self.assertEqual(log.active_count(), 0)
+        self.assertEqual(log.mark_reset(), [])
+        again = WriteLog(self.path)
+        self.assertEqual(again.get("W1").status, "reset")
+        self.assertEqual(again.next_write_id(), "W4")
+
+    def test_mark_reset_orders_by_number(self):
+        log = WriteLog(self.path)
+        for _ in range(10):
+            log.add(make(log, status="applied", applied_at=2.0))
+        self.assertEqual(log.mark_reset(), [f"W{i}" for i in range(1, 11)])
+
 
 if __name__ == "__main__":
     unittest.main()
