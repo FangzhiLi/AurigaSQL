@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { FOLLOW_UP_TARGET_HANDLE } from "./ThreadNodeCard";
+import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_TARGET_HANDLE } from "./ThreadNodeCard";
 import { ArrowUp, Check, Copy, GripVertical, Loader2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ModelPicker } from "../ModelPicker";
@@ -96,7 +96,7 @@ export function FloatingDraftNode({ data, selected }: NodeProps<FloatingDraftNod
   return (
     <div className="group relative w-[360px] pt-[56px]">
       <Handle type="target" position={Position.Top} className="!h-1 !w-1 !border-0 !bg-transparent" />
-      <Handle type="target" id={FOLLOW_UP_TARGET_HANDLE} position={Position.Left} className="!h-1 !w-1 !border-0 !bg-transparent" />
+      <Handle type="target" id={FOLLOW_UP_TARGET_HANDLE} position={Position.Left} style={{ top: FOLLOW_UP_HANDLE_TOP }} className="!h-1 !w-1 !border-0 !bg-transparent" />
       <div
         className={cn(
           "nodrag nopan absolute left-1/2 top-0 z-30 flex -translate-x-1/2 items-center gap-2 rounded-[18px] border border-line/80 bg-card px-2.5 py-1.5 text-[13px] font-semibold text-ink shadow-[0_12px_28px_rgba(15,23,42,0.12)] transition-all",

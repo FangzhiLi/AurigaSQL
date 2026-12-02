@@ -393,6 +393,8 @@ function toolGroupIcon(toolName?: string | null): LucideIcon {
 /** Follow-ups leave a card from its right side and enter the next thread from the left. */
 export const FOLLOW_UP_SOURCE_HANDLE = "follow-up-out";
 export const FOLLOW_UP_TARGET_HANDLE = "follow-up-in";
+/** Both ends sit on the header row, so a follow-up level with its card gets a straight line. */
+export const FOLLOW_UP_HANDLE_TOP = 22;
 
 export function toolHandleId(toolId: string): string {
   return `tool:${toolId}`;
@@ -790,14 +792,14 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         type="target"
         id={FOLLOW_UP_TARGET_HANDLE}
         position={Position.Left}
-        style={tn.kind === "tool_group" ? { top: 22 } : undefined}
+        style={{ top: FOLLOW_UP_HANDLE_TOP }}
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
       <Handle
         type="source"
         id={FOLLOW_UP_SOURCE_HANDLE}
         position={Position.Right}
-        style={tn.kind === "tool_group" ? { top: 22, left: 320, right: "auto" } : undefined}
+        style={tn.kind === "tool_group" ? { top: FOLLOW_UP_HANDLE_TOP, left: 320, right: "auto" } : { top: FOLLOW_UP_HANDLE_TOP }}
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
 
