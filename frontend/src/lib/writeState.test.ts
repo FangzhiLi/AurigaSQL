@@ -169,4 +169,23 @@ describe("declinedTurn / quietTurn", () => {
     expect(quietTurn(c({ a: w("a", "discarded", "declined") }), 0)).toBe(true);
     expect(quietTurn(c({ a: w("a", "discarded", "declined") }), 1)).toBe(false);
   });
+
+  it("is quiet once the user cancels the revert the agent asked for, until the next question", () => {
+    const ask = { type: "revert_confirmation_request", revert_id: "R1", status: "ok", target_ids: ["w1"],
+      writes: [{ write_id: "w1", thread_label: "q", table: "t", kind: "update", rows }] };
+    let s = send(send(start(), { type: "user_message", text: "undo that" }), ask);
+    s = reducer(s, { type: "REVERT_SETTLED", id: "t1", sourceId: "src1", writeIds: [], reverted: false });
+    expect(quietTurn(conv(s), 0)).toBe(true);
+    expect(quietTurn(conv(send(s, { type: "user_message", text: "next" })), 1)).toBe(false);
+
+    // Confirmed, or turned into an error card: the agent goes on, so progress shows.
+    let ok = send(send(start(), { type: "user_message", text: "undo that" }), ask);
+    ok = reducer(ok, { type: "REVERT_ANSWERING", id: "t1", answering: true });
+    expect(quietTurn(conv(ok), 0)).toBe(false);
+    ok = send(ok, { type: "write_reverted", write_ids: ["w1"] });
+    expect(quietTurn(conv(ok), 0)).toBe(false);
+    let failed = send(send(start(), { type: "user_message", text: "undo that" }), ask);
+    failed = reducer(failed, { type: "REVERT_FAILED", id: "t1", message: "conflict" });
+    expect(quietTurn(conv(failed), 0)).toBe(false);
+  });
 });

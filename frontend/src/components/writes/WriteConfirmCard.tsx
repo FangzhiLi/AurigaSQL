@@ -8,7 +8,6 @@ import { RowDiffTable } from "./RowDiffTable";
 import { diffTable, writeAction, writeDone, writeQuestion } from "./rowTable";
 
 export const DISCARDED_LINE = "Discarded · nothing was changed";
-export const PROCESSING_LINE = "Processing…";
 
 /** The settled card as one muted line. A reverted write still reads "Updated …" in chat: the
  *  round's grey frame and its "Reverted" tag say it was undone. */
@@ -18,15 +17,6 @@ function collapsedLine(write: WriteSummary, variant: CardVariant): string {
   }
   if (write.status === "applied" || variant === "chat") return writeDone(write.kind, write.rowCount, write.table);
   return "Reverted";
-}
-
-/** After Don't apply the agent still finishes its turn; until it does, the card reads "Processing…". */
-function Processing({ variant }: { variant: CardVariant }) {
-  return (
-    <div className={cn("text-[12px] text-muted", variant === "chat" && "px-1")} role="status">
-      {PROCESSING_LINE}
-    </div>
-  );
 }
 
 function Line({ text, variant, error }: { text: string; variant: CardVariant; error?: string | null }) {
@@ -56,7 +46,8 @@ export function WriteConfirmCard({
 
   const declined = (write.status === "pending" && pop.phase === "popped")
     || (write.status === "discarded" && write.reason !== "conflict" && pop.phase !== "popping");
-  if (declined) return settling ? <Processing variant={variant} /> : <Line text={DISCARDED_LINE} variant={variant} />;
+  // Don't apply ends the turn on the server right away, so the card settles as soon as the burst is over.
+  if (declined) return <Line text={DISCARDED_LINE} variant={variant} />;
   // In chat the "Updated 3 rows in orders" line waits for the round's result, like the round's frame.
   if (write.status === "applied" && variant === "chat" && settling) return null;
   if (write.status !== "pending" && pop.phase !== "popping") {

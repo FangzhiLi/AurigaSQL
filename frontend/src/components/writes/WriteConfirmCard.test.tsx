@@ -265,12 +265,15 @@ describe("guardAnswer", () => {
 });
 
 describe("WriteConfirmCard after Don't apply", () => {
-  it("reads Processing… while the agent finishes the turn, then the Discarded line", () => {
+  it("reads Discarded at once, while the turn is still ending and after it", () => {
     const declined = { ...write, status: "discarded" as const, reason: "declined" };
-    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={declined} settling onAnswer={noop} />)).toContain("Processing…");
-    const done = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={declined} onAnswer={noop} />);
-    expect(done).toContain("Discarded · nothing was changed");
-    expect(done).not.toContain("Processing");
+    for (const settling of [true, false]) {
+      for (const variant of ["chat", "canvas"] as const) {
+        const html = renderToStaticMarkup(<WriteConfirmCard variant={variant} write={declined} settling={settling} onAnswer={noop} />);
+        expect(html).toContain("Discarded · nothing was changed");
+        expect(html).not.toContain("Processing");
+      }
+    }
   });
 
   it("shows a conflict at once, even while the turn runs", () => {

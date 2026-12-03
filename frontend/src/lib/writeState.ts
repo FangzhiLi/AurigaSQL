@@ -72,10 +72,22 @@ export function declinedTurn(conv: Conversation, turn: number): boolean {
   return writes.length > 0 && writes.every((w) => w.status === "discarded" && w.reason !== "conflict");
 }
 
+/** True once the user cancelled the revert the agent asked for in the latest turn: the server ends
+ *  that turn right away, so no progress shows meanwhile. A confirmed or failed revert does not count. */
+export function revertDeclined(conv: Conversation): boolean {
+  if (conv.pendingRevert) return false;
+  for (let i = conv.rawEvents.length - 1; i >= 0; i--) {
+    const type = conv.rawEvents[i].type;
+    if (type === "revert_confirmation_request") return true;
+    if (type === "user_message" || type === "write_reverted" || type === "revert_blocked") return false;
+  }
+  return false;
+}
+
 /** True when the running turn shows no progress: a card waits for the user, or the user just
- *  declined the turn's write. */
+ *  declined the turn's write or the agent's revert. */
 export function quietTurn(conv: Conversation, turn: number): boolean {
-  return awaitingConfirmation(conv) || declinedTurn(conv, turn);
+  return awaitingConfirmation(conv) || declinedTurn(conv, turn) || revertDeclined(conv);
 }
 
 /** True while a write or a revert waits for the user's answer: the agent is paused, so the
