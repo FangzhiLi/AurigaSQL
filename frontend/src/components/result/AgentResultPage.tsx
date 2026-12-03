@@ -38,7 +38,7 @@ import { VisualizationCard } from "./VisualizationCard";
 import { IconHint } from "./IconHint";
 import { RevertIcon } from "./RevertIcon";
 import { WriteRowsResult } from "../writes/WriteRowsResult";
-import { changedWrites } from "../../lib/writeAnswers";
+import { changedWrites, restoredWrites } from "../../lib/writeAnswers";
 import { awaitingConfirmation, declinedTurn, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
@@ -713,7 +713,7 @@ export function AgentResultPage(props: {
                       {(conv.revertOutcomes ?? [])
                         .filter((outcome) => outcome.turn === i && !outcome.startedByButton)
                         .map((outcome) => (
-                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} />
+                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} writes={restoredWrites(conv, outcome)} />
                         ))}
 
                       {showProducts && (
@@ -814,7 +814,7 @@ export function AgentResultPage(props: {
                       {(conv.revertOutcomes ?? [])
                         .filter((outcome) => outcome.turn === i && outcome.startedByButton)
                         .map((outcome) => (
-                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} />
+                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} writes={restoredWrites(conv, outcome)} />
                         ))}
 
                       {placement && placement.round === i && placement.afterProducts && revertCard}

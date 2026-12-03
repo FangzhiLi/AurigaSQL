@@ -37,7 +37,7 @@ import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
-import { changedWrites, withWriteAnswers } from "../../lib/writeAnswers";
+import { changedWrites, restoredWrites, withWriteAnswers } from "../../lib/writeAnswers";
 import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
@@ -130,10 +130,16 @@ function estimateHeight(tn: CardContent): number {
   }
 }
 
+function revertRestored(conv: Conversation, revertId: string | undefined) {
+  const outcome = conv.revertOutcomes?.find((o) => o.revertId === revertId);
+  return outcome ? restoredWrites(conv, outcome) : undefined;
+}
+
 function cardWidth(tn: CardContent) {
   if (tn.kind === "tool_group") return TOOL_GROUP_CARD_W;
-  // A confirm card that still asks shows its rows table at the answer width; settled, it is one line.
-  if ((tn.kind === "write_confirm" || tn.kind === "revert_confirm") && tn.asking) return ANSWER_CARD_W;
+  // A confirm card that still asks shows its rows table at the answer width; settled, it is one line,
+  // except a revert, which keeps the rows it restored.
+  if ((tn.kind === "write_confirm" || tn.kind === "revert_confirm") && (tn.asking || tn.wide)) return ANSWER_CARD_W;
   return tn.kind === "answer" ? ANSWER_CARD_W : CARD_W;
 }
 
@@ -1216,6 +1222,7 @@ function CanvasInner(props: {
                         ? conv.pendingRevert ?? undefined : undefined,
                       outcome: tn.kind === "revert_confirm"
                         ? conv.revertOutcomes?.find((o) => o.revertId === tn.refId) : undefined,
+                      restored: tn.kind === "revert_confirm" ? revertRestored(conv, tn.refId) : undefined,
                       onAnswerWrite: (decision) => props.onAnswerWrite?.(conv.id, tn.refId ?? "", decision),
                       onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),

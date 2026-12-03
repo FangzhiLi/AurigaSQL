@@ -1,4 +1,4 @@
-import type { Conversation, WriteSummary } from "../state/types";
+import type { Conversation, RevertOutcome, WriteSummary } from "../state/types";
 
 /** The writes a turn applied (or applied and later reverted). The round's result shows their rows
  *  from the write itself: a SELECT for them was unreliable (deleted rows are gone, and repeating
@@ -7,6 +7,11 @@ export function changedWrites(conv: Conversation, turn: number): WriteSummary[] 
   return Object.values(conv.writes ?? {}).filter(
     (w) => w.turn === turn && (w.status === "applied" || w.status === "reverted"),
   );
+}
+
+/** The writes a revert put back, in the outcome's order; writes the conversation no longer has are skipped. */
+export function restoredWrites(conv: Conversation, outcome: RevertOutcome): WriteSummary[] {
+  return outcome.writeIds.flatMap((id) => (conv.writes?.[id] ? [conv.writes[id]!] : []));
 }
 
 type Node = { kind: string; body?: string; finalAnswer?: boolean };

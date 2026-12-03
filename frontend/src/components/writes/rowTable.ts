@@ -47,6 +47,13 @@ export function diffTable(kind: string, rows: WriteRow[], pk?: string[]): DiffTa
   };
 }
 
+const INVERSE_KIND: Record<string, string> = { insert: "delete", delete: "insert", update: "update" };
+
+/** A write read backwards, which is what reverting it does to its rows. */
+export function restoreTable(kind: string, rows: WriteRow[], pk?: string[]): DiffTable {
+  return diffTable(INVERSE_KIND[kind] ?? kind, rows.map((r) => ({ before: r.after, after: r.before })), pk);
+}
+
 export function rowsLabel(n: number): string {
   return `${n} ${n === 1 ? "row" : "rows"}`;
 }

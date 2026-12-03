@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Pencil, Plus, Table2, Trash2 } from "lucide-react";
+import { Pencil, Plus, Table2, Trash2, Undo } from "lucide-react";
 import type { WriteSummary } from "../../state/types";
 import { cn } from "../../lib/cn";
 import { RowDiffTable } from "./RowDiffTable";
-import { diffTable, rowsLabel } from "./rowTable";
+import { diffTable, restoreTable, rowsLabel } from "./rowTable";
 
 /** How many changed rows show before "Show all". */
 export const PREVIEW_ROWS = 10;
@@ -15,12 +15,23 @@ const TITLES = {
 } as const;
 
 /** The result of a round that changed data: the rows the writes changed, from the writes themselves
- *  (updates as before → after, added rows in green, deleted rows struck through). */
-export function WriteRowsResult({ writes, variant }: { writes: WriteSummary[]; variant: "chat" | "canvas" }) {
+ *  (updates as before → after, added rows in green, deleted rows struck through). With `restore`,
+ *  the rows a revert of these writes put back: each write read backwards. */
+export function WriteRowsResult({
+  writes,
+  variant,
+  restore = false,
+}: {
+  writes: WriteSummary[];
+  variant: "chat" | "canvas";
+  restore?: boolean;
+}) {
   const [all, setAll] = useState(false);
   const total = writes.reduce((n, w) => n + w.rows.length, 0);
   const kinds = new Set(writes.map((w) => w.kind));
-  const { title, Icon } = kinds.size === 1 ? TITLES[writes[0]!.kind] : { title: "Changed rows", Icon: Table2 };
+  const { title, Icon } = restore
+    ? { title: "Restored rows", Icon: Undo }
+    : kinds.size === 1 ? TITLES[writes[0]!.kind] : { title: "Changed rows", Icon: Table2 };
   let budget = all ? Infinity : PREVIEW_ROWS;
   const parts = writes.map((w) => {
     const rows = w.rows.slice(0, Math.max(0, budget));
@@ -44,7 +55,7 @@ export function WriteRowsResult({ writes, variant }: { writes: WriteSummary[]; v
           <div key={write.writeId} className="flex flex-col gap-1">
             {writes.length > 1 && <div className="text-[11px] font-medium text-muted">{write.table}</div>}
             {/* Tall enough for the first rows without an inner scroll. */}
-            <RowDiffTable table={diffTable(write.kind, rows, write.pk)} tall />
+            <RowDiffTable table={restore ? restoreTable(write.kind, rows, write.pk) : diffTable(write.kind, rows, write.pk)} tall />
           </div>
         ) : null,
       )}

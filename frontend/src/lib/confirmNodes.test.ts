@@ -93,3 +93,18 @@ describe("confirmNodesFor asking flag", () => {
     expect(out.map((n) => [n.id, !!n.asking])).toEqual([["n0", false], ["n1", true], ["n2", false], ["pending-revert", true]]);
   });
 });
+
+describe("confirmNodesFor wide flag", () => {
+  const outcome = { revertId: "r1", turn: 0, writeIds: ["w1"], restoredRows: 1, startedByButton: true };
+  const reverted = { ...write, status: "reverted" as const, rows: [{ before: { id: 1, s: "a" }, after: { id: 1, s: "b" } }] };
+
+  it("widens a settled revert whose restored rows are known, so they show as a table", () => {
+    const out = confirmNodesFor(conv([], { writes: { w1: reverted }, revertOutcomes: [outcome] }), [node("q0", "question")]);
+    expect(out.map((n) => [n.id, !!n.wide, !!n.asking])).toEqual([["q0", false, false], ["revert-outcome-r1", true, false]]);
+  });
+
+  it("keeps a settled revert narrow when its writes are unknown", () => {
+    const out = confirmNodesFor(conv([], { revertOutcomes: [outcome] }), [node("q0", "question")]);
+    expect(out.find((n) => n.id === "revert-outcome-r1")?.wide).toBeFalsy();
+  });
+});

@@ -53,7 +53,8 @@ export type ThreadFooter = { state: "ended" } | null;
 export type ConfirmData = {
   write?: WriteSummary;
   plan?: RevertPlan;
-  outcome?: RevertOutcome; // a revert that went through: shown as one collapsed line
+  outcome?: RevertOutcome; // a revert that went through: "3 rows restored"
+  restored?: WriteSummary[]; // the writes that revert put back, shown as a table under the line
   onAnswerWrite?: (decision: "apply" | "discard") => void | Promise<void>;
   onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;
   onDismissRevert?: () => void;
@@ -611,7 +612,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       tn.title === "get_all_external_knowledge_names");
   const branchable = tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question";
   const askingConfirm = (tn.kind === "write_confirm" || tn.kind === "revert_confirm") && !!tn.asking;
-  const cardWidthClass = isAnswer || askingConfirm ? "w-[560px]" : tn.kind === "tool_group" ? (detailsOpen ? "w-[704px]" : "w-[320px]") : "w-[320px]";
+  const wideRevert = tn.kind === "revert_confirm" && !!tn.wide;
+  const cardWidthClass = isAnswer || askingConfirm || wideRevert ? "w-[560px]" : tn.kind === "tool_group" ? (detailsOpen ? "w-[704px]" : "w-[320px]") : "w-[320px]";
   const canvasTone = tn.kind === "question" ? getCanvasTone(data.canvasTone) : undefined;
   const heightSignature =
     tn.kind === "tool_group"
@@ -846,7 +848,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
               onDismiss={() => data.confirm?.onDismissRevert?.()}
             />
           ) : tn.kind === "revert_confirm" && data.confirm?.outcome ? (
-            <RevertOutcomeLine variant="canvas" restoredRows={data.confirm.outcome.restoredRows} />
+            <RevertOutcomeLine variant="canvas" restoredRows={data.confirm.outcome.restoredRows} writes={data.confirm.restored ?? []} />
           ) : null
         ) : foldable ? (
           <>

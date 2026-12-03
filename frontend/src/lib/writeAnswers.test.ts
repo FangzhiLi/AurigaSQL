@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedWrites, withWriteAnswers } from "./writeAnswers";
+import { changedWrites, restoredWrites, withWriteAnswers } from "./writeAnswers";
 import type { ThreadNode } from "./buildNodes";
 import type { Conversation, WriteSummary } from "../state/types";
 
@@ -23,6 +23,14 @@ describe("changedWrites", () => {
     expect(changedWrites(c, 0).map((x) => x.writeId)).toEqual(["a", "b", "d"]);
     expect(changedWrites(c, 1).map((x) => x.writeId)).toEqual(["e"]);
     expect(changedWrites(c, 2)).toEqual([]);
+  });
+});
+
+describe("restoredWrites", () => {
+  it("lists the writes a revert restored, in the outcome's order, skipping unknown ones", () => {
+    const c = conv({ a: w("a", "update", "reverted"), b: w("b", "delete", "reverted") });
+    const outcome = { revertId: "r1", turn: 0, writeIds: ["b", "x", "a"], restoredRows: 2, startedByButton: true };
+    expect(restoredWrites(c, outcome).map((x) => x.writeId)).toEqual(["b", "a"]);
   });
 });
 

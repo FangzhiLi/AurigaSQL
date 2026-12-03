@@ -1,22 +1,14 @@
 import { useState } from "react";
 import { TriangleAlert, Undo } from "lucide-react";
-import type { BlockedRow, RevertPlan, WriteRow } from "../../state/types";
+import type { BlockedRow, RevertPlan } from "../../state/types";
 import { BubblePop, usePopDismiss } from "./BubblePop";
 import { CardButtons, CardError, CardLines, ConfirmShell, type CardVariant } from "./ConfirmShell";
 import { rowKey, show } from "./formatRows";
 import { guardAnswer } from "./guardAnswer";
 import { RowDiffTable } from "./RowDiffTable";
-import { diffTable, rowsLabel } from "./rowTable";
+import { restoreTable, rowsLabel } from "./rowTable";
 
 type PlanWrite = RevertPlan["writes"][number];
-
-const INVERSE_KIND: Record<string, string> = { insert: "delete", delete: "insert", update: "update" };
-
-/** What reverting a write does to its rows, as a table: the write read backwards. */
-function restoreTable(write: PlanWrite) {
-  const rows: WriteRow[] = write.rows.map((r) => ({ before: r.after, after: r.before }));
-  return diffTable(INVERSE_KIND[write.kind] ?? write.kind, rows, write.pk);
-}
 
 function pairs(values: Record<string, unknown> | null, only?: string[]): string {
   if (!values) return "no row";
@@ -106,7 +98,7 @@ export function RevertConfirmCard({
                   {`${w.threadLabel ? `${w.threadLabel} · ` : ""}${w.kind} in ${w.table}`}
                 </div>
               )}
-              <RowDiffTable table={restoreTable(w)} />
+              <RowDiffTable table={restoreTable(w.kind, w.rows, w.pk)} />
             </div>
           ))}
         </div>

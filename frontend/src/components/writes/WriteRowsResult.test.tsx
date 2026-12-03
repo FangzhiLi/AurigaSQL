@@ -57,3 +57,22 @@ describe("WriteRowsResult for updates and inserts", () => {
     expect(text(renderToStaticMarkup(<WriteRowsResult writes={[ins, del(1)]} variant="chat" />))).toContain("Changed rows");
   });
 });
+
+describe("WriteRowsResult for a revert", () => {
+  it("shows the rows a revert restored, read backwards, under \"Restored rows\"", () => {
+    const upd: WriteSummary = {
+      writeId: "W5", turn: 0, table: "orders", kind: "update", rowCount: 1, status: "reverted", pk: ["id"],
+      rows: [{ before: { id: 3, status: "pending" }, after: { id: 3, status: "cancelled" } }],
+    };
+    const html = renderToStaticMarkup(<WriteRowsResult writes={[upd]} variant="canvas" restore />);
+    expect(text(html)).toContain("Restored rows");
+    expect(html.indexOf("cancelled")).toBeLessThan(html.indexOf("pending"));
+  });
+
+  it("shows a reverted delete as rows that came back, not struck through", () => {
+    const html = renderToStaticMarkup(<WriteRowsResult writes={[{ ...del(2), status: "reverted" }]} variant="chat" restore />);
+    expect(text(html)).toContain("Restored rows");
+    expect(html).toContain("School 1");
+    expect(html).not.toMatch(/<s[ >]/);
+  });
+});

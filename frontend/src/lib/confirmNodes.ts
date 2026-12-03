@@ -27,7 +27,10 @@ export function confirmNodesFor(conv: Conversation, nodes: ThreadNode[]): Thread
     const asking = node.kind === "write_confirm" ? conv.writes?.[node.refId ?? ""]?.status === "pending"
       : node.kind === "revert_confirm" ? !!plan && plan.revertId === node.refId
         : false;
-    return asking ? { ...node, asking } : node;
+    if (asking) return { ...node, asking };
+    // A settled revert shows the rows it restored, at the answer width.
+    const outcome = node.kind === "revert_confirm" ? outcomes.find((o) => o.revertId === node.refId) : undefined;
+    return outcome && outcome.writeIds.some((id) => conv.writes?.[id]) ? { ...node, wide: true } : node;
   });
 }
 
