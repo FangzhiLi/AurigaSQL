@@ -1611,6 +1611,8 @@ async def reset_data_source(source_id: str):
     if not is_demo_writable(source):
         raise HTTPException(409, f"Data source is read-only: {source_id}")
     if AGENT_RUNTIME.source_busy(source.id):
+        if AGENT_RUNTIME.source_stopping(source.id):
+            raise HTTPException(409, "The stopped chat is still finishing; try again in a few seconds.")
         raise HTTPException(409, f"Finish or stop the chat using {source.display_name} first.")
     ids = await asyncio.to_thread(reset_demo_source, source)
     return {"source_id": source.id, "reset_write_ids": ids}

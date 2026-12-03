@@ -182,6 +182,15 @@ class DemoResetApiTests(unittest.TestCase):
         self.assertEqual(registry.service_for(self.src).log.active_count(), 1)
         self.assertTrue(wid)
 
+    def test_a_stopped_chat_still_finishing_gets_its_own_409(self):
+        self._apply()
+        with mock.patch.object(handlers.AGENT_RUNTIME, "source_busy", return_value=True), \
+                mock.patch.object(handlers.AGENT_RUNTIME, "source_stopping", return_value=True):
+            self.assertEqual(
+                self._detail("demo:one"), (409, "The stopped chat is still finishing; try again in a few seconds.")
+            )
+        self.assertEqual(self._status(), "x")
+
     def test_revert_recovers_missing_copy(self):
         wid = self._apply()
         demo_copies.copy_path(self.src).unlink()
@@ -196,13 +205,27 @@ class DemoResetApiTests(unittest.TestCase):
 
 
 class SourceBusyTests(unittest.TestCase):
-    def _runtime(self, running, source_id="demo:one"):
+    def _runtime(self, running, source_id="demo:one", cancelled=False):
         rt = DbAgentRuntime()
         session = SimpleNamespace(source=SimpleNamespace(id=source_id))
         state = SessionState(task_id="t", data_session=session, user_query="q", model=None)
         state.running = running
+        state.cancelled = cancelled
         rt._sessions["t"] = state
         return rt
+
+    def test_a_stopped_chat_that_is_still_finishing_is_busy_and_stopping(self):
+        rt = self._runtime(True, cancelled=True)
+        self.assertTrue(rt.source_busy("demo:one"))
+        self.assertTrue(rt.source_stopping("demo:one"))
+        self.assertFalse(rt.source_stopping("demo:two"))
+
+    def test_a_live_chat_or_a_waiting_card_is_not_stopping(self):
+        self.assertFalse(self._runtime(True).source_stopping("demo:one"))
+        self.assertFalse(self._runtime(False).source_stopping("demo:one"))
+        rt = self._runtime(True, cancelled=True)
+        rt.writes._write_waits[("demo:one", "w1")] = object()
+        self.assertFalse(rt.source_stopping("demo:one"))
 
     def test_running_session_is_busy(self):
         rt = self._runtime(True)
