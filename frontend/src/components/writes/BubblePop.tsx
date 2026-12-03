@@ -1,7 +1,10 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-/** How long the card pops before it settles into its one-line state. */
-export const POP_MS = 420;
+/** How long the card swells and pops before it settles into its one-line state. */
+export const POP_MS = 240;
+/** How long the bubbles fly on after the card is gone (they live outside the card, see burstAt). */
+export const BURST_MS = 820;
+const BUBBLE_DELAY_MS = 80; // the bubbles leave as the card stops swelling
 
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -32,34 +35,68 @@ export function usePopDismiss() {
   return { phase, run };
 }
 
-const BUBBLES = Array.from({ length: 18 }, (_, i) => {
-  const angle = (i / 18) * Math.PI * 2 + (i % 3) * 0.2;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  return {
-    left: `${50 + cos * 44}%`,
-    top: `${50 + sin * 40}%`,
-    size: 5 + ((i * 7) % 8),
-    dx: `${Math.round(cos * (28 + (i % 4) * 10))}px`,
-    dy: `${Math.round(sin * (22 + (i % 3) * 10))}px`,
-  };
-});
+const BUBBLE_COUNT = 26;
 
-/** Wraps a confirm card; while `popping` the card swells, bursts into bubbles and fades. */
+export type Bubble = { x: number; y: number; size: number; dx: number; dy: number; delay: number };
+
+/** Bubbles spread along the edge of a w×h card, each flying straight out from it. */
+export function bubblesFor(w: number, h: number): Bubble[] {
+  const perimeter = 2 * (w + h);
+  const reach = Math.min(1, Math.max(0.5, w / 560));
+  return Array.from({ length: BUBBLE_COUNT }, (_, i) => {
+    const s = ((i + 0.5) / BUBBLE_COUNT) * perimeter;
+    const [x, y] = s < w ? [s, 0]
+      : s < w + h ? [w, s - w]
+      : s < 2 * w + h ? [w - (s - w - h), h]
+      : [0, h - (s - 2 * w - h)];
+    // Outwards from the centre, measured in half-widths so the short sides send bubbles sideways.
+    const ux = (x - w / 2) / (w / 2);
+    const uy = (y - h / 2) / (h / 2);
+    const len = Math.hypot(ux, uy) || 1;
+    const dist = (50 + ((i * 29) % 81)) * reach;
+    return {
+      x, y,
+      size: 8 + ((i * 7) % 15),
+      dx: Math.round((ux / len) * dist),
+      dy: Math.round((uy / len) * dist),
+      delay: BUBBLE_DELAY_MS + ((i * 37) % 90),
+    };
+  });
+}
+
+/** Plays the burst over a card's on-screen box: an expanding ring and bubbles flying out. The
+ *  layer sits on the page, not in the card, so it keeps playing after the card has settled. */
+export function burstAt(rect: DOMRect): void {
+  const layer = document.createElement("div");
+  layer.className = "bubble-layer";
+  layer.setAttribute("aria-hidden", "true");
+  Object.assign(layer.style, {
+    left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+  });
+  const ring = document.createElement("div");
+  ring.className = "burst-ring";
+  layer.appendChild(ring);
+  for (const b of bubblesFor(rect.width, rect.height)) {
+    const bubble = document.createElement("span");
+    bubble.className = "burst-bubble";
+    bubble.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.size}px;height:${b.size}px;`
+      + `--dx:${b.dx}px;--dy:${b.dy}px;animation-delay:${b.delay}ms`;
+    layer.appendChild(bubble);
+  }
+  document.body.appendChild(layer);
+  window.setTimeout(() => layer.remove(), BURST_MS);
+}
+
+/** Wraps a confirm card; while `popping` the card swells and pops, and bubbles burst from its edge. */
 export function BubblePop({ popping, children }: { popping: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (popping && ref.current && !prefersReducedMotion()) burstAt(ref.current.getBoundingClientRect());
+  }, [popping]);
   if (!popping) return <>{children}</>;
   return (
-    <div className="relative" aria-hidden>
-      <div className="confirm-pop pointer-events-none">{children}</div>
-      <div className="pointer-events-none absolute inset-0">
-        {BUBBLES.map((b, i) => (
-          <span
-            key={i}
-            className="bubble-burst absolute rounded-full border-[1.5px] border-accent/70 bg-accent/10"
-            style={{ left: b.left, top: b.top, width: b.size, height: b.size, "--dx": b.dx, "--dy": b.dy } as CSSProperties}
-          />
-        ))}
-      </div>
+    <div ref={ref} className="confirm-pop pointer-events-none" aria-hidden>
+      {children}
     </div>
   );
 }
