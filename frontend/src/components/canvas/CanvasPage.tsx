@@ -37,7 +37,7 @@ import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
-import { deletedWrites, withDeleteAnswers } from "../../lib/deleteAnswers";
+import { changedWrites, withWriteAnswers } from "../../lib/writeAnswers";
 import { ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import type { BranchTarget } from "./CanvasComposer";
@@ -465,7 +465,7 @@ function CanvasInner(props: {
       base.push({ id: "pending-question", kind: "agent_question", body: conv.pendingQuestion });
     }
     const tail = syntheticTail(conv, Math.max(0, base.filter((node) => node.kind === "question").length - 1));
-    const nodes = withDeleteAnswers(conv, afterDeclineHidden(conv, [...base, ...(tail ? [tail] : [])]));
+    const nodes = withWriteAnswers(conv, afterDeclineHidden(conv, [...base, ...(tail ? [tail] : [])]));
     return nodes.filter((node) => !isRedundantFinalTextNode(node, nodes));
   }, []);
 
@@ -1225,7 +1225,7 @@ function CanvasInner(props: {
               actionGap: rowGapY,
               reverted: tn.kind === "answer" || tn.kind === "write_confirm" ? isTurnReverted(conv, tn.kind === "write_confirm" ? conv.writes?.[tn.refId ?? ""]?.turn ?? turn : turn) : undefined,
               change: tn.kind === "answer" ? roundChange(conv, turn) : undefined,
-              deleted: tn.kind === "answer" ? deletedWrites(conv, turn) : undefined,
+              changed: tn.kind === "answer" ? changedWrites(conv, turn) : undefined,
               hideResult: tn.kind === "answer" ? hideResultFor(conv, turn, roundTexts[turn]) : undefined,
               writeNote: tn.kind === "answer" ? writeNoteFor(conv, turn, roundTexts[turn]) : undefined,
               onAnswer:

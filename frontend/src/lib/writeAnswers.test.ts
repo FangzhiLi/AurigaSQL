@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deletedWrites, withDeleteAnswers } from "./deleteAnswers";
+import { changedWrites, withWriteAnswers } from "./writeAnswers";
 import type { ThreadNode } from "./buildNodes";
 import type { Conversation, WriteSummary } from "../state/types";
 
@@ -14,26 +14,26 @@ const w = (id: string, kind: WriteSummary["kind"], status: WriteSummary["status"
   ({ writeId: id, turn, table: "t", kind, rowCount: 1, rows: [{ before: { id: 1 }, after: null }], status });
 const n = (id: string, kind: ThreadNode["kind"], body = "", extra: Partial<ThreadNode> = {}): ThreadNode => ({ id, kind, body, ...extra });
 
-describe("deletedWrites", () => {
-  it("lists the turn's applied or reverted deletes only", () => {
+describe("changedWrites", () => {
+  it("lists the turn's applied or reverted writes only", () => {
     const c = conv({
       a: w("a", "delete", "applied"), b: w("b", "delete", "reverted"), c: w("c", "delete", "discarded"),
       d: w("d", "update", "applied"), e: w("e", "delete", "applied", 1), f: w("f", "delete", "pending"),
     });
-    expect(deletedWrites(c, 0).map((x) => x.writeId)).toEqual(["a", "b"]);
-    expect(deletedWrites(c, 1).map((x) => x.writeId)).toEqual(["e"]);
-    expect(deletedWrites(c, 2)).toEqual([]);
+    expect(changedWrites(c, 0).map((x) => x.writeId)).toEqual(["a", "b", "d"]);
+    expect(changedWrites(c, 1).map((x) => x.writeId)).toEqual(["e"]);
+    expect(changedWrites(c, 2)).toEqual([]);
   });
 });
 
-describe("withDeleteAnswers", () => {
-  it("turns a delete turn's closing text into its Final Result card", () => {
+describe("withWriteAnswers", () => {
+  it("turns a write turn's closing text into its Final Result card", () => {
     const nodes = [
       n("q0", "question"), n("c0", "write_confirm", "", { refId: "a" }),
       n("t0", "agent_text", "Deleted 1 row from t.", { finalAnswer: true }),
       n("q1", "question"), n("t1", "agent_text", "Hello", { finalAnswer: true }),
     ];
-    const out = withDeleteAnswers(conv({ a: w("a", "delete", "applied") }), nodes);
+    const out = withWriteAnswers(conv({ a: w("a", "delete", "applied") }), nodes);
     expect(out.map((x) => [x.id, x.kind])).toEqual([["q0", "question"], ["c0", "write_confirm"], ["t0", "answer"], ["q1", "question"], ["t1", "agent_text"]]);
     expect(out[2]!.body).toBe("Deleted 1 row from t.");
   });
@@ -43,12 +43,17 @@ describe("withDeleteAnswers", () => {
       n("q0", "question"), n("a0", "answer", "SELECT 1", { result: "Query executed, empty result set." }),
       n("t0", "agent_text", "They are gone.", { finalAnswer: true }),
     ];
-    const out = withDeleteAnswers(conv({ a: w("a", "delete", "applied") }), nodes);
+    const out = withWriteAnswers(conv({ a: w("a", "delete", "applied") }), nodes);
     expect(out.map((x) => x.id)).toEqual(["q0", "a0"]);
   });
 
-  it("leaves turns without a delete alone", () => {
+  it("leaves turns without an applied write alone", () => {
     const nodes = [n("q0", "question"), n("t0", "agent_text", "Hi", { finalAnswer: true })];
-    expect(withDeleteAnswers(conv({ a: w("a", "update", "applied") }), nodes)).toEqual(nodes);
+    expect(withWriteAnswers(conv({ a: w("a", "update", "discarded") }), nodes)).toEqual(nodes);
+  });
+
+  it("does the same for updates and inserts", () => {
+    const nodes = [n("q0", "question"), n("t0", "agent_text", "Updated 1 row in t.", { finalAnswer: true })];
+    expect(withWriteAnswers(conv({ a: w("a", "update", "applied") }), nodes).map((x) => x.kind)).toEqual(["question", "answer"]);
   });
 });
