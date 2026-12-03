@@ -19,5 +19,5 @@ class AgentConfig:
     schema_format: str = "ddl"
 
     def __post_init__(self) -> None:
-        if self.schema_format not in ("ddl", "xiyan"):
-            raise ValueError("schema_format must be 'ddl' or 'xiyan'")
+        if self.schema_format not in ("ddl", "mschema"):
+            raise ValueError("schema_format must be 'ddl' or 'mschema'")

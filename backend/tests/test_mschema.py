@@ -1,8 +1,5 @@
-"""Run with PYTHONPATH=backend:src python -m unittest discover -s backend/tests.
-
-Ported from FangzhiLi/dbAgent@e9e18f8 and @0b9fc04 (tests/test_schema_context.py),
-adapted to AurigaSQL's SQLAgent signature and its stop-on-unreadable-schema rule.
-"""
+"""Ported from FangzhiLi/dbAgent#31 (tests/test_mschema.py). The missing-database
+case asserts AurigaSQL's rule: the run stops when no schema can be read."""
 from __future__ import annotations
 
 import csv
@@ -13,9 +10,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dbagent.agents.dbtools import DBType, list_sqlite_tables
-from dbagent.agents.schema_context import build_schema_context, build_sqlite_mschema
+from dbagent.agents.mschema import render_sqlite_db
 from dbagent.agents.sql_agent import SQLAgent
 from dbagent.config import AgentConfig
+
+from agent_baseline import RecordingConnector
+
+MSCHEMA_PROMPT_PLAN = {"format": "mschema", "placement": "prompt", "descriptions": None, "descriptions_source": None}
+
+
+def _prompt(root: Path, db: Path, schema: dict | None) -> str:
+    connector = RecordingConnector()
+    SQLAgent(connector, AgentConfig()).run(
+        prompt="question", db_type=DBType.SQLITE, db_path=str(db), schema=schema
+    )
+    return connector.calls[0][0][0]["content"]
 
 
 class SchemaContextTests(unittest.TestCase):
@@ -25,25 +34,21 @@ class SchemaContextTests(unittest.TestCase):
             db = root / "demo.sqlite"
             with sqlite3.connect(db) as conn:
                 conn.execute("CREATE TABLE sample(id INTEGER PRIMARY KEY)")
-            agent = SQLAgent(None, AgentConfig(schema_format="xiyan"))
-            with patch("dbagent.agents.schema_context._description_rows", side_effect=PermissionError("CSV unreadable")):
+            with patch("dbagent.agents.mschema.load_description_csv", side_effect=PermissionError("CSV unreadable")):
                 with self.assertLogs("dbagent.agents.sql_agent", level="WARNING") as logs:
-                    prompt = agent._build_system_prompt(db_type=DBType.SQLITE, db_path=str(db))
+                    prompt = _prompt(root, db, MSCHEMA_PROMPT_PLAN)
             self.assertEqual(prompt.rsplit("Database schema:\n", 1)[1], list_sqlite_tables(str(db)))
             self.assertIn("mschema_failed_fallback_to_ddl", logs.output[0])
             self.assertIn("CSV unreadable", logs.output[0])
             self.assertIn(str(db), logs.output[0])
 
     def test_missing_database_fails_like_ddl(self) -> None:
-        # AurigaSQL stops before the model call when the schema cannot be read
-        # (see test_runtime_progress); xiyan falls back to DDL and fails the same way.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db = root / "missing.sqlite"
-            agent = SQLAgent(None, AgentConfig(schema_format="xiyan"))
             with self.assertLogs("dbagent.agents.sql_agent", level="WARNING"):
-                with self.assertRaisesRegex(RuntimeError, "Error fetching tables: database file not found:"):
-                    agent._build_system_prompt(db_type=DBType.SQLITE, db_path=str(db))
+                with self.assertRaisesRegex(RuntimeError, "database file not found"):
+                    _prompt(root, db, MSCHEMA_PROMPT_PLAN)
             self.assertFalse(db.exists())
 
     def test_case_insensitive_foreign_key_tables_explicit_and_implicit(self) -> None:
@@ -59,7 +64,7 @@ class SchemaContextTests(unittest.TestCase):
                     INSERT INTO implicit_child VALUES(1,2);
                     INSERT INTO explicit_child VALUES(1,2);
                 ''')
-            rendered = build_schema_context(str(db))
+            rendered = render_sqlite_db(str(db))
             self.assertIn("# Table: Parent", rendered)
             for child in ("implicit_child", "explicit_child"):
                 self.assertIn(f"{child}.x=Parent.a", rendered)
@@ -74,8 +79,7 @@ class SchemaContextTests(unittest.TestCase):
                     ("2026-01-01", "first", "x" * 60, "x" * 110, "plain", b"data", ""),
                     ("2026-01-02", "second", "short", "short", "https://example.org", b"data", ""),
                 ])
-            rendered = build_schema_context(str(db))
-            self.assertIs(build_sqlite_mschema, build_schema_context)
+            rendered = render_sqlite_db(str(db))
             self.assertIn("(day:DATE, Examples: [2026-01-01])", rendered)
             self.assertIn("(label:VARCHAR, Examples: [first, second])", rendered)
             self.assertIn(f"(long:TEXT, Examples: [{'x' * 60}])", rendered)
@@ -105,7 +109,7 @@ class SchemaContextTests(unittest.TestCase):
             # The extractor must never read benchmark labels alongside the DB.
             (root / "dev.json").write_text('{"SQL":"SECRET_REFERENCE_SQL"}')
             before = db.read_bytes()
-            rendered = build_sqlite_mschema(str(db))
+            rendered = render_sqlite_db(str(db))
             self.assertIn("A public description", rendered)
             self.assertIn("Readable name", rendered)
             self.assertIn("A documented value", rendered)
@@ -126,12 +130,30 @@ class SchemaContextTests(unittest.TestCase):
                     INSERT INTO numbers(n) VALUES (4);
                     CREATE VIEW number_view AS SELECT twice FROM numbers;
                 ''')
-            rendered = build_sqlite_mschema(str(db))
+            rendered = render_sqlite_db(str(db))
             self.assertIn("# Table: empty", rendered)
             self.assertIn("id:INTEGER, Primary Key", rendered)
             self.assertIn("twice:INTEGER, Examples: [8]", rendered)
             self.assertIn("# Table: number_view", rendered)
-            self.assertNotIn("Examples:", build_sqlite_mschema(str(db), sample_rows=0))
+            self.assertNotIn("Examples:", render_sqlite_db(str(db), sample_rows=0))
+
+    def test_explicit_descriptions_replace_adjacent_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "demo.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE sample(id INTEGER PRIMARY KEY)")
+            descriptions = root / "database_description"
+            descriptions.mkdir()
+            with (descriptions / "sample.csv").open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=["original_column_name", "column_name", "column_description"])
+                writer.writeheader()
+                writer.writerow(dict(original_column_name="id", column_name="id", column_description="adjacent text"))
+            self.assertIn("adjacent text", render_sqlite_db(str(db)))
+            rendered = render_sqlite_db(str(db), descriptions={"sample": {"id": {"column_description": "explicit text"}}})
+            self.assertIn("explicit text", rendered)
+            self.assertNotIn("adjacent text", rendered)
+            self.assertNotIn("adjacent text", render_sqlite_db(str(db), descriptions={}))
 
     def test_opt_in_prompt_and_config_roundtrip(self) -> None:
         from dataclasses import asdict
@@ -141,15 +163,13 @@ class SchemaContextTests(unittest.TestCase):
             with sqlite3.connect(db) as conn:
                 conn.execute("CREATE TABLE values_table (n INTEGER)")
                 conn.execute("INSERT INTO values_table VALUES (7)")
-            ddl_agent = SQLAgent(None, AgentConfig())
-            xiyan_agent = SQLAgent(None, AgentConfig(schema_format="xiyan"))
-            arguments = dict(db_type=DBType.SQLITE, db_path=str(db))
-            baseline = ddl_agent._build_system_prompt(**arguments)
-            variant = xiyan_agent._build_system_prompt(**arguments)
+            baseline = _prompt(Path(tmp), db, None)
+            variant = _prompt(Path(tmp), db, MSCHEMA_PROMPT_PLAN)
             self.assertEqual(baseline.rsplit("Database schema:\n", 1)[1], list_sqlite_tables(str(db)))
             self.assertIn("【DB_ID】 demo", variant)
             self.assertIn("Examples: [7]", variant)
-            self.assertEqual(AgentConfig(**asdict(xiyan_agent.config)).schema_format, "xiyan")
+            config = AgentConfig(schema_format="mschema")
+            self.assertEqual(AgentConfig(**asdict(config)).schema_format, "mschema")
             with self.assertRaises(ValueError):
                 AgentConfig(schema_format="unsupported")
 
