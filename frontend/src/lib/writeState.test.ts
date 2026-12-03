@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { reducer } from "../state/reducer";
-import { initialState, type AppState, type RevertPlan } from "../state/types";
+import { initialState, type AppState, type RevertPlan, type WriteSummary } from "../state/types";
 import type { DataSource } from "../api/bff";
 import type { StreamEvent } from "../api/eventStream";
-import { awaitingConfirmation, declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange, roundChangeText } from "./writeState";
+import { awaitingConfirmation, declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange, roundChangeText, roundTagLabel } from "./writeState";
 
 const source = { id: "src1", source_type: "test_write" } as DataSource;
 const rows = [{ before: { id: 1, n: "a" }, after: { id: 1, n: "b" } }];
@@ -124,7 +124,7 @@ describe("awaitingConfirmation", () => {
 
 describe("roundChange", () => {
   const w = (id: string, status: "applied" | "reverted" | "discarded" | "pending", table = "orders", rowCount = 3, turn = 0) =>
-    ({ writeId: id, turn, table, kind: "update" as const, rowCount, rows: [], status });
+    ({ writeId: id, turn, table, kind: "update" as WriteSummary["kind"], rowCount, rows: [], status });
   const c = (writes: Record<string, ReturnType<typeof w>>) => ({ ...conv(start()), writes });
 
   it("is null for a round that changed nothing", () => {
@@ -145,7 +145,17 @@ describe("roundChange", () => {
     expect(all.state).toBe("reverted");
     expect(roundChangeText(all)).toBe("Reverted · 3 rows restored");
     expect(roundChangeText(roundChange(c({ a: w("a", "reverted", "orders", 1) }), 0)!)).toBe("Reverted · 1 row restored");
-    expect(roundChange(c({ a: w("a", "reverted"), b: w("b", "applied", "orders", 2) }), 0)).toEqual({ state: "changed", rows: 2, tables: ["orders"] });
+    expect(roundChange(c({ a: w("a", "reverted"), b: w("b", "applied", "orders", 2) }), 0)).toEqual({ state: "changed", rows: 2, tables: ["orders"], kinds: ["update"] });
+  });
+
+  it("labels the tag with what the round did: deleted, updated or added rows, or changed for a mix", () => {
+    const k = (id: string, kind: "insert" | "update" | "delete", rowCount: number) => ({ ...w(id, "applied", "satscores", rowCount), kind });
+    expect(roundTagLabel(roundChange(c({ a: k("a", "delete", 182) }), 0)!)).toBe("Deleted 182 rows");
+    expect(roundTagLabel(roundChange(c({ a: k("a", "update", 3) }), 0)!)).toBe("Updated 3 rows");
+    expect(roundTagLabel(roundChange(c({ a: k("a", "insert", 1) }), 0)!)).toBe("Added 1 row");
+    expect(roundTagLabel(roundChange(c({ a: k("a", "insert", 1), b: k("b", "delete", 4) }), 0)!)).toBe("Changed 5 rows");
+    expect(roundTagLabel(roundChange(c({ a: k("a", "delete", 2) }), 0)!)).toBe("Deleted 2 rows");
+    expect(roundTagLabel(roundChange(c({ a: { ...k("a", "delete", 2), status: "reverted" as const } }), 0)!)).toBe("Reverted");
   });
 });
 

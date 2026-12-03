@@ -97,7 +97,7 @@ export function awaitingConfirmation(conv: Conversation): boolean {
   return isLivePlan(conv.pendingRevert) && !conv.pendingRevert.answering;
 }
 
-export type RoundChange = { state: "changed" | "reverted"; rows: number; tables: string[] };
+export type RoundChange = { state: "changed" | "reverted"; rows: number; tables: string[]; kinds: WriteSummary["kind"][] };
 
 /** What a round did to the data, for the chip at its top: null for a round that changed nothing. */
 export function roundChange(conv: Conversation, turn: number): RoundChange | null {
@@ -108,7 +108,17 @@ export function roundChange(conv: Conversation, turn: number): RoundChange | nul
   const applied = settled.filter((w) => w.status === "applied");
   const shown = applied.length > 0 ? applied : settled;
   const tables = [...new Set(shown.map((w) => w.table))];
-  return { state: applied.length > 0 ? "changed" : "reverted", rows: shown.reduce((n, w) => n + w.rowCount, 0), tables };
+  const kinds = [...new Set(shown.map((w) => w.kind))];
+  return { state: applied.length > 0 ? "changed" : "reverted", rows: shown.reduce((n, w) => n + w.rowCount, 0), tables, kinds };
+}
+
+const TAG_VERBS: Record<WriteSummary["kind"], string> = { delete: "Deleted", update: "Updated", insert: "Added" };
+
+/** The canvas tag: "Deleted 182 rows", "Updated 3 rows", "Added 1 row", "Changed 5 rows" for a mix; "Reverted". */
+export function roundTagLabel(change: RoundChange): string {
+  if (change.state === "reverted") return "Reverted";
+  const verb = change.kinds.length === 1 ? TAG_VERBS[change.kinds[0]!] : "Changed";
+  return `${verb} ${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
 }
 
 /** "Changed data · 3 rows in orders", "Changed data · 5 rows in 2 tables", "Reverted · 3 rows restored". */

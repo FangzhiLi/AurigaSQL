@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
-import { roundChangeText, type RoundChange } from "../../lib/writeState";
+import { roundChangeText, roundTagLabel, type RoundChange } from "../../lib/writeState";
 
 /** A muted one-line note above a round's result (a refused write, or the agent's own explanation). */
 export function WriteNote({ text }: { text: string | null | undefined }) {
@@ -13,7 +13,7 @@ export function WriteNoteGate({ hide, children }: { hide: boolean; children: Rea
   return hide ? null : <>{children}</>;
 }
 
-/** Small tag on a result: "Changed data" in the accent colour, "Reverted" in grey. */
+/** Small tag on a result: what the round did ("Deleted 182 rows") in the accent colour, "Reverted" in grey. */
 export function RoundTag({ change, className }: { change: RoundChange | null | undefined; className?: string }) {
   if (!change) return null;
   const reverted = change.state === "reverted";
@@ -26,7 +26,7 @@ export function RoundTag({ change, className }: { change: RoundChange | null | u
         className,
       )}
     >
-      {reverted ? "Reverted" : "Changed data"}
+      {roundTagLabel(change)}
     </span>
   );
 }
