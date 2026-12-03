@@ -25,8 +25,8 @@ SOURCE_ID = "test-write:sqlite"
 BUMP_SQL = "UPDATE orders SET qty = qty + 1, status = 'shipped' WHERE id = 1"
 FINAL = "```sql\nSELECT id, status, qty FROM orders WHERE id = 1\n```"
 APPLIED_MSG = (
-    "Applied update on orders: 1 row(s) changed (write W1). "
-    "Now answer with one SELECT that shows the changed rows by primary key."
+    "Applied update on orders: 1 row(s) updated (write W1). The app shows the changed rows, so don't SELECT them. "
+    "If the request needs another write, propose it now; otherwise finish with one short sentence."
 )
 
 
@@ -151,9 +151,11 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.confirm(request["write_id"], task_id=task_id)).status_code, 200)
         return await asyncio.wait_for(turn, 5)
 
-    async def test_apply_changes_data_and_final_select_shows_it(self):
+    async def test_apply_changes_data_and_the_agent_finishes_without_a_select(self):
         await self.add_session("a")
-        with patch("runtime.runtime.RegistryLiteLLMConnector", scripted(tool_call("write_data", {"sql": BUMP_SQL}), final())):
+        # The client shows the changed rows from the write; the agent may go on, then closes in prose.
+        connector = scripted(tool_call("write_data", {"sql": BUMP_SQL}), final("Order 1 is now shipped."))
+        with patch("runtime.runtime.RegistryLiteLLMConnector", connector):
             turn = self.start_turn("a")
             request = await self.wait_for_event("a", "write_confirmation_request")
             self.assertEqual(request, {
@@ -174,23 +176,42 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.tool_messages(result, "write_data"), [APPLIED_MSG])
         self.assertTrue(result["state"]["task_done"])
         self.assertIsNone(result["state"]["error"])
-        self.assertIn("shipped", result["state"]["_freechat_result"])
+        self.assertEqual(len(connector.tool_names), 2)
+        self.assertEqual(self.events("a", "final_answer")[-1]["text"], "Order 1 is now shipped.")
         self.assertIsNone(result["state"]["pending_write_id"])
 
-    async def test_applied_delete_ends_the_turn_without_a_final_select(self):
+    async def test_the_agent_can_make_a_second_write_in_the_same_turn(self):
         await self.add_session("a")
-        # The deleted rows are gone, so a SELECT for them would be empty: the turn ends after the apply.
-        connector = scripted(tool_call("write_data", {"sql": "DELETE FROM orders WHERE id = 2"}))
+        connector = scripted(
+            tool_call("write_data", {"sql": "INSERT INTO orders VALUES (3, 'new', 4)"}),
+            tool_call("write_data", {"sql": "DELETE FROM orders WHERE id = 2"}, "call-2"),
+            final("Added order 3 and removed order 2."),
+        )
+        with patch("runtime.runtime.RegistryLiteLLMConnector", connector):
+            turn = self.start_turn("a")
+            await self.wait_for_event("a", "write_confirmation_request")
+            await self.confirm("W1")
+            await self.wait_for(lambda: len(self.events("a", "write_confirmation_request")) == 2)
+            await self.confirm("W2")
+            result = await asyncio.wait_for(turn, 5)
+        self.assertTrue(self.tool_messages(result, "write_data")[0].startswith("Applied insert on orders: 1 row(s) added (write W1)."))
+        self.assertTrue(self.tool_messages(result, "write_data")[1].startswith("Applied delete on orders: 1 row(s) deleted (write W2)."))
+        self.assertEqual(self.row(3), ("new", 4))
+        self.assertIsNone(self.row(2))
+        self.assertEqual(self.events("a", "final_answer")[-1]["text"], "Added order 3 and removed order 2.")
+
+    async def test_applied_delete_needs_no_final_select(self):
+        await self.add_session("a")
+        connector = scripted(tool_call("write_data", {"sql": "DELETE FROM orders WHERE id = 2"}), final("Order 2 is gone."))
         with patch("runtime.runtime.RegistryLiteLLMConnector", connector):
             turn = self.start_turn("a")
             await self.wait_for_event("a", "write_confirmation_request")
             self.assertEqual((await self.confirm("W1")).json()["status"], "applied")
             result = await asyncio.wait_for(turn, 5)
-        self.assertEqual(len(connector.tool_names), 1)
         self.assertIsNone(self.row(2))
         self.assertIsNone(result["state"]["error"])
-        self.assertEqual(self.tool_messages(result, "write_data"), ["Applied delete on orders: 1 row(s) deleted (write W1)."])
-        self.assertEqual(self.events("a", "final_answer")[-1]["text"], "Deleted 1 row from orders.")
+        self.assertTrue(self.tool_messages(result, "write_data")[0].startswith("Applied delete on orders: 1 row(s) deleted (write W1)."))
+        self.assertEqual(self.events("a", "final_answer")[-1]["text"], "Order 2 is gone.")
 
     async def test_rejected_write_publishes_write_rejected_with_turn(self):
         await self.add_session("a")

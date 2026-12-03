@@ -165,15 +165,14 @@ class WriteBridge:
                 "kind": applied.kind, "row_count": len(applied.changes),
             })
             wait.outcome.set_result({"status": "applied", "write": write_summary(applied)})
-            n = len(applied.changes)
-            if applied.kind == "delete":
-                # The rows are gone, so there is nothing to SELECT: the turn ends here and the
-                # client shows the deleted rows from the write itself.
-                state.closing_text = f"Deleted {n} {'row' if n == 1 else 'rows'} from {applied.table}."
-                return f"Applied delete on {applied.table}: {n} row(s) deleted (write {applied.id})."
+            # The client shows the changed rows from the write itself, so the agent is not asked for a
+            # SELECT (deleted rows are gone, and repeating the write's WHERE often matches nothing once
+            # the rows are fixed). It may still make another write the request needs.
+            verb = {"insert": "added", "update": "updated", "delete": "deleted"}.get(applied.kind, "changed")
             return (
-                f"Applied {applied.kind} on {applied.table}: {n} row(s) changed "
-                f"(write {applied.id}). Now answer with one SELECT that shows the changed rows by primary key."
+                f"Applied {applied.kind} on {applied.table}: {len(applied.changes)} row(s) {verb} (write {applied.id}). "
+                "The app shows the changed rows, so don't SELECT them. "
+                "If the request needs another write, propose it now; otherwise finish with one short sentence."
             )
         reason = "declined" if decision == "discard" else decision
         try:
