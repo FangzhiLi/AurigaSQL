@@ -35,7 +35,7 @@ export function usePopDismiss() {
   return { phase, run };
 }
 
-const BUBBLE_COUNT = 16;
+const BUBBLE_COUNT = 22;
 
 export type Bubble = { x: number; y: number; size: number; dx: number; dy: number; delay: number };
 

@@ -26,8 +26,8 @@ describe("bubblesFor", () => {
   const bubbles = bubblesFor(w, h);
 
   it("starts every bubble on the card's edge", () => {
-    expect(bubbles.length).toBeGreaterThanOrEqual(12);
-    expect(bubbles.length).toBeLessThanOrEqual(18);
+    expect(bubbles.length).toBeGreaterThanOrEqual(20);
+    expect(bubbles.length).toBeLessThanOrEqual(24);
     for (const b of bubbles) {
       const onEdge = Math.min(Math.abs(b.x), Math.abs(b.x - w), Math.abs(b.y), Math.abs(b.y - h)) < 0.5;
       expect(onEdge).toBe(true);

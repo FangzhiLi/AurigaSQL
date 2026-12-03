@@ -353,10 +353,10 @@ body {
 .burst-bubble {
   position: absolute;
   border-radius: 9999px;
-  border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 60%, transparent);
   background:
     radial-gradient(circle at 32% 30%, rgb(255 255 255 / 0.8) 0 20%, transparent 24%),
-    color-mix(in oklab, var(--accent) 12%, transparent);
+    color-mix(in oklab, var(--accent) 20%, transparent);
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.3);
   animation: bubble-fly 0.42s cubic-bezier(0.15, 0.7, 0.3, 1) forwards;
