@@ -124,3 +124,11 @@ describe("declined write", () => {
     expect(writeNoteFor(conflict, 0, "The data changed.")).toBe("The data changed.");
   });
 });
+
+describe("applied delete", () => {
+  it("drops the closing line, which only repeats the card's \"Deleted …\" line", () => {
+    const del = { ...write("applied"), kind: "delete" as const };
+    expect(writeNoteFor(conv({ writes: { w1: del } }), 0, "Deleted 1 row from t.")).toBeNull();
+    expect(writeNoteFor(conv({ writes: { w1: { ...del, status: "reverted" } } }), 0, "Deleted 1 row from t.")).toBeNull();
+  });
+});

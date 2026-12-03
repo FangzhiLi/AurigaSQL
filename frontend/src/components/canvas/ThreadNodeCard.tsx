@@ -25,6 +25,7 @@ import type { RevertOutcome, RevertPlan, WriteSummary } from "../../state/types"
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
+import { DeletedRowsResult } from "../writes/DeletedRowsResult";
 import { formatCell, parseResultTable } from "../../lib/parseResultTable";
 import { stripSystemNote } from "../../lib/stripSystemNote";
 import { getCanvasTone, type CanvasToneId } from "../../lib/canvasTones";
@@ -73,6 +74,7 @@ export type CardData = {
   reverted?: boolean; // write_confirm and answer cards of a reverted turn: dimmed, answer card tagged
   hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
   change?: RoundChange | null; // answer cards: what the round did to the data, as a chip at the top
+  deleted?: WriteSummary[]; // answer cards: the rows the round deleted, shown in place of a query result
   writeNote?: string | null; // why nothing changed (answer cards only), shown at the top of the card
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
@@ -936,7 +938,11 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             )}
 
             {isAnswer ? (
-              <WriteNoteGate hide={!!hideResult}><FinalAnswerPreview result={result} /></WriteNoteGate>
+              data.deleted?.length ? (
+                <DeletedRowsResult writes={data.deleted} variant="canvas" />
+              ) : (
+                <WriteNoteGate hide={!!hideResult}><FinalAnswerPreview result={result} /></WriteNoteGate>
+              )
             ) : (
               result !== undefined && <ResultBlock result={result} />
             )}

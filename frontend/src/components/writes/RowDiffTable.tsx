@@ -1,3 +1,4 @@
+import { cn } from "../../lib/cn";
 import type { DiffCell, DiffTable } from "./rowTable";
 
 function Old({ value }: { value: string }) {
@@ -20,9 +21,9 @@ function Cell({ cell, change }: { cell: DiffCell; change: "insert" | "delete" | 
 }
 
 /** A write's rows as a small table: old values struck in red, new values in green. */
-export function RowDiffTable({ table }: { table: DiffTable }) {
+export function RowDiffTable({ table, tall = false }: { table: DiffTable; tall?: boolean }) {
   return (
-    <div className="nopan nowheel max-h-[220px] overflow-auto overscroll-contain rounded-xl border border-line bg-card">
+    <div className={cn("nopan nowheel overflow-auto overscroll-contain rounded-xl border border-line bg-card", tall ? "max-h-[360px]" : "max-h-[220px]")}>
       <table className="w-full border-collapse text-left text-[12px]">
         <thead>
           <tr className="bg-hover/40 text-[11px] text-muted">

@@ -1,5 +1,6 @@
 import type { Conversation, WriteRejection } from "../state/types";
 import { declinedTurn } from "./writeState";
+import { deletedWrites } from "./deleteAnswers";
 
 const COPY: Record<WriteRejection["category"], (r: WriteRejection) => string> = {
   already_matches: () => "No change made: the data already matches your request.",
@@ -43,5 +44,7 @@ export function writeNoteFor(conv: Conversation, turn: number, answerText: strin
   }
   // After a declined write the turn closes with "The change was not applied.", which only repeats the card's "You declined this change" line.
   if (declinedTurn(conv, turn)) return null;
+  // A delete ends its turn with "Deleted 3 rows from orders.", which only repeats the card's line.
+  if (deletedWrites(conv, turn).length > 0) return null;
   return conv.source?.source_type === "test_write" ? proseOutsideFences(answerText) : null;
 }

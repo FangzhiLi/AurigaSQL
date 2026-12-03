@@ -37,6 +37,8 @@ import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
 import { IconHint } from "./IconHint";
 import { RevertIcon } from "./RevertIcon";
+import { DeletedRowsResult } from "../writes/DeletedRowsResult";
+import { deletedWrites } from "../../lib/deleteAnswers";
 import { awaitingConfirmation, declinedTurn, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
@@ -636,7 +638,23 @@ export function AgentResultPage(props: {
                 {rounds.map((round, i) => {
                   const isLast = i === rounds.length - 1;
                   const showProducts = !isLast || isDone;
-                  const roundHasOutput = round.answerText || round.result || round.sql;
+                  const deleted = deletedWrites(conv, i);
+                  const roundHasOutput = round.answerText || round.result || round.sql || deleted.length > 0;
+                  const revertIcon = (
+                    <RevertIcon
+                      status={revertStateForTurn(conv, round.index).status}
+                      error={revertErrors[round.index]}
+                      onRevert={() => {
+                        setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));
+                        Promise.resolve(props.onRevertTurn?.(conv.id, round.index)).catch((err) => {
+                          setRevertErrors((prev) => ({
+                            ...prev,
+                            [round.index]: err instanceof Error ? err.message : "Could not revert this change.",
+                          }));
+                        });
+                      }}
+                    />
+                  );
                   const roundVisualizationOpen =
                     visualizationInlineOpen && activeVisualizationRound?.index === round.index;
 
@@ -714,6 +732,15 @@ export function AgentResultPage(props: {
 
                           <WriteNote text={writeNoteFor(conv, i, round.finalText)} />
                           <WriteNoteGate hide={hideResultFor(conv, i, round.finalText)}>
+                          {/* A delete's rows are gone from the table: show them from the write, with only the undo action. */}
+                          {deleted.length > 0 && (
+                            <>
+                              <DeletedRowsResult writes={deleted} variant="chat" />
+                              {!conv.temporary && <div className="flex justify-end gap-1.5 pr-1">{revertIcon}</div>}
+                            </>
+                          )}
+                          {deleted.length === 0 && (
+                          <>
                             <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
                           {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />
@@ -758,19 +785,7 @@ export function AgentResultPage(props: {
                                       <Sparkles className="h-4 w-4" />
                                     </button>
                                   </IconHint>
-                                  <RevertIcon
-                                    status={revertStateForTurn(conv, round.index).status}
-                                    error={revertErrors[round.index]}
-                                    onRevert={() => {
-                                      setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));
-                                      Promise.resolve(props.onRevertTurn?.(conv.id, round.index)).catch((err) => {
-                                        setRevertErrors((prev) => ({
-                                          ...prev,
-                                          [round.index]: err instanceof Error ? err.message : "Could not revert this change.",
-                                        }));
-                                      });
-                                    }}
-                                  />
+                                  {revertIcon}
                                 </div>
 
                                 {openInsightRounds[round.index] && (
@@ -778,6 +793,8 @@ export function AgentResultPage(props: {
                                 )}
                               </div>
                             </>
+                          )}
+                          </>
                           )}
 
                           {!roundHasOutput && !declinedTurn(conv, i) && (
