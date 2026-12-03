@@ -43,5 +43,6 @@ describe("DataSourcePill", () => {
     expect(html).not.toContain("Clear, use Auto");
     expect(html).toContain('title="This chat uses PG superhero. Start a new chat to switch."');
     expect(html).not.toContain("<button");
+    expect(html).not.toContain("lucide-lock");
   });
 });

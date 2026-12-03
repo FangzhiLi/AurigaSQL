@@ -1293,6 +1293,7 @@ function CanvasInner(props: {
                 !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
                   ? {
                       status: revertStateForTurn(conv, turn).status,
+                      sourceName: conv.source?.display_name,
                       onRevert: () => {
                         Promise.resolve(props.onRevertTurn?.(conv.id, turn)).catch((err) => {
                           setRevertError(err instanceof Error ? err.message : "Could not revert this change.");
@@ -1323,6 +1324,7 @@ function CanvasInner(props: {
                       onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),
                       settling: isRunningConversation(conv) && turn === lastTurn,
+                      demoCopyOf: conv.source?.source_type === "demo" ? conv.source.display_name : undefined,
                     }
                   : undefined,
               actionGap: rowGapY,

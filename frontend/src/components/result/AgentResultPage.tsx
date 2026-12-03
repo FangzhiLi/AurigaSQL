@@ -270,6 +270,7 @@ export function AgentResultPage(props: {
   onStartChatWithSource?: (source: DataSource | null) => void;
   onDeleteDataSource?: (source: DataSource) => void;
   onDisconnectDemoGroup?: (groupId: DemoGroupId) => void;
+  onResetSource?: (source: DataSource) => Promise<void>;
 }) {
   const conv = props.conversation;
   const result = extractAgentResult(conv);
@@ -556,6 +557,7 @@ export function AgentResultPage(props: {
         onSelectAutoDataSource={() => props.onStartChatWithSource?.(null)}
         onDeleteDataSource={props.onDeleteDataSource}
         onDisconnectDemoGroup={props.onDisconnectDemoGroup}
+        onResetSource={props.onResetSource}
         onOpenLlmConfig={props.onOpenLlmConfig}
       />
 
@@ -643,6 +645,7 @@ export function AgentResultPage(props: {
                   const revertIcon = (
                     <RevertIcon
                       status={revertStateForTurn(conv, round.index).status}
+                      sourceName={conv.source?.display_name}
                       error={revertErrors[round.index]}
                       onRevert={() => {
                         setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));
@@ -704,6 +707,7 @@ export function AgentResultPage(props: {
                             variant="chat"
                             write={write}
                             settling={isLast && isRunning}
+                            demoCopyOf={conv.source?.source_type === "demo" ? conv.source.display_name : undefined}
                             onAnswer={(decision) => props.onAnswerWrite?.(conv.id, writeId, decision)}
                           />
                         ) : null;

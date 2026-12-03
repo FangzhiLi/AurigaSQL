@@ -41,6 +41,7 @@ describe("groupDataSources", () => {
     const groups = groupDataSources([source("z", "zeta", "z", "duckdb"), source("a", "alpha", "a", "duckdb"), ...sources]);
     expect(groups.map((group) => group.id)).toEqual(["user_connection", "bird", "bird_interact_a", "alpha", "zeta"]);
     expect(dataSourceGroupLabel("zeta")).toBe("zeta");
+    expect(dataSourceGroupLabel("test_write")).toBe("Test data");
   });
 });
 

@@ -49,6 +49,7 @@ export function HomePage(props: {
   selectedDataSource?: DataSource | null;
   selectedSourceToken?: number;
   onDisconnectDemoGroup: (groupId: DemoGroupId) => Promise<void>;
+  onResetSource: (source: DataSource) => Promise<void>;
   /** Confirms, deletes and refreshes the app-wide source list (shared with the chat page). */
   onDeleteConnection: (source: DataSource) => Promise<void>;
   onOpenConnections?: () => void;
@@ -312,6 +313,7 @@ export function HomePage(props: {
         onSelectAutoDataSource={selectAutoSource}
         onDeleteDataSource={handleDeleteConnection}
         onDisconnectDemoGroup={handleDisconnectDemoGroup}
+        onResetSource={props.onResetSource}
         onOpenLlmConfig={props.onOpenLlmConfig}
       />
       {pendingChat?.showChatPreview ? (

@@ -1,9 +1,10 @@
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { DataEngine, DataSource } from "../../api/bff";
 import { groupDataSources } from "../../lib/dataSourceGroups";
 import { SettingsContext } from "../../state/settingsContext";
-import { DataListView, initialOpenGroups, type DataListMode } from "./SidebarDataList";
+import { DataListView, ResetLine, initialOpenGroups, type DataListMode } from "./SidebarDataList";
 
 function source(id: string, group: string, name: string, engine: DataEngine = "sqlite", ready = true): DataSource {
   return {
@@ -35,6 +36,7 @@ function view(
     query: string;
     expandedGroups: Record<string, boolean>;
     showFilter: boolean;
+    openAll: boolean;
   }> = {},
   withSettings = false,
 ) {
@@ -48,9 +50,10 @@ function view(
       onSelectAuto={() => {}}
       onDeleteConnection={() => {}}
       onDisconnectDemoGroup={() => {}}
+      onResetSource={async () => {}}
       showFilter={overrides.showFilter ?? true}
       query={overrides.query ?? ""}
-      openGroups={initialOpenGroups(groupDataSources(sources))}
+      openGroups={overrides.openAll ? Object.fromEntries(groupDataSources(sources).map((g) => [g.id, true])) : initialOpenGroups(groupDataSources(sources))}
       expandedGroups={overrides.expandedGroups ?? {}}
       onQueryChange={() => {}}
       onToggleGroup={() => {}}
@@ -194,5 +197,110 @@ describe("DataListView", () => {
     const html = view([pg, ...bird]);
     expect(html).toContain('aria-label="Delete PG superhero"');
     expect(html).toContain('title="Disconnect BIRD"');
+  });
+});
+
+function withWrites(base: DataSource, changes: number, demo_updated = false): DataSource {
+  return { ...base, write_state: { writable: true, changes, demo_updated } };
+}
+
+/** Every element in a (hook-free) component's output, depth first. */
+function elements(node: ReactNode, out: ReactElement<Record<string, unknown>>[] = []) {
+  if (Array.isArray(node)) node.forEach((child) => elements(child, out));
+  else if (isValidElement<Record<string, unknown>>(node)) {
+    out.push(node);
+    elements(node.props.children as ReactNode, out);
+  }
+  return out;
+}
+
+function buttonNamed(tree: ReactNode, label: string) {
+  const button = elements(tree).find((el) => el.type === "button" && el.props.children === label);
+  if (!button) throw new Error(`no ${label} button`);
+  return button.props as { onClick: () => void };
+}
+
+describe("demo write state in the sidebar", () => {
+  const financial = withWrites(bird[1], 3);
+
+  it("shows the change count and an always-visible Reset button", () => {
+    const html = view([pg, financial, bird[2]], { openAll: true });
+    expect(html).toContain("3 changes");
+    expect(html).toContain('title="Reset to the original data"');
+    const button = html.match(/<button[^>]*title="Reset to the original data"[^>]*>/)?.[0] ?? "";
+    expect(button).toContain("text-accent");
+    expect(button).not.toContain("opacity-0");
+  });
+
+  it("says 1 change for one change", () => {
+    expect(view([withWrites(bird[1], 1)], { openAll: true })).toContain("1 change<");
+  });
+
+  it("shows no Reset for an unchanged source", () => {
+    const html = view([withWrites(bird[1], 0), bird[2]], { openAll: true });
+    expect(html).not.toContain("Reset to the original data");
+    expect(html).not.toMatch(/\d changes?</);
+  });
+
+  it("notes a demo update after the change count, with the usual Reset", () => {
+    const html = view([withWrites(bird[1], 3, true)], { openAll: true });
+    expect(html).toContain("3 changes · Demo data was updated");
+    expect(html).toContain('title="Reset to the original data"');
+    expect(html).not.toContain("Reset to get it");
+  });
+
+  it("shows nothing for a clean source even if flagged updated", () => {
+    const html = view([withWrites(bird[1], 0, true)], { openAll: true });
+    expect(html).not.toContain("Demo data was updated");
+    expect(html).not.toContain("Reset to the original data");
+  });
+
+  it("asks before undoing, and Cancel and Reset are wired", () => {
+    const calls: string[] = [];
+    const line = (confirming: boolean, source = financial) =>
+      ResetLine({ source, confirming, busy: false, onCancel: () => calls.push("cancel"), onConfirm: () => calls.push("confirm") });
+    expect(renderToStaticMarkup(line(false))).toContain("3 changes");
+    const asking = line(true);
+    expect(renderToStaticMarkup(asking)).toContain("Undo all 3 changes?");
+    buttonNamed(asking, "Cancel").onClick();
+    buttonNamed(asking, "Reset").onClick();
+    expect(calls).toEqual(["cancel", "confirm"]);
+    expect(renderToStaticMarkup(line(true, withWrites(bird[1], 1)))).toContain("Undo 1 change?");
+  });
+
+  it("disables the confirm buttons while a reset runs", () => {
+    const html = renderToStaticMarkup(ResetLine({ source: financial, confirming: true, busy: true, onCancel() {}, onConfirm() {} }));
+    expect(html.match(/disabled=""/g)).toHaveLength(2);
+  });
+
+  it("has no read-only or editable hint on any group header", () => {
+    const html = view([pg, financial, bird[1], bird[2]], { openAll: true });
+    expect(html).not.toContain("read-only");
+    expect(html).not.toContain("editable");
+    expect(html).not.toContain("AurigaSQL only reads your connections");
+    expect(html).not.toContain("data-group-slot");
+  });
+
+  it("keeps a hover/focus-revealed Disconnect on a demo header", () => {
+    const html = view([financial, bird[2]], { openAll: true });
+    const button = html.match(/<button[^>]*aria-label="Disconnect BIRD"[^>]*>/)?.[0] ?? "";
+    expect(button).toContain('title="Disconnect BIRD"');
+    expect(button).toContain("opacity-0");
+    expect(button).toContain("group-hover:opacity-100");
+    expect(button).toContain("group-has-[:focus-visible]:opacity-100");
+    expect(button).toContain("pointer-events-none");
+    expect(button).toContain("group-hover:pointer-events-auto");
+    expect(button).toContain("group-has-[:focus-visible]:pointer-events-auto");
+  });
+
+  it("shows changes but no Reset on a test_write source", () => {
+    const testWrite = { ...source("t1", "test_write", "sandbox"), source_type: "test_write" as const };
+    const html = view([withWrites(testWrite, 2)], { openAll: true });
+    expect(html).toContain("2 changes");
+    expect(html).not.toContain("Reset to the original data");
+    expect(html).not.toContain("Demo data was updated");
+    const updated = view([withWrites(testWrite, 0, true)], { openAll: true });
+    expect(updated).not.toContain("Demo data was updated");
+    expect(updated).not.toContain("Reset to the original data");
   });
 });

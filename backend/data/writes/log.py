@@ -11,7 +11,7 @@ from typing import Literal
 from data.writes.adapters import RowChange
 from shared.config import RUNTIME_ROOT
 
-WriteStatus = Literal["pending", "applied", "discarded", "reverted"]
+WriteStatus = Literal["pending", "applied", "discarded", "reverted", "reset"]
 
 
 class WriteLogCorrupt(RuntimeError):
@@ -131,6 +131,20 @@ class WriteLog:
         with self._lock:
             self._reverts.append({"id": revert_id, "write_ids": list(write_ids), "at": at})
             self._save()
+
+    def mark_reset(self) -> list[str]:
+        """Mark every applied write as reset (its data is gone); returns their ids in write order."""
+        with self._lock:
+            hits = [r for r in self._records.values() if r.status == "applied"]
+            for rec in hits:
+                rec.status = "reset"
+            if hits:
+                self._save()
+        return [r.id for r in sorted(hits, key=lambda r: int(r.id[1:]))]
+
+    def active_count(self) -> int:
+        with self._lock:
+            return sum(1 for r in self._records.values() if r.status == "applied")
 
     def reverts(self) -> list[dict]:
         with self._lock:

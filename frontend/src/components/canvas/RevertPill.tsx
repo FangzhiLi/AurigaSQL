@@ -42,7 +42,9 @@ export function RevertPill({
   status,
   onRevert,
   compact,
+  sourceName,
 }: {
+  sourceName?: string;
   status: RevertButtonState["status"];
   onRevert: () => void;
   compact?: boolean;
@@ -51,7 +53,7 @@ export function RevertPill({
   return (
     <button
       type="button"
-      title={revertTooltip(status)}
+      title={revertTooltip(status, sourceName)}
       disabled={!enabled}
       aria-disabled={!enabled}
       onClick={(e) => {

@@ -59,6 +59,7 @@ export type ConfirmData = {
   onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;
   onDismissRevert?: () => void;
   settling?: boolean; // the agent is still finishing the write's turn
+  demoCopyOf?: string; // display name of a demo source: writes go to the user's copy
 };
 
 export type CardData = {
@@ -70,7 +71,7 @@ export type CardData = {
   onBranch?: (prompt: string) => void | Promise<void>;
   onCreateToolBranchDraft?: (tool: ThreadNode) => void;
   onCreateBranchDraft?: () => void;
-  revert?: { status: RevertButtonState["status"]; onRevert: () => void };
+  revert?: { status: RevertButtonState["status"]; onRevert: () => void; sourceName?: string };
   actionGap?: number; // vertical gap to the next card; the action pills centre in it
   reverted?: boolean; // write_confirm and answer cards of a reverted turn: dimmed, answer card tagged
   hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
@@ -824,7 +825,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         <ActionPillRow
           gap={actionGap ?? 50}
           compact={compact}
-          secondary={revert ? <RevertPill status={revert.status} onRevert={revert.onRevert} compact={compact} /> : undefined}
+          secondary={revert ? <RevertPill status={revert.status} sourceName={revert.sourceName} onRevert={revert.onRevert} compact={compact} /> : undefined}
           primary={
         <button
           type="button"
@@ -872,7 +873,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           />
         ) : tn.kind === "write_confirm" || tn.kind === "revert_confirm" ? (
           tn.kind === "write_confirm" && data.confirm?.write ? (
-            <WriteConfirmCard variant="canvas" write={data.confirm.write} settling={data.confirm.settling} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
+            <WriteConfirmCard variant="canvas" write={data.confirm.write} settling={data.confirm.settling} demoCopyOf={data.confirm.demoCopyOf} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
           ) : tn.kind === "revert_confirm" && data.confirm?.plan ? (
             <RevertConfirmCard
               variant="canvas"

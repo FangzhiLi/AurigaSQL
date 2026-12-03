@@ -46,6 +46,7 @@ export function HomeSidebar(props: {
   onSelectAutoDataSource?: () => void;
   onDeleteDataSource?: (source: DataSource) => void;
   onDisconnectDemoGroup?: (groupId: DemoGroupId) => void;
+  onResetSource?: (source: DataSource) => Promise<void>;
   onOpenLlmConfig?: () => void;
 }) {
   const openSettings = useOpenSettings();
@@ -363,6 +364,7 @@ export function HomeSidebar(props: {
                   onSelectAuto={() => props.onSelectAutoDataSource?.()}
                   onDeleteConnection={props.onDeleteDataSource}
                   onDisconnectDemoGroup={props.onDisconnectDemoGroup}
+                  onResetSource={props.onResetSource}
                   showFilter={filterOpen}
                   scrollToSelectedToken={scrollToken}
                 />

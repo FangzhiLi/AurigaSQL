@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Pencil } from "lucide-react";
 import type { WriteSummary } from "../../state/types";
 import { cn } from "../../lib/cn";
 import { BubblePop, usePopDismiss } from "./BubblePop";
@@ -9,13 +10,14 @@ import { diffTable, writeAction, writeDone, writeQuestion } from "./rowTable";
 
 export const DISCARDED_LINE = "You declined this change · nothing was changed";
 
-/** The settled card as one muted line. A reverted write still reads "Updated …" in chat: the
- *  round's grey frame and its "Reverted" tag say it was undone. */
+/** The settled card as one muted line. A reset write reads "Updated …" like an applied one. A
+ *  reverted write still reads "Updated …" in chat: the round's grey frame and its "Reverted" tag
+ *  say it was undone. */
 function collapsedLine(write: WriteSummary, variant: CardVariant): string {
   if (write.status === "discarded") {
     return write.reason === "conflict" ? "Not applied: data changed since preview" : DISCARDED_LINE;
   }
-  if (write.status === "applied" || variant === "chat") return writeDone(write.kind, write.rowCount, write.table);
+  if (write.status === "applied" || write.status === "reset" || variant === "chat") return writeDone(write.kind, write.rowCount, write.table);
   return "Reverted";
 }
 
@@ -34,11 +36,13 @@ export function WriteConfirmCard({
   write,
   onAnswer,
   settling = false,
+  demoCopyOf,
 }: {
   variant: CardVariant;
   write: WriteSummary;
   onAnswer: (decision: "apply" | "discard") => void | Promise<void>;
   settling?: boolean; // the agent is still finishing this write's turn
+  demoCopyOf?: string; // display name of the demo source: the change goes to the user's copy of it
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +79,17 @@ export function WriteConfirmCard({
         title={writeQuestion(write.kind, write.rowCount, write.table)}
       >
         <RowDiffTable table={diffTable(write.kind, write.rows, write.pk)} />
+        {demoCopyOf && (
+          <div className="mt-3 flex items-center gap-1.5 text-[12px] text-accent">
+            <Pencil className="h-3 w-3 shrink-0" />
+            <span
+              className="min-w-0 truncate"
+              title={`This only changes your copy of ${demoCopyOf}. Reset it anytime from the Data Source panel.`}
+            >
+              This only changes your copy of <b>{demoCopyOf}</b>. Reset it anytime from the Data Source panel.
+            </span>
+          </div>
+        )}
         <CardError message={error} />
         <CardButtons
           disabled={busy}

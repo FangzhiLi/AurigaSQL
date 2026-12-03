@@ -17,7 +17,7 @@ export type DataSourceGroup = {
 
 export function dataSourceGroupLabel(groupId: string): string {
   if (groupId === "user_connection") return "My Connections";
-  if (groupId === "test_write") return "Test data (writable)";
+  if (groupId === "test_write") return "Test data";
   if (groupId === "bird") return "BIRD";
   if (groupId === "bird_interact_a") return "BIRD-Interact (SQLite Edition)";
   return groupId;

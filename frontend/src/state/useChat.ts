@@ -41,8 +41,15 @@ function httpStatus(error: unknown): number | undefined {
 }
 
 /** `getConversation` lets actions that need the conversation's source and writes read the current state. */
-export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: string) => Conversation | undefined) {
+export function useChat(
+  dispatch: Dispatch<Action>,
+  getConversation?: (id: string) => Conversation | undefined,
+  /** Called after a write is applied or a revert lands, so source change counts can refresh. */
+  onSourcesChanged?: () => void,
+) {
   const streams = useRef(new Map<string, TaskStream>());
+  const sourcesChangedRef = useRef(onSourcesChanged);
+  sourcesChangedRef.current = onSourcesChanged;
 
   const unsubscribe = useCallback(
     (taskId: string) => {
@@ -289,6 +296,7 @@ export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: strin
       dispatch({ type: "WRITE_ANSWERED", id: taskId, writeId, status: decision === "apply" ? "applied" : "discarded" });
       try {
         await bff.confirmWrite(taskId, writeId, decision);
+        if (decision === "apply") sourcesChangedRef.current?.();
       } catch (error) {
         const status = httpStatus(error);
         const message = error instanceof Error ? error.message : String(error);
@@ -347,6 +355,7 @@ export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: strin
           const writeIds = result.writeIds.length ? result.writeIds : planIds;
           const outcome = conv ? revertOutcome(conv, plan, revertId, writeIds, result.restoredRows) : undefined;
           dispatch({ type: "REVERT_SETTLED", id: taskId, sourceId, writeIds, reverted: true, outcome });
+          sourcesChangedRef.current?.();
         }
       } catch (error) {
         const status = httpStatus(error);
@@ -368,7 +377,8 @@ export function useChat(dispatch: Dispatch<Action>, getConversation?: (id: strin
   const syncWrites = useCallback(
     async (taskId: string) => {
       const source = getConversation?.(taskId)?.source;
-      if (!source || source.source_type !== "test_write") return;
+      // Demo sources are writable too; the backend answers [] when a source is not writable.
+      if (!source || (source.source_type !== "test_write" && source.source_type !== "demo")) return;
       try {
         const { writes } = await bff.listWrites(taskId, source.id);
         dispatch({ type: "WRITES_SYNCED", id: taskId, writes });

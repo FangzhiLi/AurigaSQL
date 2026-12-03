@@ -432,6 +432,12 @@ export function reducer(state: AppState, action: Action): AppState {
             : c),
       };
     }
+    case "SOURCE_RESET":
+      return {
+        ...state,
+        conversations: state.conversations.map((c) =>
+          c.source?.id === action.sourceId ? { ...c, writes: markWritesRanked(c.writes, action.writeIds, "reset") } : c),
+      };
     case "SYNC_AGENT_EVENTS":
       return patch(state, action.id, (c) => {
         if (action.events.length <= c.rawEvents.length) return c;

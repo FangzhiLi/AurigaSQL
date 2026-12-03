@@ -5,6 +5,7 @@ from api import handlers
 router = APIRouter()
 router.add_api_route("/data-sources", handlers.data_sources, methods=["GET"])
 router.add_api_route("/data-sources/demo", handlers.demo_data_sources, methods=["GET"])
+router.add_api_route("/data-sources/{source_id}/reset", handlers.reset_data_source, methods=["POST"])
 router.add_api_route("/data-sources/resolve", handlers.resolve_data_source_for_query, methods=["POST"])
 router.add_api_route("/demo-connections", handlers.demo_connections, methods=["GET"])
 router.add_api_route("/demo-connections", handlers.save_demo_connection, methods=["POST"])

@@ -25,6 +25,8 @@ from data.models import DataSource
 from data.registry import list_data_sources, list_demo_data_sources, resolve_data_source
 from data.sources_test_write import is_writable
 from data.writes.registry import service_for
+from data.writes.demo import demo_write_state, open_demo_copy, reset_demo_source
+from data.demo_copies import is_demo_writable
 from data.writes.guard import WriteRejected
 from data.writes.service import WriteConflict
 from data.engines.session import cleanup_data_session, create_data_session
@@ -1158,15 +1160,24 @@ async def setup_local_model():
     }
 
 
+def _public_with_write_state(source: DataSource) -> dict:
+    try:
+        write_state = demo_write_state(source)
+    except Exception as exc:  # one broken source must not take the whole catalog down
+        logger.warning("Write state unavailable for %s: %s", source.id, exc)
+        write_state = None
+    return {**source.to_public_dict(), "write_state": write_state}
+
+
 async def data_sources():
     """Product-facing demo and user connection data source catalog for the chat UI."""
-    sources = [source.to_public_dict() for source in list_data_sources()]
+    sources = [_public_with_write_state(source) for source in list_data_sources()]
     return {"sources": sources}
 
 
 async def demo_data_sources():
     """Full demo source catalog, independent of one-click connection state."""
-    sources = [source.to_public_dict() for source in list_demo_data_sources(include_not_ready=False)]
+    sources = [_public_with_write_state(source) for source in list_demo_data_sources(include_not_ready=False)]
     return {"sources": sources}
 
 
@@ -1589,9 +1600,29 @@ def _writable_source(source_id: str) -> DataSource:
     return source
 
 
+async def reset_data_source(source_id: str):
+    """Restore a demo database to its original data; refused while a chat on it is busy."""
+    try:
+        source = resolve_data_source(source_id)
+    except KeyError:
+        raise HTTPException(404, f"Unknown data source: {source_id}") from None
+    if source.source_type == "test_write":
+        raise HTTPException(409, f"Reset is only available for demo databases: {source_id}")
+    if not is_demo_writable(source):
+        raise HTTPException(409, f"Data source is read-only: {source_id}")
+    if AGENT_RUNTIME.source_busy(source.id):
+        if AGENT_RUNTIME.source_stopping(source.id):
+            raise HTTPException(409, "The stopped chat is still finishing; try again in a few seconds.")
+        raise HTTPException(409, f"Finish or stop the chat using {source.display_name} first.")
+    ids = await asyncio.to_thread(reset_demo_source, source)
+    return {"source_id": source.id, "reset_write_ids": ids}
+
+
 async def revert_writes(req: RevertRequest):
     """Plan reverting these writes (changes no data); works without a live session."""
     source = _writable_source(req.source_id)
+    if is_demo_writable(source):
+        await asyncio.to_thread(open_demo_copy, source)  # recovers a vanished copy and marks its writes reset
     service = service_for(source)
     try:
         plan = await asyncio.to_thread(service.plan_revert, req.write_ids)
@@ -1606,6 +1637,8 @@ async def revert_writes(req: RevertRequest):
 
 async def confirm_revert(req: ConfirmRevertRequest):
     source = _writable_source(req.source_id)
+    if is_demo_writable(source):
+        await asyncio.to_thread(open_demo_copy, source)
     try:
         return await AGENT_RUNTIME.confirm_revert(source, req.revert_id, req.decision)
     except KeyError:

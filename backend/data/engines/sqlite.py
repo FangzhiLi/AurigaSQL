@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from dbagent.agents.dbtools import DBType
+from data import demo_copies
 from data.models import DataSource
 from data.sources_test_write import WRITABLE_PROMPT_RULES, is_writable
 from shared.config import LOGS_DIR
@@ -37,6 +38,19 @@ def _load_knowledge(source: DataSource) -> tuple[list[dict] | None, dict[str, st
     return kb_entries, column_meanings
 
 
+def _copy_for_session(source: DataSource, target: Path) -> None:
+    """Per-session copy; a demo source's temporary chat sees the user's copy when one exists."""
+    if demo_copies.is_demo_writable(source):
+        from data.writes.service import source_lock  # local: data.writes.* import the engines
+
+        with source_lock(source.id):  # a concurrent apply cannot tear the copy
+            users_copy = demo_copies.copy_path(source)
+            if users_copy.exists() and users_copy.stat().st_size > 0:
+                shutil.copy2(users_copy, target)
+                return
+    shutil.copy2(source.db_path, target)
+
+
 def create_session(
     source: DataSource, task_id: str, *, workspace_dir: Path | None = None, temporary: bool = False
 ) -> DataSourceSession:
@@ -46,10 +60,15 @@ def create_session(
     workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     kb_entries, column_meanings = _load_knowledge(source)
-    # Test-write sources are opened in place so writes persist; temporary sessions
+    # Demo sources use their shared per-user copy and test-write sources are opened in place, so writes persist; temporary sessions
     # (always given a workspace_dir) and every other source work on a copy.
     if is_writable(source) and not temporary:
-        db_path = Path(source.db_path)
+        if demo_copies.is_demo_writable(source):
+            from data.writes.demo import open_demo_copy  # local: data.writes.* import the engines
+
+            db_path = open_demo_copy(source).path
+        else:
+            db_path = Path(source.db_path)
         cleanup_paths: list[Path] = []
         prefix = (
             f"SQLite database: {source.display_name}\n"
@@ -58,7 +77,7 @@ def create_session(
         )
     else:
         db_path = workspace_dir / source.db_path.name
-        shutil.copy2(source.db_path, db_path)
+        _copy_for_session(source, db_path)
         cleanup_paths = [db_path]
         prefix = (
             f"SQLite database: {source.display_name}\n"

@@ -19,7 +19,7 @@ import type { Conversation } from "./state/types";
 import type { BranchTarget } from "./components/canvas/CanvasComposer";
 import type { CanvasToneId } from "./lib/canvasTones";
 import { SidebarWidthContext } from "./state/sidebarWidthContext";
-import { confirmAndDeleteConnection, disconnectDemoGroupMessage } from "./lib/dataSourceActions";
+import { confirmAndDeleteConnection, disconnectDemoGroupMessage, resetSourceFlow } from "./lib/dataSourceActions";
 
 const CANVAS_TRANSITION_MS = 520;
 const AUTO_MATCH_MANUAL_SELECT_HINT =
@@ -65,7 +65,8 @@ export default function App() {
   const stateRef = useRef(state);
   stateRef.current = state;
   const getConversation = useCallback((id: string) => stateRef.current.conversations.find((c) => c.id === id), []);
-  const chat = useChat(dispatch, getConversation);
+  // An applied write or a revert changes a demo source's change count: reload the sources everywhere.
+  const chat = useChat(dispatch, getConversation, () => setDataConnectionVersion((version) => version + 1));
   const startingChats = useRef(new Map<string, ChatStartup>());
   const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
   const [temporarySession, setTemporarySession] = useState<TemporarySession | null>(null);
@@ -151,7 +152,9 @@ export default function App() {
 
   const activeConversation = state.conversations.find((c) => c.id === state.activeId) ?? null;
   // Opening (or reloading into) a conversation on a writable source rebuilds its write cards.
-  const activeWritableId = activeConversation?.source?.source_type === "test_write" ? activeConversation.id : null;
+  const activeSourceType = activeConversation?.source?.source_type;
+  const activeWritableId =
+    activeConversation && (activeSourceType === "test_write" || activeSourceType === "demo") ? activeConversation.id : null;
   useEffect(() => {
     if (activeWritableId) void chat.syncWrites(activeWritableId);
   }, [activeWritableId, chat.syncWrites]);
@@ -405,6 +408,18 @@ export default function App() {
     setDataConnectionVersion((version) => version + 1);
   }
 
+  /** Put a demo source back to its original data. Rethrows so the sidebar keeps its confirm open. */
+  async function resetDataSource(source: DataSource) {
+    await resetSourceFlow(source, {
+      reset: (id) => bff.resetDataSource(id),
+      onReset: (writeIds) => dispatch({ type: "SOURCE_RESET", sourceId: source.id, writeIds }),
+      // The version bump re-fetches the sources (and HomePage relies on it); it cannot be skipped by a failed fetch.
+      refresh: async () => setDataConnectionVersion((version) => version + 1),
+      success: (message) => toast.success(message),
+      error: (message) => toast.error(message),
+    });
+  }
+
   /** Pre-select a source (null = Auto) for the next new chat on the home page. */
   function preselectSourceForNewChat(source: DataSource | null) {
     setWorkspaceSource(source);
@@ -425,10 +440,8 @@ export default function App() {
     await confirmAndDeleteConnection(source, inUse, {
       confirm: (message) => window.confirm(message),
       remove: (connectionId) => bff.deleteDatabaseConnection(connectionId),
-      refresh: async () => {
-        await refreshWorkspaceSources();
-        setDataConnectionVersion((version) => version + 1);
-      },
+      // The version bump re-fetches the sources (and HomePage relies on it); it cannot be skipped by a failed fetch.
+      refresh: async () => setDataConnectionVersion((version) => version + 1),
     });
   }
 
@@ -477,6 +490,7 @@ export default function App() {
         onStartChatWithSource={startNewChatWithSource}
         onDeleteDataSource={(source) => void deleteDataSourceFromChat(source)}
         onDisconnectDemoGroup={(groupId) => void disconnectDemoGroupFromChat(groupId)}
+        onResetSource={resetDataSource}
       />
     );
   } else if (state.view === "workspace_setup") {
@@ -603,6 +617,7 @@ export default function App() {
         selectedSourceToken={dataSelectionToken}
         onOpenCanvas={openWorkspace}
         onDisconnectDemoGroup={handleDisconnectWorkspaceDataGroup}
+        onResetSource={resetDataSource}
         onDeleteConnection={deleteDataSource}
         onOpenConnections={() => openSettings("connections")}
         onOpenLlmConfig={() => openSettings("models")}

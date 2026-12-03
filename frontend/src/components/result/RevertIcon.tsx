@@ -8,16 +8,18 @@ export function RevertIcon({
   status,
   onRevert,
   error,
+  sourceName,
 }: {
   status: RevertButtonState["status"];
   onRevert: () => void;
   error?: string | null;
+  sourceName?: string;
 }) {
   const enabled = status === "available";
   return (
     <>
       {error && <span role="alert" className="self-center text-[12px] text-red-600">{error}</span>}
-      <IconHint label={revertTooltip(status)}>
+      <IconHint label={revertTooltip(status, sourceName)}>
         <button
           type="button"
           onClick={enabled ? onRevert : undefined}

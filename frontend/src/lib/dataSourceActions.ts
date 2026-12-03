@@ -42,3 +42,31 @@ export async function confirmAndDeleteConnection(
   await deps.refresh();
   return true;
 }
+
+/** Reset a demo source to its original data. Only a failed reset reports an error and rejects;
+ *  once the reset has landed, a failing refresh is silent (the next refresh catches up). */
+export async function resetSourceFlow(
+  source: DataSource,
+  deps: {
+    reset: (sourceId: string) => Promise<{ reset_write_ids: string[] }>;
+    onReset: (writeIds: string[]) => void;
+    refresh: () => Promise<unknown>;
+    success: (message: string) => void;
+    error: (message: string) => void;
+  },
+): Promise<void> {
+  let writeIds: string[];
+  try {
+    writeIds = (await deps.reset(source.id)).reset_write_ids;
+  } catch (error) {
+    deps.error(error instanceof Error ? error.message : String(error));
+    throw error;
+  }
+  deps.onReset(writeIds);
+  deps.success(`${source.display_name} is back to the original`);
+  try {
+    await deps.refresh();
+  } catch {
+    // The reset is done; a stale list heals on the next refresh.
+  }
+}

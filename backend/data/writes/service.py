@@ -268,6 +268,8 @@ class WriteService:
 
     def _applied(self, write_id: str) -> WriteRecord:
         rec = self.log.get(write_id)
+        if rec.status == "reset":
+            raise ValueError(f"Write {write_id} cannot be reverted: the database was reset to the original.")
         if rec.status != "applied":
             raise ValueError(f"Write {write_id} is {rec.status}, not applied.")
         return rec

@@ -301,4 +301,35 @@ describe("bff api contract", () => {
       status: "reverted", writeIds: ["w2", "w1"], restoredRows: 3,
     });
   });
+
+  const sourceRow = { id: "bird:fin", source_group: "bird", engine: "sqlite", display_name: "Financial", ready: true };
+
+  it("parses write_state on data sources and tolerates it missing or malformed", async () => {
+    stubBff({ sources: [
+      { ...sourceRow, write_state: { writable: true, changes: 2, demo_updated: false } },
+      sourceRow,
+      { ...sourceRow, write_state: { writable: "yes" } },
+      { ...sourceRow, write_state: null },
+    ] });
+    const { bff } = await import("./bff");
+    const { sources } = await bff.dataSources();
+    expect(sources[0].write_state).toEqual({ writable: true, changes: 2, demo_updated: false });
+    expect(sources.slice(1).map((x) => x.write_state)).toEqual([null, null, null]);
+  });
+
+  it("resetDataSource posts to the reset route", async () => {
+    const fetchMock = stubBff({ source_id: "bird:fin", reset_write_ids: ["w1", "w2"] });
+    const { bff } = await import("./bff");
+    await expect(bff.resetDataSource("bird:fin")).resolves.toEqual({ source_id: "bird:fin", reset_write_ids: ["w1", "w2"] });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://bff.test/data-sources/bird%3Afin/reset");
+    expect(init.method).toBe("POST");
+  });
+
+  it("accepts the reset write status", async () => {
+    stubBff({ writes: [{ write_id: "w1", turn: 1, table: "t", kind: "update", row_count: 1, rows: [], status: "reset" }] });
+    const { bff } = await import("./bff");
+    const res = await bff.listWrites("t1", "bird:fin");
+    expect(res.writes[0].status).toBe("reset");
+  });
 });
