@@ -80,8 +80,12 @@ export type CardData = {
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
   branchOrigin?: { label: string };
-  expandAllToken?: number;
-  expandAllOpen?: boolean;
+  /** Controlled fold state; the canvas keeps it so it survives remounts. */
+  expanded?: boolean;
+  onExpandedChange?: (open: boolean) => void;
+  /** For tool groups: which tool row shows its details. */
+  expandedToolId?: string | null;
+  onExpandedToolChange?: (toolId: string | null) => void;
   compact?: boolean;
   canvasTone?: CanvasToneId;
 };
@@ -395,6 +399,12 @@ function toolGroupIcon(toolName?: string | null): LucideIcon {
 
 /** Source handle id for one tool row inside a tool-group card. Follow-ups
  *  from a sub-tool draw their edge from this handle. */
+/** Follow-ups leave a card from its right side and enter the next thread from the left. */
+export const FOLLOW_UP_SOURCE_HANDLE = "follow-up-out";
+export const FOLLOW_UP_TARGET_HANDLE = "follow-up-in";
+/** Both ends sit on the header row, so a follow-up level with its card gets a straight line. */
+export const FOLLOW_UP_HANDLE_TOP = 22;
+
 export function toolHandleId(toolId: string): string {
   return `tool:${toolId}`;
 }
@@ -409,6 +419,9 @@ function ToolGroupCard(props: {
   onToggle: () => void;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
   onFollowUpTool?: (tool: ThreadNode) => void;
+  /** Controlled: which tool row shows its details. */
+  expandedToolId?: string | null;
+  onExpandedToolChange?: (toolId: string | null) => void;
 }) {
   const itemHeight = 44;
   const itemGap = 8;
@@ -416,7 +429,10 @@ function ToolGroupCard(props: {
   const buttonHeight = 44;
   const buttonCenterY = buttonHeight / 2;
   const connectorWidth = 44;
-  const [expandedToolId, setExpandedToolId] = useState<string | null>(null);
+  const [localExpandedToolId, setLocalExpandedToolId] = useState<string | null>(null);
+  const expandedToolId = props.expandedToolId !== undefined ? props.expandedToolId : localExpandedToolId;
+  const setExpandedToolId = (toolId: string | null) =>
+    props.onExpandedToolChange ? props.onExpandedToolChange(toolId) : setLocalExpandedToolId(toolId);
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   const followUpToolId = props.selected && props.onFollowUpTool ? activeToolId : null;
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -436,12 +452,15 @@ function ToolGroupCard(props: {
     const listEl = listRef.current;
     const measure = () => {
       const listRect = listEl.getBoundingClientRect();
+      // Screen rects are scaled by the canvas zoom; the connector SVG is drawn in
+      // layout pixels. Undo the zoom so the lines reach every row at any zoom.
+      const scale = listEl.offsetHeight > 0 ? listRect.height / listEl.offsetHeight : 1;
       const centers: Record<string, number> = {};
       props.tools.forEach((tool) => {
         const itemEl = listEl.querySelector<HTMLElement>(`[data-tool-card-id="${CSS.escape(tool.id)}"]`);
         if (!itemEl) return;
         const itemRect = itemEl.getBoundingClientRect();
-        centers[tool.id] = itemRect.top - listRect.top + itemHeight / 2;
+        centers[tool.id] = Math.round((itemRect.top - listRect.top) / (scale || 1) + itemHeight / 2);
       });
       setConnectorLayout((current) => {
         const nextHeight = Math.max(itemHeight, listEl.offsetHeight);
@@ -533,9 +552,7 @@ function ToolGroupCard(props: {
                     onClick={(event) => {
                       event.stopPropagation();
                       setActiveToolId(tool.id);
-                      setExpandedToolId((current) =>
-                        hasInlineToolDetails(tool) ? (current === tool.id ? null : tool.id) : null,
-                      );
+                      setExpandedToolId(hasInlineToolDetails(tool) && expandedToolId !== tool.id ? tool.id : null);
                       props.onInspectTool?.(tool, false);
                     }}
                     onDoubleClick={(event) => {
@@ -590,7 +607,9 @@ function ToolGroupCard(props: {
 export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
   const { tn, pulse, footer, writeNote, hideResult, reverted, actionGap, onHeightChange, onCreateToolBranchDraft, onAnswer, onInspectTool, onCreateBranchDraft, revert, branchOrigin, compact } = data;
   const modelLabel = useSelectedModelLabel();
-  const [detailsOpen, setDetailsOpen] = useState(false); // fold level 1
+  const [localDetailsOpen, setLocalDetailsOpen] = useState(false); // fold level 1
+  const detailsOpen = data.expanded ?? localDetailsOpen;
+  const setDetailsOpen = (open: boolean) => (data.onExpandedChange ? data.onExpandedChange(open) : setLocalDetailsOpen(open));
   const [answerDraft, setAnswerDraft] = useState("");
   const [answerSubmitting, setAnswerSubmitting] = useState(false);
   const answerPendingRef = useRef(false);
@@ -622,8 +641,11 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         ? `${tn.body}:${"answer" in tn ? tn.answer ?? "" : ""}`
         : "";
   const groupTargetHandleStyle = tn.kind === "tool_group" ? { left: 160 } : undefined;
+  // Bottom handles are shifted down by half their height (5px) and lines leave
+  // from their lower edge; 39 puts the line's start 2.5px under the 44px button,
+  // like every other card, instead of leaving a gap below it.
   const groupSourceHandleStyle =
-    tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 44 } : undefined;
+    tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 39 } : undefined;
   const dimmed = !!reverted && (isAnswer || tn.kind === "write_confirm");
   // A confirm card that asks draws its own frame, so its Don't apply pop takes the whole card.
   const cardClassName =
@@ -642,11 +664,6 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           dimmed && !selected && (isAnswer ? "!border-faint" : "!border-line"),
           dimmed && isAnswer && "reverted-stripes border-dashed",
         );
-
-  useEffect(() => {
-    if (!foldable || !data.expandAllToken || data.expandAllOpen === undefined) return;
-    setDetailsOpen(data.expandAllOpen);
-  }, [data.expandAllOpen, data.expandAllToken, foldable]);
 
   useEffect(() => {
     if (tn.kind !== "working") {
@@ -788,6 +805,20 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         style={groupSourceHandleStyle}
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
+      <Handle
+        type="target"
+        id={FOLLOW_UP_TARGET_HANDLE}
+        position={Position.Left}
+        style={{ top: FOLLOW_UP_HANDLE_TOP }}
+        className="!h-1 !w-1 !border-0 !bg-transparent"
+      />
+      <Handle
+        type="source"
+        id={FOLLOW_UP_SOURCE_HANDLE}
+        position={Position.Right}
+        style={tn.kind === "tool_group" ? { top: FOLLOW_UP_HANDLE_TOP, left: 320, right: "auto" } : { top: FOLLOW_UP_HANDLE_TOP }}
+        className="!h-1 !w-1 !border-0 !bg-transparent"
+      />
 
       {selected && branchable && onCreateBranchDraft && (
         <ActionPillRow
@@ -836,6 +867,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             onToggle={() => setDetailsOpen(!detailsOpen)}
             onInspectTool={onInspectTool}
             onFollowUpTool={onCreateToolBranchDraft}
+            expandedToolId={data.expandedToolId}
+            onExpandedToolChange={data.onExpandedToolChange}
           />
         ) : tn.kind === "write_confirm" || tn.kind === "revert_confirm" ? (
           tn.kind === "write_confirm" && data.confirm?.write ? (

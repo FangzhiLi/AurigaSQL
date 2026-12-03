@@ -274,7 +274,7 @@ export function baseForMode(mode: OllamaMode, savedApiBase: string | undefined):
   return savedApiBase?.trim() && modeForBase(savedApiBase) === "local" ? savedApiBase : DEFAULT_OLLAMA_BASE;
 }
 
-/** The API key field's placeholder. "Enter the key again" only when a saved key exists for another address. */
+/** The API key field's placeholder. "Enter API key" only when a saved key exists for another address. */
 export function ollamaKeyPlaceholder(args: {
   mode: OllamaMode;
   editing: boolean;
@@ -287,9 +287,9 @@ export function ollamaKeyPlaceholder(args: {
   const sameAddress = keyElsewhere && savedKeyReusable(args.savedApiBase!, current);
   if (args.mode === "cloud") {
     if (sameAddress) return "Saved — leave blank to keep it";
-    return keyElsewhere ? "Enter the key again for this address" : "Paste your Ollama API key";
+    return keyElsewhere ? "Enter API key" : "Paste your Ollama API key";
   }
-  return keyElsewhere && !sameAddress ? "Enter the key again for this address" : "Only if your Ollama server needs one";
+  return keyElsewhere && !sameAddress ? "Enter API key" : "Only if your Ollama server needs one";
 }
 
 /**

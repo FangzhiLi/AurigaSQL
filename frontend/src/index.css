@@ -243,6 +243,13 @@ body {
   display: none;
 }
 
+/* The card a hovered follow-up continues from (or continues into). */
+.react-flow__node.canvas-follow-up-link {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 20px;
+}
+
 .canvas-dot-background {
   background-color: var(--canvas);
   background-image: radial-gradient(circle, var(--dot) 1px, transparent 1px);
