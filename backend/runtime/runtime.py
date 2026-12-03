@@ -156,6 +156,9 @@ class SessionState:
     pending_write_id: Optional[str] = None
     pending_revert_id: Optional[str] = None
     pending_notes: list[dict[str, Any]] = field(default_factory=list)  # added to trajectory after the running turn
+    # Set when the user declines a write or revert: the turn ends with this text after the tool call,
+    # without asking the model again.
+    closing_text: Optional[str] = None
 
 
 class DbAgentRuntime:
@@ -215,6 +218,7 @@ class DbAgentRuntime:
         state.cancelled = False
         state.done = False
         state.error = None
+        state.closing_text = None
         state.running = True
         state.turn += 1
         user_evt = {"type": "user_message", "text": message}
@@ -447,6 +451,7 @@ class DbAgentRuntime:
                 ask_callback=ask_callback,
                 on_trajectory_item=on_trajectory_item,
                 on_progress=on_progress,
+                stop_after_tools=lambda: state.closing_text,
                 **kwargs,
             )
 

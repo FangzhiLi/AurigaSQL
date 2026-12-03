@@ -66,6 +66,11 @@ def plan_payload(plan: RevertPlan, source_id: str) -> dict[str, Any]:
     }
 
 
+# What the turn ends with when the user declines; the agent is not asked to say it.
+WRITE_DECLINED_TEXT = "The change was not applied."
+REVERT_DECLINED_TEXT = "Nothing was reverted."
+
+
 def _not_applied(reason: str) -> str:
     return f"Not applied ({reason}). Do not retry unless the user asks."
 
@@ -171,6 +176,8 @@ class WriteBridge:
             logger.exception("write discard failed task_id=%s write_id=%s", state.task_id, rec.id)
         self._rt._publish_event(state, {"type": "write_discarded", "write_id": rec.id, "reason": reason})
         wait.outcome.set_result({"status": "discarded", "reason": reason, "write": write_summary(rec)})
+        if reason == "declined":
+            state.closing_text = WRITE_DECLINED_TEXT
         return _not_applied(reason)
 
     async def handle_revert(
@@ -223,6 +230,8 @@ class WriteBridge:
             decision = await self._await_decision(wait, req_path)
             if decision != "revert":
                 service.forget_plan(plan.id)
+                if decision == "cancel":
+                    state.closing_text = REVERT_DECLINED_TEXT
                 return f"Not reverted ({'declined' if decision == 'cancel' else decision})."
             # /confirm_revert runs the revert and always settles the outcome.
             outcome = await asyncio.shield(wait.outcome)

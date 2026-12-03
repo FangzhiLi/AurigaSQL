@@ -54,7 +54,10 @@ class SQLAgent:
         on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
         on_progress: Callable[[str, str | None], None] | None = None,
         enable_writes: bool = False,
+        stop_after_tools: Callable[[], str | None] | None = None,
     ) -> AgentRunOutput:
+        """``stop_after_tools`` is checked after each batch of tool calls. When it returns text,
+        the run ends there with that text as the closing assistant message, without another model call."""
         tool_handler_map = build_tool_handler_map()
         # Product interaction tools are optional: knowledge appears only when a
         # datasource ships metadata, while ask is available whenever the frontend
@@ -178,6 +181,28 @@ class SQLAgent:
 
             if not handled_any:
                 logger.warning("no_executable_tool_calls task_id=%s turn=%d finish_reason=tool_calls", task_id, turn)
+
+            closing = stop_after_tools() if stop_after_tools else None
+            if closing is not None:
+                closing_item = {"role": "assistant", "content": closing}
+                trajectory.append(closing_item)
+                if on_trajectory_item:
+                    on_trajectory_item(closing_item)
+                if trajectory_path:
+                    Path(trajectory_path).write_text(
+                        json.dumps(trajectory, indent=2, ensure_ascii=False),
+                        encoding="utf-8",
+                    )
+                logger.info("agent_stopped_after_tools task_id=%s turns=%d", task_id, turn)
+                return AgentRunOutput(
+                    final_text=closing,
+                    final_sql="",
+                    trajectory=trajectory,
+                    llm_responses_path=llm_responses_path,
+                    trajectory_path=trajectory_path,
+                    usage=total_usage,
+                    llm_call_count=turn,
+                )
 
         if trajectory_path:
             Path(trajectory_path).write_text(

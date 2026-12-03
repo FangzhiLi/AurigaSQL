@@ -189,7 +189,8 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_discard_leaves_data_unchanged(self):
         await self.add_session("a")
-        with patch("runtime.runtime.RegistryLiteLLMConnector", scripted(tool_call("write_data", {"sql": BUMP_SQL}), final())):
+        # Only one model reply is scripted: Don't apply ends the turn without asking the model again.
+        with patch("runtime.runtime.RegistryLiteLLMConnector", scripted(tool_call("write_data", {"sql": BUMP_SQL}))):
             turn = self.start_turn("a")
             await self.wait_for_event("a", "write_confirmation_request")
             response = await self.confirm("W1", "discard")
@@ -203,6 +204,29 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
             self.tool_messages(result, "write_data"), ["Not applied (declined). Do not retry unless the user asks."]
         )
         self.assertEqual([(w["write_id"], w["status"]) for w in await self.list_writes()], [("W1", "discarded")])
+
+    async def test_discard_ends_the_turn_and_the_chat_continues(self):
+        await self.add_session("a")
+        connector = scripted(tool_call("write_data", {"sql": BUMP_SQL}), final("```sql\nSELECT COUNT(*) AS n FROM orders\n```"))
+        with patch("runtime.runtime.RegistryLiteLLMConnector", connector):
+            turn = self.start_turn("a")
+            await self.wait_for_event("a", "write_confirmation_request")
+            await self.confirm("W1", "discard")
+            result = await asyncio.wait_for(turn, 5)
+            self.assertEqual(len(connector.tool_names), 1)
+            self.assertIsNone(result["state"]["error"])
+            self.assertTrue(result["state"]["task_done"])
+            self.assertEqual(self.events("a", "final_answer")[-1]["text"], "The change was not applied.")
+            self.assertEqual(self.events("a", "done")[-1], {"type": "done"})
+            self.assertEqual(
+                self.runtime._sessions["a"].trajectory[-1], {"role": "assistant", "content": "The change was not applied."}
+            )
+            # The same chat takes the next question, and the model sees the declined write in its history.
+            follow_up = await asyncio.wait_for(self.start_turn("a", "how many orders are there?"), 5)
+        self.assertIsNone(follow_up["state"]["error"])
+        self.assertIn("2", follow_up["state"]["_freechat_result"])
+        self.assertEqual(len(connector.tool_names), 2)
+        self.assertEqual(self.row(1), ("pending", 1))
 
     async def test_unanswered_write_times_out_and_is_discarded(self):
         await self.add_session("a")
@@ -413,6 +437,38 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
             self.runtime._sessions["a"].trajectory[-1]["content"],
             "[system] Write W1 was reverted by the user; the rows are back to their previous values.",
         )
+
+    async def test_cancelling_an_agent_revert_ends_the_turn(self):
+        await self.add_session("a")
+        connector = scripted(
+            tool_call("write_data", {"sql": BUMP_SQL}), final(),
+            tool_call("revert_data", {"write_id": "W1"}),
+        )
+        with patch("runtime.runtime.RegistryLiteLLMConnector", connector):
+            await self.applied_turn()
+            turn = self.start_turn("a", "undo that")
+            await self.wait_for_event("a", "revert_confirmation_request")
+            response = await self.client.post(
+                "/confirm_revert", json={"source_id": SOURCE_ID, "revert_id": "R1", "decision": "cancel"}
+            )
+            self.assertEqual(response.status_code, 200)
+            result = await asyncio.wait_for(turn, 5)
+        self.assertIsNone(result["state"]["error"])
+        self.assertEqual(self.row(1), ("shipped", 2))
+        self.assertEqual(self.tool_messages(result, "revert_data"), ["Not reverted (declined)."])
+        self.assertEqual(self.events("a", "final_answer")[-1]["text"], "Nothing was reverted.")
+
+    async def test_a_timed_out_write_still_lets_the_model_answer(self):
+        await self.add_session("a")
+        connector = scripted(tool_call("write_data", {"sql": BUMP_SQL}), final("No change was made."))
+        with (
+            patch.object(writes_bridge, "CONFIRM_TIMEOUT_SECS", 0.2),
+            patch("runtime.runtime.RegistryLiteLLMConnector", connector),
+        ):
+            result = await asyncio.wait_for(self.start_turn("a"), 5)
+        self.assertEqual(len(connector.tool_names), 2)
+        self.assertEqual(self.events("a", "final_answer")[-1]["text"], "No change was made.")
+        self.assertIsNone(result["state"]["error"])
 
     async def test_non_writable_session_is_not_offered_write_data(self):
         await self.add_session("a", writable=False)
