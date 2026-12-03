@@ -58,6 +58,8 @@ _FENCED_SQL_RE = re.compile(
 )
 _SQL_START_RE = re.compile(r"\b(?:SELECT|WITH|EXPLAIN)\b", re.IGNORECASE)
 TEMPORARY_CHAT_IDLE_SECONDS = 24 * 60 * 60
+# Closes a run the user stopped, after its current tool calls, so it stops calling the model.
+STOPPED_TEXT = "The user stopped this turn."
 
 
 def extract_executable_sql(*candidates: str) -> str:
@@ -451,7 +453,7 @@ class DbAgentRuntime:
                 ask_callback=ask_callback,
                 on_trajectory_item=on_trajectory_item,
                 on_progress=on_progress,
-                stop_after_tools=lambda: state.closing_text,
+                stop_after_tools=lambda: STOPPED_TEXT if state.cancelled else state.closing_text,
                 **kwargs,
             )
 

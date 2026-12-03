@@ -241,6 +241,23 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([(w["write_id"], w["status"]) for w in await self.list_writes()], [("W1", "discarded")])
 
+    async def test_stop_ends_the_agent_run_after_the_current_tool(self):
+        # Stop used to only hide events while the agent kept calling the model in the background,
+        # so the session counted as running (and blocked a demo reset) for minutes.
+        await self.add_session("a")
+        later = [tool_call("run_sqlite_readonly", {"sql": "SELECT 1"}, "call-2"), final()]
+        connector = scripted(tool_call("write_data", {"sql": BUMP_SQL}), *later)
+        with patch("runtime.runtime.RegistryLiteLLMConnector", connector):
+            turn = self.start_turn("a")
+            await self.wait_for_event("a", "write_confirmation_request")
+            self.runtime.request_cancel("a")
+            result = await asyncio.wait_for(turn, 5)
+        self.assertEqual(len(connector.tool_names), 1)
+        self.assertEqual(connector.remaining, later)
+        self.assertFalse(self.runtime._sessions["a"].running)
+        self.assertTrue(result["state"]["_cancelled"])
+        self.assertEqual(self.runtime._sessions["a"].trajectory[-1], {"role": "assistant", "content": "The user stopped this turn."})
+
     async def test_discard_ends_the_turn_and_the_chat_continues(self):
         await self.add_session("a")
         connector = scripted(tool_call("write_data", {"sql": BUMP_SQL}), final("```sql\nSELECT COUNT(*) AS n FROM orders\n```"))
