@@ -177,6 +177,21 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("shipped", result["state"]["_freechat_result"])
         self.assertIsNone(result["state"]["pending_write_id"])
 
+    async def test_applied_delete_ends_the_turn_without_a_final_select(self):
+        await self.add_session("a")
+        # The deleted rows are gone, so a SELECT for them would be empty: the turn ends after the apply.
+        connector = scripted(tool_call("write_data", {"sql": "DELETE FROM orders WHERE id = 2"}))
+        with patch("runtime.runtime.RegistryLiteLLMConnector", connector):
+            turn = self.start_turn("a")
+            await self.wait_for_event("a", "write_confirmation_request")
+            self.assertEqual((await self.confirm("W1")).json()["status"], "applied")
+            result = await asyncio.wait_for(turn, 5)
+        self.assertEqual(len(connector.tool_names), 1)
+        self.assertIsNone(self.row(2))
+        self.assertIsNone(result["state"]["error"])
+        self.assertEqual(self.tool_messages(result, "write_data"), ["Applied delete on orders: 1 row(s) deleted (write W1)."])
+        self.assertEqual(self.events("a", "final_answer")[-1]["text"], "Deleted 1 row from orders.")
+
     async def test_rejected_write_publishes_write_rejected_with_turn(self):
         await self.add_session("a")
         steps = (tool_call("write_data", {"sql": "DROP TABLE orders"}), final())

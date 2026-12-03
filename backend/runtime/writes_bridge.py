@@ -165,8 +165,14 @@ class WriteBridge:
                 "kind": applied.kind, "row_count": len(applied.changes),
             })
             wait.outcome.set_result({"status": "applied", "write": write_summary(applied)})
+            n = len(applied.changes)
+            if applied.kind == "delete":
+                # The rows are gone, so there is nothing to SELECT: the turn ends here and the
+                # client shows the deleted rows from the write itself.
+                state.closing_text = f"Deleted {n} {'row' if n == 1 else 'rows'} from {applied.table}."
+                return f"Applied delete on {applied.table}: {n} row(s) deleted (write {applied.id})."
             return (
-                f"Applied {applied.kind} on {applied.table}: {len(applied.changes)} row(s) changed "
+                f"Applied {applied.kind} on {applied.table}: {n} row(s) changed "
                 f"(write {applied.id}). Now answer with one SELECT that shows the changed rows by primary key."
             )
         reason = "declined" if decision == "discard" else decision
