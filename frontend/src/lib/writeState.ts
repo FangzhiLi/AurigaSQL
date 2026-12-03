@@ -63,3 +63,68 @@ export function revertTooltip(status: RevertButtonState["status"]): string {
 export function isTurnReverted(conv: Conversation, turn: number): boolean {
   return revertStateForTurn(conv, turn).status === "reverted";
 }
+
+/** True when every write the agent asked for in this turn was turned down (Don't apply, a timeout
+ *  or Stop), not a conflict, after which the agent may ask again. The agent still finishes the
+ *  turn in the background, but the round shows nothing more than its "You declined this change" line. */
+export function declinedTurn(conv: Conversation, turn: number): boolean {
+  const writes = Object.values(conv.writes ?? {}).filter((w) => w.turn === turn);
+  return writes.length > 0 && writes.every((w) => w.status === "discarded" && w.reason !== "conflict");
+}
+
+/** True once the user cancelled the revert the agent asked for in the latest turn: the server ends
+ *  that turn right away, so no progress shows meanwhile. A confirmed or failed revert does not count. */
+export function revertDeclined(conv: Conversation): boolean {
+  if (conv.pendingRevert) return false;
+  for (let i = conv.rawEvents.length - 1; i >= 0; i--) {
+    const type = conv.rawEvents[i].type;
+    if (type === "revert_confirmation_request") return true;
+    if (type === "user_message" || type === "write_reverted" || type === "revert_blocked") return false;
+  }
+  return false;
+}
+
+/** True when the running turn shows no progress: a card waits for the user, or the user just
+ *  declined the turn's write or the agent's revert. */
+export function quietTurn(conv: Conversation, turn: number): boolean {
+  return awaitingConfirmation(conv) || declinedTurn(conv, turn) || revertDeclined(conv);
+}
+
+/** True while a write or a revert waits for the user's answer: the agent is paused, so the
+ *  progress card gives way to the confirm card. */
+export function awaitingConfirmation(conv: Conversation): boolean {
+  if (Object.values(conv.writes ?? {}).some((w) => w.status === "pending")) return true;
+  return isLivePlan(conv.pendingRevert) && !conv.pendingRevert.answering;
+}
+
+export type RoundChange = { state: "changed" | "reverted"; rows: number; tables: string[]; kinds: WriteSummary["kind"][] };
+
+/** What a round did to the data, for the chip at its top: null for a round that changed nothing. */
+export function roundChange(conv: Conversation, turn: number): RoundChange | null {
+  const settled = Object.values(conv.writes ?? {}).filter(
+    (w) => w.turn === turn && (w.status === "applied" || w.status === "reverted"),
+  );
+  if (settled.length === 0) return null;
+  const applied = settled.filter((w) => w.status === "applied");
+  const shown = applied.length > 0 ? applied : settled;
+  const tables = [...new Set(shown.map((w) => w.table))];
+  const kinds = [...new Set(shown.map((w) => w.kind))];
+  return { state: applied.length > 0 ? "changed" : "reverted", rows: shown.reduce((n, w) => n + w.rowCount, 0), tables, kinds };
+}
+
+const TAG_VERBS: Record<WriteSummary["kind"], string> = { delete: "Deleted", update: "Updated", insert: "Added" };
+
+/** The canvas tag: "Deleted 182 rows", "Updated 3 rows", "Added 1 row", "Changed 5 rows" for a mix; "Reverted". */
+export function roundTagLabel(change: RoundChange): string {
+  if (change.state === "reverted") return "Reverted";
+  const verb = change.kinds.length === 1 ? TAG_VERBS[change.kinds[0]!] : "Changed";
+  return `${verb} ${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
+}
+
+/** "Changed data · 3 rows in orders", "Changed data · 5 rows in 2 tables", "Reverted · 3 rows restored". */
+export function roundChangeText(change: RoundChange): string {
+  const rows = `${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
+  if (change.state === "reverted") return `Reverted · ${rows} restored`;
+  const where = change.tables.length === 1 ? change.tables[0] : `${change.tables.length} tables`;
+  return `Changed data · ${rows} in ${where}`;
+}

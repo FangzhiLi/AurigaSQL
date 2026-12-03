@@ -36,7 +36,8 @@ import { cn } from "../../lib/cn";
 import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
-import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
+import { declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
+import { changedWrites, restoredWrites, withWriteAnswers } from "../../lib/writeAnswers";
 import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { DRAFT_CARD_TOP, FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import { FollowUpEdge } from "./FollowUpEdge";
@@ -164,8 +165,16 @@ function estimateHeight(tn: CardContent): number {
   }
 }
 
+function revertRestored(conv: Conversation, revertId: string | undefined) {
+  const outcome = conv.revertOutcomes?.find((o) => o.revertId === revertId);
+  return outcome ? restoredWrites(conv, outcome) : undefined;
+}
+
 function cardWidth(tn: CardContent) {
   if (tn.kind === "tool_group") return TOOL_GROUP_CARD_W;
+  // A confirm card that still asks shows its rows table at the answer width; settled, it is one line,
+  // except a revert, which keeps the rows it restored.
+  if ((tn.kind === "write_confirm" || tn.kind === "revert_confirm") && (tn.asking || tn.wide)) return ANSWER_CARD_W;
   return tn.kind === "answer" ? ANSWER_CARD_W : CARD_W;
 }
 
@@ -194,6 +203,21 @@ function stripSqlFence(text: string): string {
   const trimmed = text.trim();
   const match = trimmed.match(/^```(?:sql)?\s*([\s\S]*?)\s*```$/i);
   return (match?.[1] ?? trimmed).trim();
+}
+
+/** Drops the agent's words that follow a declined write in its turn: they only repeat the card's
+ *  "You declined this change" line. */
+function afterDeclineHidden(conv: Conversation, nodes: CardContent[]): CardContent[] {
+  let turn = -1;
+  let declinedSeen = false;
+  return nodes.filter((node) => {
+    if (node.kind === "question") {
+      turn += 1;
+      declinedSeen = false;
+    }
+    if (node.kind === "write_confirm" && declinedTurn(conv, Math.max(0, turn))) declinedSeen = true;
+    return !(declinedSeen && node.kind === "agent_text");
+  });
 }
 
 function isRedundantFinalTextNode(node: CardContent, nodes: CardContent[]): boolean {
@@ -246,11 +270,12 @@ function opensInspector(tn: CardContent) {
   return tn.kind !== "user_answer" && tn.kind !== "write_confirm" && tn.kind !== "revert_confirm";
 }
 
-function syntheticTail(conv: Conversation): CardContent | null {
+function syntheticTail(conv: Conversation, turn: number): CardContent | null {
   if (conv.provisional && (conv.sourceMismatch || conv.status === "error")) return null;
   if (conv.status === "error") return { id: "error", kind: "error", body: conv.error ?? "error" };
   const terminal = conv.status === "done" || conv.status === "stopped";
-  if (!terminal && conv.turnInFlight && !conv.pendingQuestion) return { id: "working", kind: "working", body: "" };
+  // While a write or revert waits for the user the agent is paused: the confirm card says so.
+  if (!terminal && conv.turnInFlight && !conv.pendingQuestion && !quietTurn(conv, turn)) return { id: "working", kind: "working", body: "" };
   return null;
 }
 
@@ -489,8 +514,8 @@ function CanvasInner(props: {
     if (conv.pendingQuestion && !base.some((node) => node.kind === "agent_question" && node.body === conv.pendingQuestion && node.answer === undefined)) {
       base.push({ id: "pending-question", kind: "agent_question", body: conv.pendingQuestion });
     }
-    const tail = syntheticTail(conv);
-    const nodes = [...base, ...(tail ? [tail] : [])];
+    const tail = syntheticTail(conv, Math.max(0, base.filter((node) => node.kind === "question").length - 1));
+    const nodes = withWriteAnswers(conv, afterDeclineHidden(conv, [...base, ...(tail ? [tail] : [])]));
     return nodes.filter((node) => !isRedundantFinalTextNode(node, nodes));
   }, []);
 
@@ -1226,6 +1251,7 @@ function CanvasInner(props: {
         const rowGapY = parentCanvasNodeId ? BRANCH_GAP_Y : GAP_Y;
         let questionsSeen = 0;
         const roundTexts = buildRounds(conv).map((round) => round.finalText);
+        const lastTurn = Math.max(0, groups.filter((g) => groupCardContent(g.nodes).kind === "question").length - 1);
         groups.forEach((group, gi) => {
           const lastGroup = gi === groups.length - 1;
           const tn = groupCardContent(group.nodes);
@@ -1292,13 +1318,17 @@ function CanvasInner(props: {
                         ? conv.pendingRevert ?? undefined : undefined,
                       outcome: tn.kind === "revert_confirm"
                         ? conv.revertOutcomes?.find((o) => o.revertId === tn.refId) : undefined,
+                      restored: tn.kind === "revert_confirm" ? revertRestored(conv, tn.refId) : undefined,
                       onAnswerWrite: (decision) => props.onAnswerWrite?.(conv.id, tn.refId ?? "", decision),
                       onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),
+                      settling: isRunningConversation(conv) && turn === lastTurn,
                     }
                   : undefined,
               actionGap: rowGapY,
               reverted: tn.kind === "answer" || tn.kind === "write_confirm" ? isTurnReverted(conv, tn.kind === "write_confirm" ? conv.writes?.[tn.refId ?? ""]?.turn ?? turn : turn) : undefined,
+              change: tn.kind === "answer" ? roundChange(conv, turn) : undefined,
+              changed: tn.kind === "answer" ? changedWrites(conv, turn) : undefined,
               hideResult: tn.kind === "answer" ? hideResultFor(conv, turn, roundTexts[turn]) : undefined,
               writeNote: tn.kind === "answer" ? writeNoteFor(conv, turn, roundTexts[turn]) : undefined,
               onAnswer:

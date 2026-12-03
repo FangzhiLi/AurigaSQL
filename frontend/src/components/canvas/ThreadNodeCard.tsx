@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { RevertedTag, WriteNote, WriteNoteGate } from "../result/WriteNote";
+import { RoundTag, WriteNote, WriteNoteGate } from "../result/WriteNote";
+import type { RoundChange } from "../../lib/writeState";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import {
   ArrowUp,
@@ -24,6 +25,7 @@ import type { RevertOutcome, RevertPlan, WriteSummary } from "../../state/types"
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
+import { WriteRowsResult } from "../writes/WriteRowsResult";
 import { formatCell, parseResultTable } from "../../lib/parseResultTable";
 import { stripSystemNote } from "../../lib/stripSystemNote";
 import { getCanvasTone, type CanvasToneId } from "../../lib/canvasTones";
@@ -51,10 +53,12 @@ export type ThreadFooter = { state: "ended" } | null;
 export type ConfirmData = {
   write?: WriteSummary;
   plan?: RevertPlan;
-  outcome?: RevertOutcome; // a revert that went through: shown as one collapsed line
+  outcome?: RevertOutcome; // a revert that went through: "3 rows restored"
+  restored?: WriteSummary[]; // the writes that revert put back, shown as a table under the line
   onAnswerWrite?: (decision: "apply" | "discard") => void | Promise<void>;
   onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;
   onDismissRevert?: () => void;
+  settling?: boolean; // the agent is still finishing the write's turn
 };
 
 export type CardData = {
@@ -70,6 +74,8 @@ export type CardData = {
   actionGap?: number; // vertical gap to the next card; the action pills centre in it
   reverted?: boolean; // write_confirm and answer cards of a reverted turn: dimmed, answer card tagged
   hideResult?: boolean; // answer cards of a note-only round: show the note but no result body
+  change?: RoundChange | null; // answer cards: what the round did to the data, as a chip at the top
+  changed?: WriteSummary[]; // answer cards: the writes the round applied; their rows replace a query result
   writeNote?: string | null; // why nothing changed (answer cards only), shown at the top of the card
   onAnswer?: (text: string) => void | Promise<void>;
   onInspectTool?: (tool: ThreadNode, openDetail?: boolean) => void;
@@ -624,7 +630,9 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       tn.title === "get_all_knowledge_definitions" ||
       tn.title === "get_all_external_knowledge_names");
   const branchable = tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question";
-  const cardWidthClass = isAnswer ? "w-[560px]" : tn.kind === "tool_group" ? (detailsOpen ? "w-[704px]" : "w-[320px]") : "w-[320px]";
+  const askingConfirm = (tn.kind === "write_confirm" || tn.kind === "revert_confirm") && !!tn.asking;
+  const wideRevert = tn.kind === "revert_confirm" && !!tn.wide;
+  const cardWidthClass = isAnswer || askingConfirm || wideRevert ? "w-[560px]" : tn.kind === "tool_group" ? (detailsOpen ? "w-[704px]" : "w-[320px]") : "w-[320px]";
   const canvasTone = tn.kind === "question" ? getCanvasTone(data.canvasTone) : undefined;
   const heightSignature =
     tn.kind === "tool_group"
@@ -639,8 +647,9 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
   const groupSourceHandleStyle =
     tn.kind === "tool_group" ? { bottom: "auto", left: 160, top: 39 } : undefined;
   const dimmed = !!reverted && (isAnswer || tn.kind === "write_confirm");
+  // A confirm card that asks draws its own frame, so its Don't apply pop takes the whole card.
   const cardClassName =
-    tn.kind === "tool_group"
+    tn.kind === "tool_group" || askingConfirm
       ? cn(cardWidthClass, "transition-shadow")
       : cn(
           cardWidthClass,
@@ -652,7 +661,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           selected && "border-accent shadow-[0_0_0_4px_var(--accent-soft)]",
           pulse && "animate-pulse border-accent",
           dimmed && "opacity-60",
-          dimmed && !selected && "!border-line",
+          dimmed && !selected && (isAnswer ? "!border-faint" : "!border-line"),
+          dimmed && isAnswer && "reverted-stripes border-dashed",
         );
 
   useEffect(() => {
@@ -862,7 +872,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
           />
         ) : tn.kind === "write_confirm" || tn.kind === "revert_confirm" ? (
           tn.kind === "write_confirm" && data.confirm?.write ? (
-            <WriteConfirmCard variant="canvas" write={data.confirm.write} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
+            <WriteConfirmCard variant="canvas" write={data.confirm.write} settling={data.confirm.settling} onAnswer={(d) => data.confirm?.onAnswerWrite?.(d)} />
           ) : tn.kind === "revert_confirm" && data.confirm?.plan ? (
             <RevertConfirmCard
               variant="canvas"
@@ -871,7 +881,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
               onDismiss={() => data.confirm?.onDismissRevert?.()}
             />
           ) : tn.kind === "revert_confirm" && data.confirm?.outcome ? (
-            <RevertOutcomeLine variant="canvas" restoredRows={data.confirm.outcome.restoredRows} />
+            <RevertOutcomeLine variant="canvas" restoredRows={data.confirm.outcome.restoredRows} writes={data.confirm.restored ?? []} />
           ) : null
         ) : foldable ? (
           <>
@@ -950,7 +960,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
               <div className="mb-1 flex items-center gap-1">
                 <CardCopyButton card={tn} compact={compact} />
                 <span className="text-[11px] font-medium text-accent">Final Result</span>
-                {dimmed && <RevertedTag className="ml-auto" />}
+                <RoundTag change={data.change} className="ml-auto" />
               </div>
             )}
             {tn.kind === "agent_question" && (
@@ -963,7 +973,11 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             )}
 
             {isAnswer ? (
-              <WriteNoteGate hide={!!hideResult}><FinalAnswerPreview result={result} /></WriteNoteGate>
+              data.changed?.length ? (
+                <WriteRowsResult writes={data.changed} variant="canvas" />
+              ) : (
+                <WriteNoteGate hide={!!hideResult}><FinalAnswerPreview result={result} /></WriteNoteGate>
+              )
             ) : (
               result !== undefined && <ResultBlock result={result} />
             )}

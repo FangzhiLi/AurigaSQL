@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   BarChart3,
@@ -37,12 +37,15 @@ import { AIInsightCard, AIInsightPrefetcher } from "./AIInsightCard";
 import { VisualizationCard } from "./VisualizationCard";
 import { IconHint } from "./IconHint";
 import { RevertIcon } from "./RevertIcon";
-import { isTurnReverted, revertStateForTurn } from "../../lib/writeState";
+import { WriteRowsResult } from "../writes/WriteRowsResult";
+import { changedWrites, restoredWrites } from "../../lib/writeAnswers";
+import { awaitingConfirmation, declinedTurn, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { revertPlacement } from "../../lib/confirmNodes";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
 import { RevertConfirmCard } from "../writes/RevertConfirmCard";
 import { RevertOutcomeLine } from "../writes/RevertOutcomeLine";
-import { RevertedResult, WriteNote, WriteNoteGate } from "./WriteNote";
+import { RevealOnMount } from "../writes/RevealOnMount";
+import { RoundFrame, WriteNote, WriteNoteGate } from "./WriteNote";
 import { hideResultFor, writeNoteFor } from "../../lib/writeNotes";
 
 type Clarification = { q: string; a: string | null };
@@ -635,7 +638,23 @@ export function AgentResultPage(props: {
                 {rounds.map((round, i) => {
                   const isLast = i === rounds.length - 1;
                   const showProducts = !isLast || isDone;
-                  const roundHasOutput = round.answerText || round.result || round.sql;
+                  const changed = changedWrites(conv, i);
+                  const roundHasOutput = round.answerText || round.result || round.sql || changed.length > 0;
+                  const revertIcon = (
+                    <RevertIcon
+                      status={revertStateForTurn(conv, round.index).status}
+                      error={revertErrors[round.index]}
+                      onRevert={() => {
+                        setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));
+                        Promise.resolve(props.onRevertTurn?.(conv.id, round.index)).catch((err) => {
+                          setRevertErrors((prev) => ({
+                            ...prev,
+                            [round.index]: err instanceof Error ? err.message : "Could not revert this change.",
+                          }));
+                        });
+                      }}
+                    />
+                  );
                   const roundVisualizationOpen =
                     visualizationInlineOpen && activeVisualizationRound?.index === round.index;
 
@@ -645,12 +664,14 @@ export function AgentResultPage(props: {
                   }
 
                   const revertCard = conv.pendingRevert && (
-                    <RevertConfirmCard
-                      variant="chat"
-                      plan={conv.pendingRevert}
-                      onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
-                      onDismiss={() => props.onDismissRevert?.(conv.id)}
-                    />
+                    <RevealOnMount key={conv.pendingRevert.revertId}>
+                      <RevertConfirmCard
+                        variant="chat"
+                        plan={conv.pendingRevert}
+                        onAnswer={(decision) => props.onAnswerRevert?.(conv.id, conv.pendingRevert!.revertId, decision)}
+                        onDismiss={() => props.onDismissRevert?.(conv.id)}
+                      />
+                    </RevealOnMount>
                   );
 
                   return (
@@ -661,6 +682,8 @@ export function AgentResultPage(props: {
                         i > 0 && "border-t border-line/70 pt-5",
                       )}
                     >
+                      {/* The frame shows once the round has settled, with its result, not while the agent is still answering. */}
+                      <RoundFrame change={isLast && isRunning ? null : roundChange(conv, i)}>
                       <QuestionBubble
                         text={round.question}
                         database={i === 0 ? conv.database : undefined}
@@ -680,6 +703,7 @@ export function AgentResultPage(props: {
                             key={writeId}
                             variant="chat"
                             write={write}
+                            settling={isLast && isRunning}
                             onAnswer={(decision) => props.onAnswerWrite?.(conv.id, writeId, decision)}
                           />
                         ) : null;
@@ -689,7 +713,7 @@ export function AgentResultPage(props: {
                       {(conv.revertOutcomes ?? [])
                         .filter((outcome) => outcome.turn === i && !outcome.startedByButton)
                         .map((outcome) => (
-                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} />
+                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} writes={restoredWrites(conv, outcome)} />
                         ))}
 
                       {showProducts && (
@@ -708,9 +732,16 @@ export function AgentResultPage(props: {
 
                           <WriteNote text={writeNoteFor(conv, i, round.finalText)} />
                           <WriteNoteGate hide={hideResultFor(conv, i, round.finalText)}>
-                          <RevertedResult reverted={isTurnReverted(conv, i)}>
+                          {/* A round that changed data shows the changed rows from its writes, with only the undo action. */}
+                          {changed.length > 0 && (
+                            <>
+                              <WriteRowsResult writes={changed} variant="chat" />
+                              {!conv.temporary && <div className="flex justify-end gap-1.5 pr-1">{revertIcon}</div>}
+                            </>
+                          )}
+                          {changed.length === 0 && (
+                          <>
                             <ResultArtifact result={round.result} sql={round.sql} question={round.question} />
-                          </RevertedResult>
                           {!conv.temporary && round.result && (
                             <AIInsightPrefetcher question={round.question} sql={round.sql} result={round.result} />
                           )}
@@ -754,19 +785,7 @@ export function AgentResultPage(props: {
                                       <Sparkles className="h-4 w-4" />
                                     </button>
                                   </IconHint>
-                                  <RevertIcon
-                                    status={revertStateForTurn(conv, round.index).status}
-                                    error={revertErrors[round.index]}
-                                    onRevert={() => {
-                                      setRevertErrors((prev) => ({ ...prev, [round.index]: "" }));
-                                      Promise.resolve(props.onRevertTurn?.(conv.id, round.index)).catch((err) => {
-                                        setRevertErrors((prev) => ({
-                                          ...prev,
-                                          [round.index]: err instanceof Error ? err.message : "Could not revert this change.",
-                                        }));
-                                      });
-                                    }}
-                                  />
+                                  {revertIcon}
                                 </div>
 
                                 {openInsightRounds[round.index] && (
@@ -775,8 +794,10 @@ export function AgentResultPage(props: {
                               </div>
                             </>
                           )}
+                          </>
+                          )}
 
-                          {!roundHasOutput && (
+                          {!roundHasOutput && !declinedTurn(conv, i) && (
                             <section className="rounded-2xl border border-dashed border-line bg-card p-6 text-center text-[13px] text-muted">
                               No result was produced. Open the details panel to see what happened.
                             </section>
@@ -785,26 +806,23 @@ export function AgentResultPage(props: {
                         </>
                       )}
 
+                      </RoundFrame>
+
+                      {/* A revert started from a round's button is shown after the last round, with no
+                          question bubble of its own; it stays outside that round's frame, since it may
+                          undo an earlier round. */}
                       {(conv.revertOutcomes ?? [])
                         .filter((outcome) => outcome.turn === i && outcome.startedByButton)
                         .map((outcome) => (
-                          <Fragment key={outcome.revertId}>
-                            <QuestionBubble text="Revert this change" />
-                            <RevertOutcomeLine variant="chat" restoredRows={outcome.restoredRows} />
-                          </Fragment>
+                          <RevertOutcomeLine key={outcome.revertId} variant="chat" restoredRows={outcome.restoredRows} writes={restoredWrites(conv, outcome)} />
                         ))}
 
-                      {placement && placement.round === i && placement.afterProducts && (
-                        <>
-                          <QuestionBubble text="Revert this change" />
-                          {revertCard}
-                        </>
-                      )}
+                      {placement && placement.round === i && placement.afterProducts && revertCard}
 
                       {isLast && conv.provisional && (
                         <ChatStartupNotice conversation={conv} onConfirmSource={props.onConfirmStartupSource} onNewChat={props.onNewFlow} />
                       )}
-                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && (
+                      {isLast && isRunning && !showOptimistic && !conv.sourceMismatch && !quietTurn(conv, i) && (
                         <RunningState
                           title={conv.provisional ? (conv.source ? "Starting your chat" : "Choosing a database") : undefined}
                           currentStep={conv.provisional && !conv.source ? "Matching your question to your connected data" : result.currentStep}
@@ -969,7 +987,7 @@ export function AgentResultPage(props: {
                       if (!busy) void submitFollowUp();
                     }
                   }}
-                  placeholder={busy ? "AurigaSQL is working…" : "Ask anything"}
+                  placeholder={awaitingConfirmation(conv) ? "Answer the card above to continue" : busy ? "AurigaSQL is working…" : "Ask anything"}
                   className="max-h-36 min-h-[23px] w-full resize-none overflow-y-auto border-0 bg-transparent px-1 py-0 text-[15px] leading-[23px] text-ink placeholder:text-faint focus:outline-none"
                 />
                 {busy ? (

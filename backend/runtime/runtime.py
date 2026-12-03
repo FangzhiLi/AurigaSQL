@@ -58,6 +58,8 @@ _FENCED_SQL_RE = re.compile(
 )
 _SQL_START_RE = re.compile(r"\b(?:SELECT|WITH|EXPLAIN)\b", re.IGNORECASE)
 TEMPORARY_CHAT_IDLE_SECONDS = 24 * 60 * 60
+# Closes a run the user stopped, after its current tool calls, so it stops calling the model.
+STOPPED_TEXT = "The user stopped this turn."
 
 
 def extract_executable_sql(*candidates: str) -> str:
@@ -156,6 +158,9 @@ class SessionState:
     pending_write_id: Optional[str] = None
     pending_revert_id: Optional[str] = None
     pending_notes: list[dict[str, Any]] = field(default_factory=list)  # added to trajectory after the running turn
+    # Set when the user declines a write or revert: the turn ends with this text after the tool call,
+    # without asking the model again.
+    closing_text: Optional[str] = None
 
 
 class DbAgentRuntime:
@@ -215,6 +220,7 @@ class DbAgentRuntime:
         state.cancelled = False
         state.done = False
         state.error = None
+        state.closing_text = None
         state.running = True
         state.turn += 1
         user_evt = {"type": "user_message", "text": message}
@@ -447,6 +453,7 @@ class DbAgentRuntime:
                 ask_callback=ask_callback,
                 on_trajectory_item=on_trajectory_item,
                 on_progress=on_progress,
+                stop_after_tools=lambda: STOPPED_TEXT if state.cancelled else state.closing_text,
                 **kwargs,
             )
 

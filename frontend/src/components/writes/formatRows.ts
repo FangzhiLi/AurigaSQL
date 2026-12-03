@@ -16,7 +16,7 @@ export function show(value: unknown): string {
 }
 
 /** The columns that key a row: the table's primary key when known, else the row's first column. */
-function keyColumns(row: Row | null | undefined, pk?: string[]): string[] {
+export function keyColumns(row: Row | null | undefined, pk?: string[]): string[] {
   if (pk && pk.length > 0) return pk;
   const first = row ? Object.keys(row)[0] : undefined;
   return first === undefined ? [] : [first];

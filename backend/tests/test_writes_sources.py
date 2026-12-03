@@ -93,7 +93,7 @@ class SourceCases(unittest.TestCase):
         self.assertEqual(session.run_config.db_path, self.db)
         self.assertFalse(any(p.suffix == ".db" for p in session.workspace_dir.iterdir()))
         self.assertIn("write_data", session.run_config.prompt_prefix)
-        self.assertIn("SELECT", session.run_config.prompt_prefix)
+        self.assertIn("row limit", session.run_config.prompt_prefix)
         cleanup_data_session(session)
         self.assertTrue(Path(self.db).exists())
 

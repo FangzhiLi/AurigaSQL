@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { cn } from "../../lib/cn";
+import { roundChangeText, roundTagLabel, type RoundChange } from "../../lib/writeState";
 
 /** A muted one-line note above a round's result (a refused write, or the agent's own explanation). */
 export function WriteNote({ text }: { text: string | null | undefined }) {
@@ -11,22 +13,38 @@ export function WriteNoteGate({ hide, children }: { hide: boolean; children: Rea
   return hide ? null : <>{children}</>;
 }
 
-/** Small tag marking a result whose changes were reverted. */
-export function RevertedTag({ className }: { className?: string }) {
+/** Small tag on a result: what the round did ("Deleted 182 rows") in the accent colour, "Reverted" in grey. */
+export function RoundTag({ change, className }: { change: RoundChange | null | undefined; className?: string }) {
+  if (!change) return null;
+  const reverted = change.state === "reverted";
   return (
-    <span className={`shrink-0 rounded-full border border-line bg-card px-2 py-px text-[10.5px] font-medium text-muted ${className ?? ""}`}>
-      Reverted
+    <span
+      title={roundChangeText(change)}
+      className={cn(
+        "shrink-0 rounded-full border bg-card px-2 py-px text-[10.5px] font-medium",
+        reverted ? "border-line text-muted" : "border-accent/50 text-accent",
+        className,
+      )}
+    >
+      {roundTagLabel(change)}
     </span>
   );
 }
 
-/** Dims a result (chat) and tags it "Reverted" at its top-right when its turn was reverted. */
-export function RevertedResult({ reverted, children }: { reverted: boolean; children: ReactNode }) {
-  if (!reverted) return <>{children}</>;
+/** A chat round that changed data sits in a tinted frame; once reverted the frame turns grey and
+ *  striped with a dashed edge, the round dims and a "Reverted" tag sits at its top right. A round
+ *  that changed nothing renders as before. */
+export function RoundFrame({ change, children }: { change: RoundChange | null | undefined; children: ReactNode }) {
+  if (!change) return <div className="flex flex-col gap-3">{children}</div>;
+  if (change.state === "changed") {
+    return <div className="flex flex-col gap-3 rounded-2xl border border-accent/30 bg-accent-soft/40 p-3">{children}</div>;
+  }
   return (
-    <div className="relative opacity-60">
-      {children}
-      <RevertedTag className="absolute right-2 top-2" />
+    <div className="reverted-stripes flex flex-col gap-2 rounded-2xl border border-dashed border-faint p-3">
+      <div className="flex justify-end">
+        <RoundTag change={change} />
+      </div>
+      <div className="flex flex-col gap-3 opacity-60">{children}</div>
     </div>
   );
 }

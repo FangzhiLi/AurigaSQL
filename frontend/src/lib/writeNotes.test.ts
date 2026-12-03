@@ -111,3 +111,25 @@ describe("hideResultFor", () => {
     expect(hideResultFor(conv({ writeRejections: rej }), 1, null)).toBe(false);
   });
 });
+
+describe("declined write", () => {
+  it("drops the agent's closing words after the user declined the turn's write", () => {
+    const declined = conv({ writes: { w1: { ...write("discarded"), reason: "declined" } } });
+    expect(writeNoteFor(declined, 0, "The change was not applied.")).toBeNull();
+    expect(hideResultFor(declined, 0, "The change was not applied.")).toBe(false);
+  });
+
+  it("keeps them after a conflict, when the agent may explain or ask again", () => {
+    const conflict = conv({ writes: { w1: { ...write("discarded"), reason: "conflict" } } });
+    expect(writeNoteFor(conflict, 0, "The data changed.")).toBe("The data changed.");
+  });
+});
+
+describe("applied write", () => {
+  it("drops the closing line, which only repeats the card's line", () => {
+    expect(writeNoteFor(conv({ writes: { w1: write("applied") } }), 0, "Updated 1 row in t.")).toBeNull();
+    const del = { ...write("applied"), kind: "delete" as const };
+    expect(writeNoteFor(conv({ writes: { w1: del } }), 0, "Deleted 1 row from t.")).toBeNull();
+    expect(writeNoteFor(conv({ writes: { w1: { ...del, status: "reverted" } } }), 0, "Deleted 1 row from t.")).toBeNull();
+  });
+});

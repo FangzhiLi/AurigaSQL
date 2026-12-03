@@ -29,6 +29,8 @@ export type ThreadNode = {
   result?: string;
   finalAnswer?: boolean; // agent_text: the text of the final_answer event (not intermediate narration)
   refId?: string; // write_confirm: the write id; revert_confirm: the revert id
+  asking?: boolean; // write_confirm / revert_confirm: the card still asks the user (drawn wider on the canvas)
+  wide?: boolean; // revert_confirm: a settled revert that shows its restored rows (drawn wider on the canvas)
 };
 
 type Draft = Omit<ThreadNode, "id"> & { callId?: string };
