@@ -320,7 +320,7 @@ body {
 /* "Don't apply" / "Cancel" on a confirm card: the card swells, bursts into bubbles and fades. */
 @keyframes confirm-pop {
   0% { transform: scale(1); opacity: 1; }
-  45% { transform: scale(1.04); opacity: 1; }
+  45% { transform: scale(1.02); opacity: 1; }
   100% { transform: scale(0.9); opacity: 0; }
 }
 .confirm-pop {
@@ -333,33 +333,33 @@ body {
   pointer-events: none;
 }
 @keyframes burst-ring {
-  0% { transform: scale(1); opacity: 0.9; }
-  100% { transform: scale(1.06, 1.18); opacity: 0; }
+  0% { transform: scale(1); opacity: 0.6; }
+  100% { transform: scale(1.02, 1.06); opacity: 0; }
 }
 .burst-ring {
   position: absolute;
   inset: 0;
   border-radius: 16px;
-  border: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
+  border: 1.5px solid color-mix(in oklab, var(--accent) 25%, transparent);
   opacity: 0;
-  animation: burst-ring 0.45s ease-out 0.08s forwards;
+  animation: burst-ring 0.35s ease-out 0.06s forwards;
 }
 @keyframes bubble-fly {
   0% { transform: translate(-50%, -50%) scale(0.3); opacity: 0; }
   12% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
   78% { transform: translate(calc(-50% + var(--dx) * 0.9), calc(-50% + var(--dy) * 0.9)) scale(1); opacity: 1; }
-  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.5); opacity: 0; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.25); opacity: 0; }
 }
 .burst-bubble {
   position: absolute;
   border-radius: 9999px;
-  border: 1.5px solid color-mix(in oklab, var(--accent) 65%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent);
   background:
-    radial-gradient(circle at 32% 30%, rgb(255 255 255 / 0.95) 0 20%, transparent 24%),
-    color-mix(in oklab, var(--accent) 22%, transparent);
+    radial-gradient(circle at 32% 30%, rgb(255 255 255 / 0.8) 0 20%, transparent 24%),
+    color-mix(in oklab, var(--accent) 12%, transparent);
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.3);
-  animation: bubble-fly 0.62s cubic-bezier(0.15, 0.7, 0.3, 1) forwards;
+  animation: bubble-fly 0.42s cubic-bezier(0.15, 0.7, 0.3, 1) forwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .confirm-pop,

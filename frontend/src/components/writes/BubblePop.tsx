@@ -3,8 +3,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 /** How long the card swells and pops before it settles into its one-line state. */
 export const POP_MS = 240;
 /** How long the bubbles fly on after the card is gone (they live outside the card, see burstAt). */
-export const BURST_MS = 820;
-const BUBBLE_DELAY_MS = 80; // the bubbles leave as the card stops swelling
+export const BURST_MS = 560;
+const BUBBLE_DELAY_MS = 60; // the bubbles leave as the card stops swelling
 
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -35,11 +35,11 @@ export function usePopDismiss() {
   return { phase, run };
 }
 
-const BUBBLE_COUNT = 26;
+const BUBBLE_COUNT = 16;
 
 export type Bubble = { x: number; y: number; size: number; dx: number; dy: number; delay: number };
 
-/** Bubbles spread along the edge of a w×h card, each flying straight out from it. */
+/** A few small bubbles spread along the edge of a w×h card, each drifting a short way out from it. */
 export function bubblesFor(w: number, h: number): Bubble[] {
   const perimeter = 2 * (w + h);
   const reach = Math.min(1, Math.max(0.5, w / 560));
@@ -53,13 +53,13 @@ export function bubblesFor(w: number, h: number): Bubble[] {
     const ux = (x - w / 2) / (w / 2);
     const uy = (y - h / 2) / (h / 2);
     const len = Math.hypot(ux, uy) || 1;
-    const dist = (50 + ((i * 29) % 81)) * reach;
+    const dist = (25 + ((i * 17) % 46)) * reach;
     return {
       x, y,
-      size: 8 + ((i * 7) % 15),
+      size: 6 + ((i * 5) % 9),
       dx: Math.round((ux / len) * dist),
       dy: Math.round((uy / len) * dist),
-      delay: BUBBLE_DELAY_MS + ((i * 37) % 90),
+      delay: BUBBLE_DELAY_MS + ((i * 37) % 60),
     };
   });
 }
