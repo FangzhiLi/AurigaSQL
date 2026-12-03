@@ -1,6 +1,6 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DataEngine, DataSource } from "../../api/bff";
 import { groupDataSources } from "../../lib/dataSourceGroups";
 import { SettingsContext } from "../../state/settingsContext";
@@ -220,8 +220,20 @@ function buttonNamed(tree: ReactNode, label: string) {
   return button.props as { onClick: () => void };
 }
 
+describe("demo write state in the sidebar, with the reset switch off (the default)", () => {
+  it("shows neither Reset nor the change count for a changed demo source", () => {
+    const html = view([withWrites(bird[1], 3, true)], { openAll: true });
+    expect(html).toContain(bird[1]!.display_name);
+    expect(html).not.toContain("Reset to the original data");
+    expect(html).not.toMatch(/\d changes?</);
+    expect(html).not.toContain("Demo data was updated");
+  });
+});
+
 describe("demo write state in the sidebar", () => {
   const financial = withWrites(bird[1], 3);
+  beforeEach(() => vi.stubEnv("VITE_SHOW_DEMO_RESET", "true"));
+  afterEach(() => vi.unstubAllEnvs());
 
   it("shows the change count and an always-visible Reset button", () => {
     const html = view([pg, financial, bird[2]], { openAll: true });
