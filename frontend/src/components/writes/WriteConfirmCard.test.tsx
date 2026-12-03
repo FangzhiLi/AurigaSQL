@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RevertPlan, WriteSummary } from "../../state/types";
 import { WriteConfirmCard } from "./WriteConfirmCard";
 import { RevertConfirmCard } from "./RevertConfirmCard";
@@ -48,8 +48,18 @@ describe("WriteConfirmCard", () => {
 
   it("on a demo source the pending card says the change goes to the user's copy", () => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} demoCopyOf="Financial" />);
-    expect(html.replace(/<[^>]+>/g, "")).toContain("This only changes your copy of Financial. Reset it anytime from the Data Source panel.");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("This only changes your copy of Financial; the original demo data stays safe.");
+    expect(html).not.toContain("Data Source panel");
     expect(html).toContain("<b>Financial</b>");
+  });
+
+  describe("with the reset switch on", () => {
+    afterEach(() => vi.unstubAllEnvs());
+    it("points at Reset in the Data Source panel", () => {
+      vi.stubEnv("VITE_SHOW_DEMO_RESET", "true");
+      const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} demoCopyOf="Financial" />);
+      expect(html.replace(/<[^>]+>/g, "")).toContain("This only changes your copy of Financial. Reset it anytime from the Data Source panel.");
+    });
   });
 
   it("without demoCopyOf there is no copy note", () => {

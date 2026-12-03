@@ -7,6 +7,12 @@ import { CardButtons, CardError, ConfirmShell, type CardVariant } from "./Confir
 import { guardAnswer } from "./guardAnswer";
 import { RowDiffTable } from "./RowDiffTable";
 import { diffTable, writeAction, writeDone, writeQuestion } from "./rowTable";
+import { showDemoReset } from "../../lib/demoReset";
+
+/** The rest of the demo-copy note: it points at Reset only when the UI offers it. */
+function demoNoteTail(): string {
+  return showDemoReset() ? ". Reset it anytime from the Data Source panel." : "; the original demo data stays safe.";
+}
 
 export const DISCARDED_LINE = "You declined this change · nothing was changed";
 
@@ -82,11 +88,8 @@ export function WriteConfirmCard({
         {demoCopyOf && (
           <div className="mt-3 flex items-center gap-1.5 text-[12px] text-accent">
             <Pencil className="h-3 w-3 shrink-0" />
-            <span
-              className="min-w-0 truncate"
-              title={`This only changes your copy of ${demoCopyOf}. Reset it anytime from the Data Source panel.`}
-            >
-              This only changes your copy of <b>{demoCopyOf}</b>. Reset it anytime from the Data Source panel.
+            <span className="min-w-0 truncate" title={`This only changes your copy of ${demoCopyOf}${demoNoteTail()}`}>
+              This only changes your copy of <b>{demoCopyOf}</b>{demoNoteTail()}
             </span>
           </div>
         )}
