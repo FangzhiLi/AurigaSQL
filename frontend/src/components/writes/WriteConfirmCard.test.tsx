@@ -48,7 +48,7 @@ describe("WriteConfirmCard", () => {
 
   it("collapses a discarded write to one line without buttons", () => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status: "discarded" }} onAnswer={noop} />);
-    expect(html).toContain("Discarded · nothing was changed");
+    expect(html).toContain("You declined this change · nothing was changed");
     expect(html).not.toContain("<button");
   });
 
@@ -76,7 +76,7 @@ describe("WriteConfirmCard", () => {
     const declined = renderToStaticMarkup(
       <WriteConfirmCard variant="chat" write={{ ...write, status: "discarded", reason: "declined" }} onAnswer={noop} />,
     );
-    expect(declined).toContain("Discarded");
+    expect(declined).toContain("You declined this change");
   });
 
   it("keys rows by the write's primary key and lists inserted values", () => {
@@ -270,7 +270,7 @@ describe("WriteConfirmCard after Don't apply", () => {
     for (const settling of [true, false]) {
       for (const variant of ["chat", "canvas"] as const) {
         const html = renderToStaticMarkup(<WriteConfirmCard variant={variant} write={declined} settling={settling} onAnswer={noop} />);
-        expect(html).toContain("Discarded · nothing was changed");
+        expect(html).toContain("You declined this change · nothing was changed");
         expect(html).not.toContain("Processing");
       }
     }

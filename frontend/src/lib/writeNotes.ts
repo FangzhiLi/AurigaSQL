@@ -41,7 +41,7 @@ export function writeNoteFor(conv: Conversation, turn: number, answerText: strin
     const note = rejectionNote(rejection);
     if (note) return note;
   }
-  // After a declined write the turn closes with "The change was not applied.", which only repeats the "Discarded" line.
+  // After a declined write the turn closes with "The change was not applied.", which only repeats the card's "You declined this change" line.
   if (declinedTurn(conv, turn)) return null;
   return conv.source?.source_type === "test_write" ? proseOutsideFences(answerText) : null;
 }

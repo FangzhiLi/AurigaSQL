@@ -7,7 +7,7 @@ import { guardAnswer } from "./guardAnswer";
 import { RowDiffTable } from "./RowDiffTable";
 import { diffTable, writeAction, writeDone, writeQuestion } from "./rowTable";
 
-export const DISCARDED_LINE = "Discarded · nothing was changed";
+export const DISCARDED_LINE = "You declined this change · nothing was changed";
 
 /** The settled card as one muted line. A reverted write still reads "Updated …" in chat: the
  *  round's grey frame and its "Reverted" tag say it was undone. */
