@@ -428,12 +428,6 @@ export default function App() {
     setDataConnectionVersion((version) => version + 1);
   }
 
-  /** From an open chat's Data tab: its source is fixed, so go home and start over with this one. */
-  function startNewChatWithSource(source: DataSource | null) {
-    preselectSourceForNewChat(source);
-    newFlow();
-  }
-
   /** One delete path for both pages; refreshing here keeps the home and chat lists in step. */
   async function deleteDataSource(source: DataSource) {
     const inUse = state.view === "result" && activeConversation?.source?.id === source.id;
@@ -487,7 +481,6 @@ export default function App() {
         onConfirmStartupSource={confirmSubmittedSource}
         onOpenLlmConfig={() => openSettings("models")}
         dataSources={connectedSidebarSources}
-        onStartChatWithSource={startNewChatWithSource}
         onDeleteDataSource={(source) => void deleteDataSourceFromChat(source)}
         onDisconnectDemoGroup={(groupId) => void disconnectDemoGroupFromChat(groupId)}
         onResetSource={resetDataSource}
