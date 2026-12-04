@@ -237,3 +237,49 @@ class PostgresAgentToolsAreReadOnlyTests(unittest.TestCase):
         from dbagent.agents import dbtools
         with dbtools.database_connection_scope(session.run_config.db_type, session.run_config.db_path):
             self.assertIn('"row_count": 1', dbtools.run_postgres_readonly("SELECT id FROM orders WHERE id = 1"))
+
+
+class DuckDbSourceTests(unittest.TestCase):
+    def setUp(self):
+        import duckdb
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = str(Path(self.tmp.name) / "shop.duckdb")
+        with duckdb.connect(self.db) as conn:
+            conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, status VARCHAR)")
+            conn.execute("INSERT INTO orders VALUES (1, 'pending')")
+        patcher = patch.dict(os.environ, {"AURIGASQL_ENABLE_TEST_WRITES": "true", "AURIGASQL_TEST_WRITE_DUCKDB": self.db})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for key in ("AURIGASQL_TEST_WRITE_SQLITE", "AURIGASQL_TEST_WRITE_PG_DSN"):
+            os.environ.pop(key, None)
+
+    def test_listed_resolved_and_writable(self):
+        self.assertEqual([s.id for s in list_test_write_sources()], ["test-write:duckdb"])
+        src = resolve_data_source("test-write:duckdb")
+        self.assertEqual((src.engine, src.display_name), ("duckdb", "shop · test, writable"))
+        self.assertTrue(is_writable(src))
+        from data.writes.adapters import DuckDbWriteAdapter, adapter_for
+
+        self.assertIsInstance(adapter_for(src), DuckDbWriteAdapter)
+
+    def test_missing_file_is_not_listed(self):
+        os.environ["AURIGASQL_TEST_WRITE_DUCKDB"] = str(Path(self.tmp.name) / "nope.duckdb")
+        self.assertEqual(list_test_write_sources(), [])
+
+    def test_session_uses_the_file_in_place(self):
+        session = create_data_session(resolve_data_source("test-write:duckdb"), "t-duck")
+        self.addCleanup(lambda: __import__("shutil").rmtree(session.workspace_dir, ignore_errors=True))
+        self.assertTrue(session.writable)
+        self.assertEqual(session.run_config.db_path, self.db)
+        self.assertIn("write_data", session.run_config.prompt_prefix)
+        cleanup_data_session(session)
+        self.assertTrue(Path(self.db).exists())
+
+    def test_temporary_session_copies_and_is_read_only(self):
+        session = create_data_session(resolve_data_source("test-write:duckdb"), "t-duck-tmp", temporary=True)
+        self.assertFalse(session.writable)
+        self.assertNotEqual(session.run_config.db_path, self.db)
+        self.assertNotIn("Data changes are allowed", session.run_config.prompt_prefix)
+        cleanup_data_session(session)

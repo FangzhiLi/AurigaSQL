@@ -2,7 +2,10 @@
 
 import json
 import sqlite3
+import threading
 import time
+import uuid
+from collections import Counter
 from pathlib import Path
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -39,6 +42,8 @@ def encode_value(v: Any) -> Any:
         return {"$ts": v.isoformat()}
     if isinstance(v, date):
         return {"$ts": v.isoformat()}
+    if isinstance(v, uuid.UUID):
+        return str(v)
     if isinstance(v, dict):
         return {k: encode_value(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
@@ -550,6 +555,282 @@ class PostgresWriteAdapter:
             conn.close()
 
 
+# ---- DuckDB ----------------------------------------------------------------
+# DuckDB has no triggers. INSERT and DELETE are captured with RETURNING *. For UPDATE the old rows are read
+# first, together with the new values the SET list gives them, in the same transaction; the UPDATE's own
+# RETURNING rows are then matched to them (by primary key, or by that prediction when the key changes).
+
+_DUCK_SUPPORTED_TYPES = {
+    "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT",
+    "FLOAT", "DOUBLE", "VARCHAR", "BOOLEAN", "DATE", "TIMESTAMP", "UUID",
+}
+# A read-only DuckDB connection in this process (the agent's) blocks a read-write one until it closes.
+_DUCK_BUSY_SECS = 30
+
+
+def _duck_supported(typ: str) -> bool:
+    return typ in _DUCK_SUPPORTED_TYPES or (typ.startswith("DECIMAL(") and typ.endswith(")"))
+
+
+def _duck_key(values) -> str:
+    """A hashable form of a key, the same for encoded and decoded values."""
+    return json.dumps([encode_value(decode_value(v)) for v in values], sort_keys=True)
+
+
+def _duck_row_id(row: dict) -> str:
+    return json.dumps(row, sort_keys=True)
+
+
+class _DuckDbTxn:
+    def __init__(self, conn):
+        self.conn = conn
+
+    @staticmethod
+    def _param(v: Any) -> Any:
+        return decode_value(v)
+
+    def _rows(self, sql: str, params: list) -> list[dict]:
+        cur = self.conn.execute(sql, params)
+        names = [d[0] for d in cur.description]
+        return [dict(zip(names, values)) for values in cur.fetchall()]
+
+    def fetch(self, table, pk, keys):
+        keys = list(keys)
+        found: dict[str, dict] = {}
+        for chunk in _chunks([tuple(self._param(x) for x in k) for k in keys]):
+            where, params = _key_filter(pk, chunk, "?")
+            for row in self._rows(f"SELECT * FROM {_qi(table)} WHERE {where}", params):
+                found[_duck_key(row[c] for c in pk)] = _encode_row(row)
+        return {k: found.get(_duck_key(k)) for k in keys}
+
+    def delete(self, table, pk, keys):
+        count = 0
+        for chunk in _chunks([tuple(self._param(x) for x in k) for k in keys]):
+            where, params = _key_filter(pk, chunk, "?")
+            count += len(self.conn.execute(f"DELETE FROM {_qi(table)} WHERE {where} RETURNING 1", params).fetchall())
+        return count
+
+    def insert(self, table, rows):
+        count = 0
+        for row in rows:
+            cols = list(row)
+            count += len(self.conn.execute(
+                f"INSERT INTO {_qi(table)} ({', '.join(_qi(c) for c in cols)}) "
+                f"VALUES ({', '.join('?' for _ in cols)}) RETURNING 1",
+                [self._param(row[c]) for c in cols],
+            ).fetchall())
+        return count
+
+    def update(self, table, pk, rows):
+        count = 0
+        for row in rows:
+            sets = [c for c in row if c not in pk]
+            if not sets:
+                continue  # nothing to set; not counted
+            count += len(self.conn.execute(
+                f"UPDATE {_qi(table)} SET {', '.join(f'{_qi(c)} = ?' for c in sets)} "
+                f"WHERE {' AND '.join(f'{_qi(c)} = ?' for c in pk)} RETURNING 1",
+                [self._param(row[c]) for c in sets] + [self._param(row[c]) for c in pk],
+            ).fetchall())
+        return count
+
+
+class DuckDbWriteAdapter:
+    def __init__(self, db_path: str):
+        self.db_path = str(db_path)
+
+    def _connect(self):
+        import duckdb
+
+        if not Path(self.db_path).is_file():
+            # duckdb.connect would create an empty database in its place.
+            raise WriteRejected(f"DuckDB database {self.db_path} does not exist.", "unsafe_table")
+        deadline = time.monotonic() + _DUCK_BUSY_SECS
+        while True:
+            try:
+                return duckdb.connect(self.db_path)
+            except duckdb.ConnectionException as exc:
+                if "different configuration" not in str(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+
+    @contextmanager
+    def _session(self):
+        """A connection in an open transaction, interrupted once WRITE_TIMEOUT_SECS have passed."""
+        conn = self._connect()
+        timer = threading.Timer(WRITE_TIMEOUT_SECS, conn.interrupt)
+        timer.daemon = True
+        try:
+            timer.start()
+            conn.execute("BEGIN TRANSACTION")
+            yield conn
+        finally:
+            timer.cancel()
+            conn.close()
+
+    @staticmethod
+    def _rollback(conn) -> None:
+        with suppress(Exception):
+            conn.execute("ROLLBACK")
+
+    @staticmethod
+    def _columns(conn, table: str) -> list[tuple[str, str]]:
+        return conn.execute(
+            "SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = current_database() "
+            "AND schema_name = current_schema() AND lower(table_name) = lower(?) ORDER BY column_index",
+            [table],
+        ).fetchall()
+
+    def check_table(self, table: str) -> None:
+        conn = self._connect()
+        try:
+            if not conn.execute(
+                "SELECT count(*) FROM duckdb_tables() WHERE database_name = current_database() "
+                "AND schema_name = current_schema() AND lower(table_name) = lower(?)",
+                [table],
+            ).fetchone()[0]:
+                raise WriteRejected(f"Table {table} does not exist.", "unsafe_table")
+            if conn.execute(
+                "SELECT count(*) FROM information_schema.columns WHERE table_catalog = current_database() "
+                "AND table_schema = current_schema() AND lower(table_name) = lower(?) AND is_generated = 'ALWAYS'",
+                [table],
+            ).fetchone()[0]:
+                raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.", "unsafe_table")
+            for name, typ in self._columns(conn, table):
+                if not _duck_supported(typ):
+                    raise WriteRejected(f"Column {table}.{name} has type {typ}, which cannot be previewed or reverted.", "unsafe_table")
+        finally:
+            conn.close()
+
+    def primary_key(self, table: str) -> list[str]:
+        conn = self._connect()
+        try:
+            return self._pk(conn, table)
+        finally:
+            conn.close()
+
+    def run_captured(self, stmt, *, commit, verify=None):
+        self.check_table(stmt.table)
+        with self._session() as conn:
+            try:
+                changes = self._capture(conn, stmt)
+                if verify is not None:
+                    verify(changes)
+                conn.execute("COMMIT" if commit else "ROLLBACK")
+                return changes
+            except BaseException:
+                self._rollback(conn)
+                raise
+
+    @staticmethod
+    def _returning_sql(conn, stmt: WriteStatement):
+        """The statement exactly as written, with RETURNING * after its last token."""
+        import sqlglot
+        from sqlglot.tokens import TokenType
+
+        parsed = conn.extract_statements(stmt.sql)
+        if len(parsed) != 1:
+            raise WriteRejected("Exactly one statement is allowed.", "unsupported")
+        ast = sqlglot.parse_one(stmt.sql, read="duckdb")
+        if ast.args.get("returning"):
+            raise WriteRejected("RETURNING is not allowed in a write; the app shows the changed rows.", "unsupported")
+        tokens = [t for t in sqlglot.Dialect.get_or_raise("duckdb").tokenize(stmt.sql) if t.token_type != TokenType.SEMICOLON]
+        return ast, stmt.sql[: tokens[-1].end + 1] + "\nRETURNING *"
+
+    @staticmethod
+    def _update_preview_sql(ast, cols: list[str]) -> tuple[str, set[str]]:
+        """SELECT the matched rows' old values and the new values the SET list gives them."""
+        from sqlglot import exp
+
+        if ast.args.get("from") or ast.args.get("with"):
+            raise WriteRejected("UPDATE ... FROM and WITH are not allowed; update one table directly.", "unsupported")
+        new: dict[str, exp.Expression] = {}
+        for e in ast.expressions:
+            if not isinstance(e, exp.EQ):
+                raise WriteRejected("Could not read the SET list.", "unsupported")
+            if isinstance(e.this, exp.Tuple):
+                if not isinstance(e.expression, exp.Tuple) or len(e.expression.expressions) != len(e.this.expressions):
+                    raise WriteRejected("SET (a, b) = ... needs a list of values of the same length.", "unsupported")
+                pairs = zip(e.this.expressions, e.expression.expressions)
+            else:
+                pairs = [(e.this, e.expression)]
+            for col, value in pairs:
+                new[col.name.lower()] = value
+        known = {c.lower() for c in cols}
+        if set(new) - known:
+            raise WriteRejected(f"Unknown column(s) in SET: {', '.join(sorted(set(new) - known))}.", "unsupported")
+        target = ast.this.sql(dialect="duckdb")
+        where = ast.args.get("where")
+        olds = ", ".join(_qi(c) for c in cols)
+        news = ", ".join(new[c.lower()].sql(dialect="duckdb") if c.lower() in new else _qi(c) for c in cols)
+        sql = f"SELECT {olds}, {news} FROM {target}" + (f" {where.sql(dialect='duckdb')}" if where else "")
+        return sql, set(new)
+
+    def _capture(self, conn, stmt: WriteStatement) -> list[RowChange]:
+        columns = self._columns(conn, stmt.table)
+        if not columns:
+            raise WriteRejected(f"Table {stmt.table} does not exist.", "unsafe_table")
+        cols = [c for c, _ in columns]
+        n = len(cols)
+        ast, write_sql = self._returning_sql(conn, stmt)
+        if stmt.kind == "update":
+            preview_sql, set_cols = self._update_preview_sql(ast, cols)
+            predicted = [
+                (_encode_row(dict(zip(cols, r[:n]))), _encode_row(dict(zip(cols, r[n:]))))
+                for r in conn.execute(preview_sql).fetchall()
+            ]
+        cur = conn.execute(write_sql)
+        names = [d[0] for d in cur.description]
+        rows = [_encode_row(dict(zip(names, r))) for r in cur.fetchall()]
+        if stmt.kind == "insert":
+            return [RowChange("insert", None, r) for r in rows]
+        if stmt.kind == "delete":
+            return [RowChange("delete", r, None) for r in rows]
+
+        pk = self._pk(conn, stmt.table)
+        mismatch = WriteRejected(
+            "The update matched different rows than its preview (random or time-dependent conditions?), "
+            "so it cannot be previewed on DuckDB.",
+            "unsupported",
+        )
+        if len(rows) != len(predicted):
+            raise mismatch
+        if pk and not ({c.lower() for c in pk} & set_cols):
+            # The key does not change: pair each new row with the old row of the same key.
+            olds = {_duck_key(b[c] for c in pk): b for b, _ in predicted}
+            pairs = [(olds.get(_duck_key(r[c] for c in pk)), r) for r in rows]
+            if len(olds) != len(predicted) or any(b is None for b, _ in pairs) or len({id(b) for b, _ in pairs}) != len(pairs):
+                raise mismatch
+            return [RowChange("update", b, a) for b, a in pairs]
+        # The key changes: the update must give exactly the predicted rows, which carry their old rows.
+        if Counter(_duck_row_id(r) for r in rows) != Counter(_duck_row_id(a) for _, a in predicted):
+            raise WriteRejected(
+                "An update that changes the primary key must not use random or time-dependent values on DuckDB.",
+                "unsupported",
+            )
+        return [RowChange("update", b, a) for b, a in predicted]
+
+    @staticmethod
+    def _pk(conn, table: str) -> list[str]:
+        row = conn.execute(
+            "SELECT constraint_column_names FROM duckdb_constraints() WHERE database_name = current_database() "
+            "AND schema_name = current_schema() AND lower(table_name) = lower(?) AND constraint_type = 'PRIMARY KEY'",
+            [table],
+        ).fetchone()
+        return list(row[0]) if row else []
+
+    @contextmanager
+    def transaction(self):
+        with self._session() as conn:
+            try:
+                yield _DuckDbTxn(conn)
+            except BaseException:
+                self._rollback(conn)
+                raise
+            else:
+                conn.execute("COMMIT")
+
+
 def adapter_for(source: DataSource) -> WriteAdapter:
     if demo_copies.is_demo_writable(source):
         return SqliteWriteAdapter(str(demo_copies.copy_path(source)), must_exist=True)
@@ -557,4 +838,6 @@ def adapter_for(source: DataSource) -> WriteAdapter:
         return SqliteWriteAdapter(str(source.db_path))
     if source.engine == "postgres" and source.dsn:
         return PostgresWriteAdapter(source.dsn)
+    if source.engine == "duckdb" and source.db_path:
+        return DuckDbWriteAdapter(str(source.db_path))
     raise WriteRejected(f"Writes are not supported for {source.engine} sources.", "read_only")

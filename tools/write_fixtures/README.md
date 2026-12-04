@@ -39,12 +39,13 @@ the end it prints the variables to export, including both DSNs (with their passw
 |---|---|
 | `AURIGASQL_ENABLE_TEST_WRITES=true` | Master switch. Without exactly `true`, no test source appears and the agent never gets the write tools. |
 | `AURIGASQL_TEST_WRITE_SQLITE=/path/to/orders.sqlite` | Defines the SQLite test source (id `test-write:sqlite`). The file must exist. |
+| `AURIGASQL_TEST_WRITE_DUCKDB=/path/to/orders.duckdb` | Defines the DuckDB test source (id `test-write:duckdb`). The file must exist. DuckDB has no triggers, so changes are captured with `RETURNING`. An UPDATE that changes the primary key must not use random or time-dependent values. A write waits up to 30 s while an agent read holds the file open read-only. |
 | `AURIGASQL_TEST_WRITE_PG_DSN=<writer DSN>` | Defines the Postgres test source (id `test-write:postgres`). Use the `writer` DSN printed by the builder, not the admin DSN. Only the approved write path and the schema panel use it; the agent's own tools always connect with `default_transaction_read_only=on` and a 60 s statement timeout added, and take one statement at a time. |
 | `AURIGASQL_TEST_WRITE_PG_RO_DSN=<reader DSN>` | Optional, recommended. The agent's read tools and the final SQL connect with this DSN (the `reader` role) instead of the writer DSN, so even a bypass of the read-only session setting cannot write. |
 | `AURIGASQL_TEST_WRITE_LABEL=<name>` | Optional. Display name of the SQLite source. Default: `<file stem> · test, writable`. |
 | `AURIGASQL_TEST_WRITE_MAX_ROWS=<n>` | Optional. Most rows one write may change (a positive integer). Default: `1000`. |
 
-Set either source variable, or both. Example:
+Set any of the source variables. Example:
 
 ```bash
 export AURIGASQL_ENABLE_TEST_WRITES=true

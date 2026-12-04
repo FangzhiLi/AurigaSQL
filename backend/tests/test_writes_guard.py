@@ -80,5 +80,18 @@ class GuardTests(unittest.TestCase):
                 parse_write_statement(sql, dialect)
 
 
+class DuckDbGuardTests(unittest.TestCase):
+    def test_duckdb_dialect(self):
+        stmt = parse_write_statement("UPDATE orders SET status = 'x' WHERE id = 1", "duckdb")
+        self.assertEqual((stmt.kind, stmt.table, stmt.set_columns), ("update", "orders", ("status",)))
+        for sql in (
+            "INSERT OR REPLACE INTO orders VALUES (1, 'x')",
+            "INSERT INTO orders VALUES (1, 'x') ON CONFLICT DO NOTHING",
+            "UPDATE orders SET status = o.status FROM other o WHERE o.id = orders.id",
+        ):
+            with self.subTest(sql=sql), self.assertRaises(WriteRejected):
+                parse_write_statement(sql, "duckdb")
+
+
 if __name__ == "__main__":
     unittest.main()

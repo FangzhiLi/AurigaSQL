@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from data.models import DataSource
-from data.writes.adapters import PostgresWriteAdapter, RowChange, SqliteWriteAdapter, _PgTxn, _SqliteTxn
+from data.writes.adapters import (
+    DuckDbWriteAdapter, PostgresWriteAdapter, RowChange, SqliteWriteAdapter, _DuckDbTxn, _PgTxn, _SqliteTxn,
+)
 from data.writes.log import WriteLog, WriteRecord
 from data.writes.service import WriteConflict, WriteService, _compensate, source_lock
 
@@ -419,6 +421,42 @@ class SqliteRevertTests(RevertCases, unittest.TestCase):
             )
         finally:
             conn.close()
+
+
+class DuckDbRevertTests(RevertCases, unittest.TestCase):
+    txn_cls = _DuckDbTxn
+
+    def setUp(self):
+        import duckdb
+
+        self.duckdb = duckdb
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = str(Path(tmp.name) / "t.duckdb")
+        with duckdb.connect(self.db) as conn:
+            conn.execute("CREATE SEQUENCE rv_orders_id START 4")
+            conn.execute(
+                "CREATE TABLE rv_orders (id INTEGER PRIMARY KEY DEFAULT nextval('rv_orders_id'), status VARCHAR, "
+                "amount DECIMAL(10,2), shipped_at TIMESTAMP NULL, note VARCHAR NULL, x DOUBLE)"
+            )
+            conn.execute("CREATE TABLE rv_pairs (a INTEGER, b INTEGER, v VARCHAR, PRIMARY KEY (a, b))")
+            for sql in SEED_SQL:
+                conn.execute(sql)
+        self.source = DataSource(id="s-duckdb", source_group="g", engine="duckdb", display_name="s", ready=True, db_path=self.db)
+        self.log = WriteLog(Path(tmp.name) / "log.json")
+        self.adapter = DuckDbWriteAdapter(self.db)
+        self.service = WriteService(self.source, self.adapter, self.log)
+
+    def run_sql(self, sql):
+        with self.duckdb.connect(self.db) as conn:
+            conn.execute(sql)
+
+    def snapshot(self):
+        with self.duckdb.connect(self.db) as conn:
+            return (
+                conn.execute("SELECT * FROM rv_orders ORDER BY id").fetchall(),
+                conn.execute("SELECT * FROM rv_pairs ORDER BY a, b").fetchall(),
+            )
 
 
 @unittest.skipUnless(PG_DSN, "AURIGASQL_TEST_PG_ADMIN_DSN not set")

@@ -7,7 +7,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-Dialect = Literal["sqlite", "postgres"]
+Dialect = Literal["sqlite", "postgres", "duckdb"]
 
 _KINDS = {exp.Insert: "insert", exp.Update: "update", exp.Delete: "delete"}
 

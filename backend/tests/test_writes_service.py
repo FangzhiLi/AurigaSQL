@@ -8,7 +8,7 @@ from unittest import mock
 
 from data.models import DataSource
 from data.writes import service as service_mod
-from data.writes.adapters import PostgresWriteAdapter, SqliteWriteAdapter
+from data.writes.adapters import DuckDbWriteAdapter, PostgresWriteAdapter, SqliteWriteAdapter
 from data.writes.guard import WriteRejected
 from data.writes.log import WriteLog
 from data.writes.service import WriteConflict, WriteService
@@ -264,6 +264,38 @@ class SqliteServiceTests(ServiceCases, unittest.TestCase):
             return conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
         finally:
             conn.close()
+
+
+class DuckDbServiceTests(ServiceCases, unittest.TestCase):
+    dialect = "duckdb"
+    now = "now()::TIMESTAMP"
+
+    def setUp(self):
+        import duckdb
+
+        self.duckdb = duckdb
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = str(Path(tmp.name) / "t.duckdb")
+        with duckdb.connect(self.db) as conn:
+            conn.execute("CREATE SEQUENCE items_id START 1")
+            conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY DEFAULT nextval('items_id'), status VARCHAR, ts TIMESTAMP)")
+            conn.execute("INSERT INTO items (status) VALUES ('a'),('b'),('c')")
+            conn.execute("CREATE TABLE nopk (v INTEGER)")
+            conn.execute("INSERT INTO nopk VALUES (1)")
+        source = DataSource(id="s", source_group="g", engine="duckdb", display_name="s", ready=True, db_path=self.db)
+        self.log = WriteLog(Path(tmp.name) / "log.json")
+        self.source = source
+        self.adapter = DuckDbWriteAdapter(self.db)
+        self.service = WriteService(source, self.adapter, self.log)
+
+    def run_sql(self, sql):
+        with self.duckdb.connect(self.db) as conn:
+            conn.execute(sql)
+
+    def rows(self):
+        with self.duckdb.connect(self.db) as conn:
+            return conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
 
 
 @unittest.skipUnless(PG_DSN, "AURIGASQL_TEST_PG_ADMIN_DSN not set")

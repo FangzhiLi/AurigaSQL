@@ -1,7 +1,7 @@
 """Env-defined writable test sources.
 
-Exactly one SQLite file and one Postgres database can be made writable for the AI
-agent, and only while ``AURIGASQL_ENABLE_TEST_WRITES=true``. Bundled demo SQLite
+Exactly one SQLite file, one DuckDB file and one Postgres database can be made writable
+for the AI agent, and only while ``AURIGASQL_ENABLE_TEST_WRITES=true``. Bundled demo SQLite
 databases are writable through per-user copies (see ``demo_copies``); every other
 source stays read-only.
 """
@@ -15,6 +15,7 @@ from . import demo_copies
 from .models import DataSource
 
 SQLITE_ID = "test-write:sqlite"
+DUCKDB_ID = "test-write:duckdb"
 POSTGRES_ID = "test-write:postgres"
 SOURCE_GROUP = "test_write"
 SUFFIX = " · test, writable"
@@ -52,6 +53,13 @@ def list_test_write_sources() -> list[DataSource]:
         name = os.environ.get("AURIGASQL_TEST_WRITE_LABEL") or f"{path.stem}{SUFFIX}"
         sources.append(DataSource(
             id=SQLITE_ID, source_group=SOURCE_GROUP, engine="sqlite", display_name=name, ready=True,
+            source_type="test_write", database=path.stem, db_path=path,
+        ))
+    duckdb_path = os.environ.get("AURIGASQL_TEST_WRITE_DUCKDB")
+    if duckdb_path and Path(duckdb_path).is_file():
+        path = Path(duckdb_path)
+        sources.append(DataSource(
+            id=DUCKDB_ID, source_group=SOURCE_GROUP, engine="duckdb", display_name=f"{path.stem}{SUFFIX}", ready=True,
             source_type="test_write", database=path.stem, db_path=path,
         ))
     dsn = os.environ.get("AURIGASQL_TEST_WRITE_PG_DSN")

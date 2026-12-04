@@ -11,6 +11,7 @@ from unittest import mock
 
 from data.writes import adapters as adapters_mod
 from data.writes.adapters import (
+    DuckDbWriteAdapter,
     PostgresWriteAdapter,
     SqliteWriteAdapter,
     adapter_for,
@@ -446,6 +447,186 @@ class PostgresAdapterTests(AdapterCases, unittest.TestCase):
             id="p", source_group="g", engine="postgres", display_name="p", ready=True, dsn=PG_DSN
         )
         self.assertIsInstance(adapter_for(source), PostgresWriteAdapter)
+
+
+class DuckDbAdapterTests(AdapterCases, unittest.TestCase):
+    dialect = "duckdb"
+    slow_update_sql = (
+        "UPDATE orders SET note = (SELECT sum(hash(x))::VARCHAR FROM range(100000000000) t(x)) WHERE id = 1"
+    )
+
+    def setUp(self):
+        import duckdb
+
+        self.duckdb = duckdb
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = str(Path(self.tmp.name) / "t.duckdb")
+        with duckdb.connect(self.path) as conn:
+            conn.execute(
+                "CREATE TABLE orders (id INTEGER PRIMARY KEY, status VARCHAR, amount DECIMAL(10,2), "
+                "shipped_at TIMESTAMP NULL, note VARCHAR NULL)"
+            )
+            for sql in ROWS_SQL:
+                conn.execute(sql)
+        self.adapter = DuckDbWriteAdapter(self.path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _query(self, sql):
+        with self.duckdb.connect(self.path) as conn:
+            return conn.execute(sql).fetchone()
+
+    def row(self, row_id):
+        return self._query(f"SELECT * FROM orders WHERE id={row_id}")
+
+    original_row = row
+
+    def trigger_count(self):
+        return 0  # DuckDB has no triggers; capture uses RETURNING
+
+    def ddl(self, sql):
+        with self.duckdb.connect(self.path) as conn:
+            conn.execute(sql)
+
+    def break_rollback(self):
+        real = self.adapter._connect
+
+        class Proxy:
+            def __init__(self, conn):
+                self._c = conn
+
+            def execute(self, sql, *a):
+                if sql == "ROLLBACK":
+                    raise RuntimeError("rollback failed")
+                return self._c.execute(sql, *a)
+
+            def __getattr__(self, name):
+                return getattr(self._c, name)
+
+        self.adapter._connect = lambda: Proxy(real())
+
+    # DuckDB has no triggers and refuses cascading foreign keys, so those guards have nothing to catch.
+    def test_check_table_rejects_user_triggers(self):
+        self.skipTest("DuckDB has no triggers")
+
+    def test_run_captured_checks_table_first(self):
+        self.skipTest("DuckDB has no triggers")
+
+    def test_check_table_rejects_side_effect_foreign_keys(self):
+        self.ddl("CREATE TABLE fk_parent (id INTEGER PRIMARY KEY)")
+        with self.assertRaises(Exception):
+            self.ddl("CREATE TABLE fk_child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES fk_parent(id) ON DELETE CASCADE)")
+
+    def test_check_table_rejects_generated_columns(self):
+        self.ddl("CREATE TABLE gen_t (id INTEGER PRIMARY KEY, a INTEGER, g INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL)")
+        with self.assertRaises(WriteRejected):
+            self.adapter.check_table("gen_t")
+
+    def test_types_decode(self):
+        ch = self.adapter.run_captured(self.parse("UPDATE orders SET status='x' WHERE id=4"), commit=False)
+        before = ch[0].before
+        self.assertEqual(before["amount"], {"$decimal": "12.50"})
+        self.assertEqual(before["shipped_at"], {"$ts": "2024-03-01T10:30:00"})
+        self.assertIsNone(before["note"])
+
+    def test_update_that_moves_the_primary_key_pairs_rows(self):
+        ch = self.adapter.run_captured(self.parse("UPDATE orders SET id = id + 100 WHERE id IN (1, 2)"), commit=True)
+        self.assertEqual(sorted((c.before["id"], c.after["id"]) for c in ch), [(1, 101), (2, 102)])
+        self.assertEqual(sorted((c.before["status"], c.after["status"]) for c in ch), [("pending", "pending")] * 2)
+        self.assertIsNone(self.row(1))
+        self.assertEqual(self.row(101)[1], "pending")
+
+    def test_primary_key_swap_in_one_statement(self):
+        ch = self.adapter.run_captured(
+            self.parse("UPDATE orders SET id = CASE id WHEN 1 THEN 2 ELSE 1 END WHERE id IN (1, 2)"), commit=False
+        )
+        self.assertEqual(sorted((c.before["id"], c.after["id"], c.after["note"]) for c in ch), [(1, 2, None), (2, 1, "a")])
+
+    def test_update_with_alias_and_tuple_set(self):
+        ch = self.adapter.run_captured(
+            self.parse("UPDATE orders AS o SET (status, note) = ('s', 'n') WHERE o.id = 5"), commit=False
+        )
+        self.assertEqual([(c.before["status"], c.after["status"], c.after["note"]) for c in ch], [("done", "s", "n")])
+
+    def test_volatile_value_in_non_key_update_is_allowed(self):
+        ch = self.adapter.run_captured(self.parse("UPDATE orders SET note = random()::VARCHAR WHERE id = 1"), commit=False)
+        self.assertEqual(len(ch), 1)
+        self.assertIsNotNone(ch[0].after["note"])
+
+    def test_volatile_primary_key_update_is_refused(self):
+        with self.assertRaises(WriteRejected):
+            self.adapter.run_captured(
+                self.parse("UPDATE orders SET id = 1000 + CAST(random() * 1000000 AS INTEGER) WHERE id = 1"), commit=True
+            )
+        self.assertIsNotNone(self.row(1))
+
+    def test_nondeterministic_where_is_refused(self):
+        for _ in range(5):  # random() picks a different subset for the preview SELECT and the UPDATE
+            try:
+                self.adapter.run_captured(self.parse("UPDATE orders SET note = 'r' WHERE random() < 0.5"), commit=False)
+            except WriteRejected:
+                return
+        self.skipTest("random() happened to agree every time")
+
+    def test_returning_in_the_statement_is_refused(self):
+        with self.assertRaises(WriteRejected):
+            self.adapter.run_captured(self.parse("DELETE FROM orders WHERE id = 1 RETURNING id"), commit=True)
+        self.assertIsNotNone(self.row(1))
+
+    def test_unsupported_column_types_are_rejected(self):
+        for ddl_type, value in [("INTEGER[]", "[1, 2]"), ("JSON", "'{\"a\": 1}'"), ("BLOB", "'\\x00'::BLOB"), ("INTERVAL", "INTERVAL 1 DAY")]:
+            with self.subTest(type=ddl_type):
+                self.ddl("DROP TABLE IF EXISTS odd")
+                self.ddl(f"CREATE TABLE odd (id INTEGER PRIMARY KEY, v {ddl_type})")
+                self.ddl(f"INSERT INTO odd VALUES (1, {value})")
+                with self.assertRaises(WriteRejected):
+                    self.adapter.run_captured(self.parse("UPDATE odd SET id = 2"), commit=True)
+                self.assertEqual(self._query("SELECT id FROM odd")[0], 1)
+
+    def test_supported_types_all_capture(self):
+        self.ddl(
+            "CREATE TABLE typed (id BIGINT PRIMARY KEY, a SMALLINT, b REAL, c VARCHAR, e BOOLEAN, "
+            "f DATE, g TIMESTAMP, h UUID, i HUGEINT, j UBIGINT)"
+        )
+        self.ddl(
+            "INSERT INTO typed VALUES (1, 2, 1.5, 'ab', true, '2024-01-02', '2024-01-02 03:04:05.123456', "
+            "'123e4567-e89b-12d3-a456-426614174000', 170141183460469231731687303715884105727, 18446744073709551615)"
+        )
+        original = self._query("SELECT * FROM typed")
+        ch = self.adapter.run_captured(self.parse("UPDATE typed SET a = 3, b = 0.1, h = gen_random_uuid()"), commit=True)
+        with self.adapter.transaction() as tx:
+            self.assertEqual(tx.fetch("typed", ["id"], [(1,)])[(1,)], ch[0].after)
+            tx.update("typed", ["id"], [{k: decode_value(v) for k, v in ch[0].before.items()}])
+        self.assertEqual(self._query("SELECT * FROM typed"), original)
+
+    def test_uuid_primary_key_round_trips(self):
+        self.ddl("CREATE TABLE u (id UUID PRIMARY KEY, v INTEGER)")
+        self.ddl("INSERT INTO u VALUES ('123e4567-e89b-12d3-a456-426614174000', 1)")
+        ch = self.adapter.run_captured(self.parse("DELETE FROM u"), commit=True)
+        key = (ch[0].before["id"],)
+        with self.adapter.transaction() as tx:
+            self.assertIsNone(tx.fetch("u", ["id"], [key])[key])
+            tx.insert("u", [ch[0].before])
+            self.assertEqual(tx.fetch("u", ["id"], [key])[key], ch[0].before)
+
+    def test_writer_waits_for_a_read_only_connection(self):
+        ro = self.duckdb.connect(self.path, read_only=True)
+        import threading
+
+        threading.Timer(0.3, ro.close).start()
+        self.adapter.run_captured(self.parse("UPDATE orders SET note = 'w' WHERE id = 1"), commit=True)
+        self.assertEqual(self.row(1)[4], "w")
+
+    def test_missing_file_is_not_created(self):
+        missing = Path(self.tmp.name) / "gone.duckdb"
+        with self.assertRaises(Exception):
+            DuckDbWriteAdapter(str(missing)).primary_key("orders")
+        self.assertFalse(missing.exists())
+
+    def test_adapter_for_duckdb(self):
+        source = DataSource(id="d", source_group="g", engine="duckdb", display_name="d", ready=True, db_path=self.path)
+        self.assertIsInstance(adapter_for(source), DuckDbWriteAdapter)
 
 
 class ValueCodecTests(unittest.TestCase):
