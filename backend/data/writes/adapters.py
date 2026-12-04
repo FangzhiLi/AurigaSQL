@@ -566,6 +566,15 @@ _DUCK_SUPPORTED_TYPES = {
 }
 # A read-only DuckDB connection in this process (the agent's) blocks a read-write one until it closes.
 _DUCK_BUSY_SECS = 30
+# DuckDB aborts the second of two concurrent transactions that change the same rows (previews run outside
+# the source lock), so the adapter runs one transaction per database file at a time.
+_duck_locks: dict[str, threading.Lock] = {}
+_duck_locks_guard = threading.Lock()
+
+
+def _duck_lock(db_path: str) -> threading.Lock:
+    with _duck_locks_guard:
+        return _duck_locks.setdefault(str(Path(db_path).resolve()), threading.Lock())
 
 
 def _duck_supported(typ: str) -> bool:
@@ -656,17 +665,18 @@ class DuckDbWriteAdapter:
 
     @contextmanager
     def _session(self):
-        """A connection in an open transaction, interrupted once WRITE_TIMEOUT_SECS have passed."""
-        conn = self._connect()
-        timer = threading.Timer(WRITE_TIMEOUT_SECS, conn.interrupt)
-        timer.daemon = True
-        try:
-            timer.start()
-            conn.execute("BEGIN TRANSACTION")
-            yield conn
-        finally:
-            timer.cancel()
-            conn.close()
+        """A connection in an open transaction, interrupted once WRITE_TIMEOUT_SECS have passed; one per file at a time."""
+        with _duck_lock(self.db_path):
+            conn = self._connect()
+            timer = threading.Timer(WRITE_TIMEOUT_SECS, conn.interrupt)
+            timer.daemon = True
+            try:
+                timer.start()
+                conn.execute("BEGIN TRANSACTION")
+                yield conn
+            finally:
+                timer.cancel()
+                conn.close()
 
     @staticmethod
     def _rollback(conn) -> None:

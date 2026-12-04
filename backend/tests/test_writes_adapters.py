@@ -618,6 +618,30 @@ class DuckDbAdapterTests(AdapterCases, unittest.TestCase):
         self.adapter.run_captured(self.parse("UPDATE orders SET note = 'w' WHERE id = 1"), commit=True)
         self.assertEqual(self.row(1)[4], "w")
 
+    def test_concurrent_writes_on_the_same_rows_do_not_conflict(self):
+        """DuckDB aborts concurrent transactions that touch the same rows; the adapter must serialize them."""
+        import threading
+
+        errors = []
+
+        def worker(n):
+            try:
+                for i in range(15):
+                    self.adapter.run_captured(
+                        self.parse(f"UPDATE orders SET note = 'w{n}-{i}' WHERE id IN (1, 2, 3)"), commit=(i % 2 == 0)
+                    )
+                    with self.adapter.transaction() as tx:
+                        tx.update("orders", ["id"], [{"id": 4, "note": f"t{n}-{i}"}])
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+
     def test_missing_file_is_not_created(self):
         missing = Path(self.tmp.name) / "gone.duckdb"
         with self.assertRaises(Exception):
