@@ -58,15 +58,15 @@ describe("WriteConfirmCard", () => {
     expect(html).not.toContain("<button");
   });
 
-  it.each(["applied", "reverted"] as const)("reads Applied for a %s write in chat (the round frame shows a revert)", (status) => {
+  it.each(["applied", "reverted"] as const)("reads the write line for a %s write in chat (the round frame shows a revert)", (status) => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
-    expect(html).toContain("Updated 1 row in orders");
+    expect(html).toContain("Update 1 row in orders");
     expect(html).not.toContain("<button");
   });
 
   it.each([
-    ["applied", "Updated 1 row in orders"],
-    ["reset", "Updated 1 row in orders"],
+    ["applied", "Update 1 row in orders"],
+    ["reset", "Update 1 row in orders"],
     ["reverted", "Reverted"],
   ] as const)("keeps one line for a %s write on the canvas", (status, line) => {
     const html = renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={{ ...write, rowCount: 1, status }} onAnswer={noop} />);
@@ -293,7 +293,7 @@ describe("WriteConfirmCard once applied", () => {
   it("waits for the round's result before showing the line in chat, not on the canvas", () => {
     const applied = { ...write, status: "applied" as const };
     expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={applied} settling onAnswer={noop} />)).toBe("");
-    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={applied} onAnswer={noop} />)).toContain("Updated 2 rows in orders");
-    expect(renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={applied} settling onAnswer={noop} />)).toContain("Updated 2 rows in orders");
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={applied} onAnswer={noop} />)).toContain("Update 2 rows in orders");
+    expect(renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={applied} settling onAnswer={noop} />)).toContain("Update 2 rows in orders");
   });
 });

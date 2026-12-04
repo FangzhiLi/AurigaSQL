@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffTable, restoredLine, rowsLabel, writeDone, writeQuestion } from "./rowTable";
+import { diffTable, restoredLine, rowsLabel, writeLine, writeQuestion } from "./rowTable";
 
 describe("diffTable", () => {
   it("shows the changed columns of updated rows as before and after", () => {
@@ -46,9 +46,9 @@ describe("write copy", () => {
     expect(writeQuestion("insert", 1, "orders")).toBe("Add 1 row to orders?");
     expect(writeQuestion("delete", 2, "orders")).toBe("Delete 2 rows from orders?");
     expect(rowsLabel(0)).toBe("0 rows");
-    expect(writeDone("update", 3, "orders")).toBe("Updated 3 rows in orders");
-    expect(writeDone("insert", 1, "orders")).toBe("Added 1 row to orders");
-    expect(writeDone("delete", 2, "orders")).toBe("Deleted 2 rows from orders");
+    expect(writeLine("update", 3, "orders")).toBe("Update 3 rows in orders");
+    expect(writeLine("insert", 1, "orders")).toBe("Add 1 row to orders");
+    expect(writeLine("delete", 2, "orders")).toBe("Delete 2 rows from orders");
     expect(restoredLine(3)).toBe("3 rows restored");
   });
 });

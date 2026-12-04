@@ -10,7 +10,7 @@ export const PREVIEW_ROWS = 10;
 /** The result of a round that changed data: the rows the writes changed, from the writes themselves
  *  (updates as before → after, added rows in green, deleted rows struck through). With `restore`,
  *  the rows a revert of these writes put back: each write read backwards. No title of its own: the
- *  line above it ("Deleted 182 rows from satscores", "182 rows restored") already says what changed. */
+ *  line above it ("Delete 182 rows from satscores", "182 rows restored") already says what changed. */
 export function WriteRowsResult({
   writes,
   variant,

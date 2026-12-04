@@ -60,18 +60,15 @@ export function rowsLabel(n: number): string {
 
 const VERBS: Record<string, [string, string]> = { insert: ["Add", "to"], update: ["Update", "in"], delete: ["Delete", "from"] };
 
-/** "Update 3 rows in orders?", "Add 1 row to orders?", "Delete 2 rows from orders?" */
-export function writeQuestion(kind: string, rowCount: number, table: string): string {
+/** A write in one line, as the settled card shows it: "Update 3 rows in orders", "Add 1 row to orders". */
+export function writeLine(kind: string, rowCount: number, table: string): string {
   const [verb, prep] = VERBS[kind] ?? ["Change", "in"];
-  return `${verb} ${rowsLabel(rowCount)} ${prep} ${table}?`;
+  return `${verb} ${rowsLabel(rowCount)} ${prep} ${table}`;
 }
 
-const DONE: Record<string, [string, string]> = { insert: ["Added", "to"], update: ["Updated", "in"], delete: ["Deleted", "from"] };
-
-/** A settled write in one line: "Updated 3 rows in orders", "Added 1 row to orders". */
-export function writeDone(kind: string, rowCount: number, table: string): string {
-  const [verb, prep] = DONE[kind] ?? ["Changed", "in"];
-  return `${verb} ${rowsLabel(rowCount)} ${prep} ${table}`;
+/** The confirm card's question: "Update 3 rows in orders?", "Delete 2 rows from orders?" */
+export function writeQuestion(kind: string, rowCount: number, table: string): string {
+  return `${writeLine(kind, rowCount, table)}?`;
 }
 
 /** "3 rows restored" */

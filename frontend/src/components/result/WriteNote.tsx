@@ -14,7 +14,7 @@ export function WriteNoteGate({ hide, children }: { hide: boolean; children: Rea
 }
 
 /** Small grey "Reverted" tag on a round whose writes were undone. A round that still holds its
- *  change has no tag: the line above its result already says "Deleted 182 rows from satscores". */
+ *  change has no tag: the line above its result already says "Delete 182 rows from satscores". */
 export function RoundTag({ change, className }: { change: RoundChange | null | undefined; className?: string }) {
   if (change?.state !== "reverted") return null;
   return (

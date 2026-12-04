@@ -5,18 +5,18 @@ import { BubblePop, usePopDismiss } from "./BubblePop";
 import { CardButtons, CardError, ConfirmShell, type CardVariant } from "./ConfirmShell";
 import { guardAnswer } from "./guardAnswer";
 import { RowDiffTable } from "./RowDiffTable";
-import { diffTable, writeDone, writeQuestion } from "./rowTable";
+import { diffTable, writeLine, writeQuestion } from "./rowTable";
 
 export const DISCARDED_LINE = "No changes made";
 
-/** The settled card as one muted line. A reset write reads "Updated …" like an applied one. A
- *  reverted write still reads "Updated …" in chat: the round's grey frame and its "Reverted" tag
+/** The settled card as one muted line. A reset write reads "Update …" like an applied one. A
+ *  reverted write still reads "Update …" in chat: the round's grey frame and its "Reverted" tag
  *  say it was undone. */
 function collapsedLine(write: WriteSummary, variant: CardVariant): string {
   if (write.status === "discarded") {
     return write.reason === "conflict" ? "Not applied: data changed since preview" : DISCARDED_LINE;
   }
-  if (write.status === "applied" || write.status === "reset" || variant === "chat") return writeDone(write.kind, write.rowCount, write.table);
+  if (write.status === "applied" || write.status === "reset" || variant === "chat") return writeLine(write.kind, write.rowCount, write.table);
   return "Reverted";
 }
 
@@ -49,7 +49,7 @@ export function WriteConfirmCard({
     || (write.status === "discarded" && write.reason !== "conflict" && pop.phase !== "popping");
   // Cancel ends the turn on the server right away, so the card settles as soon as the burst is over.
   if (declined) return <Line text={DISCARDED_LINE} variant={variant} />;
-  // In chat the "Updated 3 rows in orders" line waits for the round's result, like the round's frame.
+  // In chat the "Update 3 rows in orders" line waits for the round's result, like the round's frame.
   if (write.status === "applied" && variant === "chat" && settling) return null;
   if (write.status !== "pending" && pop.phase !== "popping") {
     return <Line text={collapsedLine(write, variant)} variant={variant} error={error} />;
