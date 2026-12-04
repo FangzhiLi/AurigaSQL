@@ -22,9 +22,10 @@ describe("reverted turn styling", () => {
     expect(html).toContain("reverted-stripes");
     expect(html).toContain(">Reverted</span>");
   });
-  it("tags the Final Result card of a round that changed data with what it did", () => {
+  it("leaves the Final Result card of a round that changed data untagged: the line above says it", () => {
     const html = card("answer", false, { state: "changed", rows: 3, tables: ["orders"], kinds: ["update"] });
-    expect(html).toContain(">Updated 3 rows</span>");
+    expect(html).not.toContain("Updated 3 rows");
+    expect(html).not.toContain("Reverted");
     expect(html).not.toContain("reverted-stripes");
   });
   it("leaves other answer cards and question cards alone", () => {

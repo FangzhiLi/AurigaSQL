@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
-import { roundChangeText, roundTagLabel, type RoundChange } from "../../lib/writeState";
+import { roundChangeText, type RoundChange } from "../../lib/writeState";
 
 /** A muted one-line note above a round's result (a refused write, or the agent's own explanation). */
 export function WriteNote({ text }: { text: string | null | undefined }) {
@@ -13,20 +13,16 @@ export function WriteNoteGate({ hide, children }: { hide: boolean; children: Rea
   return hide ? null : <>{children}</>;
 }
 
-/** Small tag on a result: what the round did ("Deleted 182 rows") in the accent colour, "Reverted" in grey. */
+/** Small grey "Reverted" tag on a round whose writes were undone. A round that still holds its
+ *  change has no tag: the line above its result already says "Deleted 182 rows from satscores". */
 export function RoundTag({ change, className }: { change: RoundChange | null | undefined; className?: string }) {
-  if (!change) return null;
-  const reverted = change.state === "reverted";
+  if (change?.state !== "reverted") return null;
   return (
     <span
       title={roundChangeText(change)}
-      className={cn(
-        "shrink-0 rounded-full border bg-card px-2 py-px text-[10.5px] font-medium",
-        reverted ? "border-line text-muted" : "border-accent/50 text-accent",
-        className,
-      )}
+      className={cn("shrink-0 rounded-full border border-line bg-card px-2 py-px text-[10.5px] font-medium text-muted", className)}
     >
-      {roundTagLabel(change)}
+      Reverted
     </span>
   );
 }
