@@ -48,6 +48,17 @@ def _record_from_dict(d: dict) -> WriteRecord:
     return WriteRecord(**d)
 
 
+def _fsync_dir(path: Path) -> None:
+    """Make a rename in this directory durable (POSIX; Windows cannot open a directory for this)."""
+    if os.name != "posix":
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 class WriteLog:
     def __init__(self, path: Path):
         self._path = Path(path)
@@ -86,8 +97,14 @@ class WriteLog:
         }
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
+        # On disk before the rename, and the rename itself on disk before returning: apply and revert save
+        # their intent just before a database commit, so a save must survive a power loss, not only a crash.
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data))
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, self._path)
+        _fsync_dir(self._path.parent)
 
     def next_write_id(self) -> str:
         with self._lock:
