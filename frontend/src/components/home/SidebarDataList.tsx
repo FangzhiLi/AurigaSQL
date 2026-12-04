@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { AlertCircle, ArrowRight, Check, ChevronDown, ChevronRight, Database, Pencil, Search, Sparkles, Trash2, Undo, Unplug, X } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ChevronRight, Database, Pencil, Search, Sparkles, Trash2, Undo, Unplug, X } from "lucide-react";
 import type { DataSource, DemoGroupId } from "../../api/bff";
 import { cn } from "../../lib/cn";
 import {
@@ -15,7 +15,7 @@ import { useOpenSettings } from "../../state/settingsContext";
 import { DialectIcon } from "./DialectIcon";
 
 /** "home" picks the source for the next question; "chat" belongs to an open conversation,
- *  whose source is fixed, so picking a source starts a new chat instead. */
+ *  whose source is fixed, so its rows only show the sources and cannot be picked. */
 export type DataListMode = "home" | "chat";
 
 type DataListProps = {
@@ -71,30 +71,27 @@ function ThisChatTag() {
   return <span className="rounded-full bg-accent px-1.5 py-px text-[10px] font-semibold text-accent-ink">This chat</span>;
 }
 
-function NewChatHint() {
-  return (
-    <span className="ml-auto hidden shrink-0 items-center gap-1 text-[11px] font-medium text-accent group-hover:inline-flex">
-      New chat
-      <ArrowRight className="h-3 w-3" />
-    </span>
-  );
-}
-
 function AutoRow(props: DataListProps) {
   const chat = props.mode === "chat";
   const selected = !chat && props.selectedSourceId === null;
+  const content = (
+    <>
+      <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
+      <span className="truncate">Auto</span>
+      {selected && <Check className="ml-auto h-3.5 w-3.5 shrink-0" />}
+    </>
+  );
+  // A chat's source is fixed, so on the chat page Auto is shown but cannot be picked.
+  if (chat) return <div className={cn(ROW, "text-ink")}>{content}</div>;
   return (
     <button
       type="button"
       onClick={props.onSelectAuto}
       aria-current={selected ? "true" : undefined}
-      // On the chat page this row starts a new chat; on home the tooltip explains what Auto does.
-      title={chat ? "New chat with Auto" : "AurigaSQL picks the best database for each question"}
+      title="AurigaSQL picks the best database for each question"
       className={cn("group", ROW, selected ? "bg-accent-soft font-medium text-accent" : "text-ink hover:bg-hover")}
     >
-      <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
-      <span className="truncate">Auto</span>
-      {selected ? <Check className="ml-auto h-3.5 w-3.5 shrink-0" /> : chat ? <NewChatHint /> : null}
+      {content}
     </button>
   );
 }
@@ -256,7 +253,24 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
     );
   }
 
-  const selected = !chat && isCurrent;
+  // The chat's source is fixed: the other sources are listed (with Delete / Reset) but cannot be picked.
+  if (chat) {
+    return (
+      <div data-source-id={source.id} className="group rounded-[9px]">
+        <div className="flex items-center gap-1">
+        <span className={cn(ROW, "text-ink")}>
+          <DialectIcon dialect={source.engine} decorative className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{name}</span>
+        </span>
+        {deleteButton}
+        {resetButton}
+        </div>
+        {resetLine}
+      </div>
+    );
+  }
+
+  const selected = isCurrent;
   return (
     <div data-source-id={source.id} className={cn("group rounded-[9px]", selected ? "bg-accent-soft" : "hover:bg-hover")}>
       <div className="flex items-center gap-1">
@@ -264,7 +278,7 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
         type="button"
         onClick={() => props.onSelect(source)}
         aria-current={selected ? "true" : undefined}
-        title={chat ? `New chat with ${source.display_name}` : source.db_path ?? source.database ?? source.display_name}
+        title={source.db_path ?? source.database ?? source.display_name}
         className={cn(ROW, "hover:bg-transparent", selected ? "font-medium text-accent" : "text-ink")}
       >
         <DialectIcon dialect={source.engine} decorative className="h-3.5 w-3.5 shrink-0" />
@@ -273,7 +287,6 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
           <span className="ml-auto shrink-0 rounded-full bg-accent-soft px-1.5 py-px text-[10px] font-semibold text-accent">Suggested</span>
         )}
         {selected && <Check className="ml-auto h-3.5 w-3.5 shrink-0" />}
-        {chat && !suggested && <NewChatHint />}
       </button>
       {deleteButton}
       {resetButton}

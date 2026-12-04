@@ -266,8 +266,6 @@ export function AgentResultPage(props: {
   onStop: (id: string) => void;
   onOpenLlmConfig?: () => void;
   dataSources?: DataSource[];
-  /** The chat's source is fixed: picking one in the Data tab starts a new chat (null = Auto). */
-  onStartChatWithSource?: (source: DataSource | null) => void;
   onDeleteDataSource?: (source: DataSource) => void;
   onDisconnectDemoGroup?: (groupId: DemoGroupId) => void;
   onResetSource?: (source: DataSource) => Promise<void>;
@@ -553,8 +551,6 @@ export function AgentResultPage(props: {
         dataSourceMode="chat"
         selectedDataSourceId={conv.source?.id ?? null}
         selectedDataSourceName={conv.source?.display_name ?? conv.database}
-        onSelectDataSource={(source) => props.onStartChatWithSource?.(source)}
-        onSelectAutoDataSource={() => props.onStartChatWithSource?.(null)}
         onDeleteDataSource={props.onDeleteDataSource}
         onDisconnectDemoGroup={props.onDisconnectDemoGroup}
         onResetSource={props.onResetSource}

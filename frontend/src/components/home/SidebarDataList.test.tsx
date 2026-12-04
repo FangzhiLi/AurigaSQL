@@ -98,16 +98,18 @@ describe("DataListView", () => {
     const html = view([pg, mysql], { mode: "chat", selectedSourceId: "u1" });
     expect(html).toContain("This chat");
     expect(html).not.toContain('aria-current="true"');
-    expect(html).toContain('title="New chat with test mysql"');
-    expect(html).toContain('title="New chat with Auto"');
-    // Clicking the chat's own source does nothing, so it is not a button.
-    expect(html).not.toContain('title="New chat with PG superhero"');
+    // A chat's source is fixed: no row offers to start a new chat, and none is a button.
+    expect(html).not.toContain("New chat");
+    expect(html).toContain("test mysql");
+    expect(html).toContain("Auto");
+    expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*(test mysql|PG superhero|>Auto<)/s);
   });
 
   it("marks nothing in chat mode while the chat is still choosing", () => {
     const html = view([pg, mysql], { mode: "chat", selectedSourceId: null });
     expect(html).not.toContain("This chat");
-    expect(html).toContain('title="New chat with PG superhero"');
+    expect(html).not.toContain("New chat");
+    expect(html).toContain("PG superhero");
   });
 
   it("collapses demo groups and caps groups at four", () => {
