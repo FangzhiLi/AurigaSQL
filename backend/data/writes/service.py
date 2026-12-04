@@ -1,6 +1,7 @@
 """Preview, apply and discard agent writes; the apply is checked against what the user approved."""
 
 import json
+import logging
 import os
 import threading
 import time
@@ -11,6 +12,8 @@ from data.models import DataSource
 from data.writes.adapters import RowChange, RowTxn, WriteAdapter, decode_value
 from data.writes.guard import WriteRejected, WriteStatement, parse_write_statement
 from data.writes.log import WriteLog, WriteRecord
+
+logger = logging.getLogger(__name__)
 
 MAX_WRITE_ROWS = 1000  # default; AURIGASQL_TEST_WRITE_MAX_ROWS overrides it
 
@@ -141,21 +144,39 @@ def _walk(writes: list[WriteRecord]) -> tuple[_Expected, dict[str, dict]]:
     return expected, gaps
 
 
-def _changed_rows(tx: RowTxn, writes: list[WriteRecord]) -> list[dict]:
-    """Lock the rows and list those changed outside AurigaSQL, between the writes or since the newest."""
-    expected, changed = _walk(writes)
+def _restored(writes: list[WriteRecord]) -> _Expected:
+    """Per key: the row there before the oldest of these writes touched it (None where there was none),
+    i.e. what reverting all of them leaves."""
+    out: _Expected = {}
+    for rec in sorted(writes, key=_order):
+        for kid, (key, found) in _befores(rec).items():
+            out.setdefault(kid, (rec.table, rec.pk, key, found))
+    return out
+
+
+def _live_differences(tx: RowTxn, expected: _Expected) -> dict[str, dict]:
+    """Lock the rows and return those whose live state is not the expected one, by key id."""
     groups: dict[tuple[str, tuple[str, ...]], list[tuple[str, tuple, dict | None]]] = {}
     for kid, (table, pk, key, row) in expected.items():
         groups.setdefault((table, tuple(pk)), []).append((kid, key, row))
+    out: dict[str, dict] = {}
     for (table, pk), items in groups.items():
         keys = [tuple(decode_value(v) for v in key) for _, key, _ in items]
         current = tx.fetch(table, list(pk), keys)
         for (kid, key, want), lookup in zip(items, keys):
             got = current[lookup]
-            if got != want and kid not in changed:
-                changed[kid] = {
+            if got != want:
+                out[kid] = {
                     "table": table, "key": dict(zip(pk, key)), "expected": want, "current": got, "found_by_write": None,
                 }
+    return out
+
+
+def _changed_rows(tx: RowTxn, writes: list[WriteRecord]) -> list[dict]:
+    """Lock the rows and list those changed outside AurigaSQL, between the writes or since the newest."""
+    expected, changed = _walk(writes)
+    for kid, row in _live_differences(tx, expected).items():
+        changed.setdefault(kid, row)
     return list(changed.values())
 
 
@@ -200,6 +221,66 @@ class WriteService:
         self.log = log
         self._lock = source_lock(source.id)
         self._plans: dict[str, RevertPlan] = {}
+        # Callers such as open_demo_copy build the service while holding the source lock (it is not
+        # reentrant), so only try it: every apply and revert settles first anyway.
+        if self._lock.acquire(blocking=False):
+            try:
+                self._recover()
+            finally:
+                self._lock.release()
+
+    # ---- writes a crash left half-way ----
+    #
+    # apply and execute_revert save the record as applying / reverting, with what they are about to commit,
+    # before the database commit, and as applied / reverted after it. A record still applying or reverting
+    # therefore names a commit that may or may not have happened; the data says which.
+
+    def _recover(self) -> None:
+        """Settle every applying / reverting record. Call with the source lock held; never raises."""
+        unsettled = self.log.unsettled()
+        for rec in [r for r in unsettled if r.status == "applying"]:
+            self._settle_apply(rec)
+        groups: dict[str | None, list[WriteRecord]] = {}
+        for rec in unsettled:
+            if rec.status == "reverting":
+                groups.setdefault(rec.reverted_by, []).append(rec)
+        for plan_id, writes in groups.items():
+            self._settle_revert(plan_id, writes)
+
+    def _settle_apply(self, rec: WriteRecord) -> None:
+        """applying -> applied if the data shows the write, discarded if it shows the rows untouched.
+        If it shows neither (changed outside since), applied: a revert then shows the difference
+        instead of the change being lost from the log."""
+        try:
+            with self.adapter.transaction() as tx:
+                committed = not _live_differences(tx, _walk([rec])[0])
+                untouched = not committed and not _live_differences(tx, _restored([rec]))
+            if untouched:
+                rec.status, rec.changes, rec.applied_at = "discarded", [], None
+            else:
+                if not committed:
+                    logger.warning("Write %s: rows match neither side of the write; keeping it as applied.", rec.id)
+                rec.status = "applied"
+            self.log.update(rec)
+        except Exception:
+            logger.exception("Could not settle write %s; it stays %s until the next try.", rec.id, rec.status)
+
+    def _settle_revert(self, plan_id: str | None, writes: list[WriteRecord]) -> None:
+        """reverting -> reverted if the data shows the rows restored, else back to applied (as in
+        _settle_apply, a revert of the applied write then shows any difference)."""
+        try:
+            with self.adapter.transaction() as tx:
+                reverted = not _live_differences(tx, _restored(writes))
+                if not reverted and _live_differences(tx, _walk(writes)[0]):
+                    logger.warning("Revert %s: rows match neither side; keeping its writes as applied.", plan_id)
+            for rec in writes:
+                rec.status = "reverted" if reverted else "applied"
+                if not reverted:
+                    rec.reverted_by = None
+            entry = {"id": plan_id, "write_ids": [r.id for r in writes], "at": time.time()} if reverted else None
+            self.log.update_many(writes, revert=entry)
+        except Exception:
+            logger.exception("Could not settle revert %s; its writes stay reverting until the next try.", plan_id)
 
     def preview(self, *, task_id: str, turn: int, sql: str, thread_label: str = "") -> WriteRecord:
         stmt = parse_write_statement(sql, self.source.engine)
@@ -233,6 +314,7 @@ class WriteService:
 
     def apply(self, write_id: str) -> WriteRecord:
         with self._lock:
+            self._recover()
             rec = self._pending(write_id)
             stmt = parse_write_statement(rec.sql, self.source.engine)
 
@@ -242,18 +324,23 @@ class WriteService:
                         "The data changed since the preview, so the write was not applied. "
                         "Ask for the change again and confirm the new preview."
                     )
+                # Still inside the transaction: record what is about to be committed. If this save fails,
+                # the adapter rolls back; if the process dies after the commit, a restart finds it applying.
+                rec.changes, rec.status, rec.applied_at = actual, "applying", time.time()
+                self.log.update(rec)
 
             try:
-                changes = self.adapter.run_captured(stmt, commit=True, verify=verify)
+                self.adapter.run_captured(stmt, commit=True, verify=verify)
             except BaseException:
-                # The adapter rolled back; a failed apply must never stay pending.
-                rec.status = "discarded"
-                self.log.update(rec)
+                if rec.status == "applying":
+                    # Failed at or after the commit (or saving the intent): the data says what happened.
+                    self._settle_apply(rec)
+                else:
+                    # The adapter rolled back; a failed apply must never stay pending.
+                    rec.status = "discarded"
+                    self.log.update(rec)
                 raise
-            # Risk: if the log save below fails after the commit, the data changed but the record is not applied.
-            rec.changes = changes
             rec.status = "applied"
-            rec.applied_at = time.time()
             self.log.update(rec)
             return rec
 
@@ -298,6 +385,7 @@ class WriteService:
         if not write_ids:
             raise ValueError("No writes to revert.")
         with self._lock:
+            self._recover()
             targets = [self._applied(w) for w in dict.fromkeys(write_ids)]
             writes = self._closure(targets)
             with self.adapter.transaction() as tx:
@@ -331,6 +419,7 @@ class WriteService:
     def execute_revert(self, plan_id: str) -> list[WriteRecord]:
         """Revert every write in the plan in one transaction, newest first, if the data still matches."""
         with self._lock:
+            self._recover()
             plan = self._plans[plan_id]
             if plan.status == "blocked":
                 raise WriteConflict(plan.reason)
@@ -344,18 +433,30 @@ class WriteService:
                 )
             for table in dict.fromkeys(r.table for r in writes):
                 self.adapter.check_table(table)
-            with self.adapter.transaction() as tx:
-                if _changed_rows(tx, writes):
-                    raise WriteConflict(
-                        "The data changed since the revert was planned, so nothing was reverted. "
-                        "Ask for the revert again."
-                    )
-                for rec in writes:
-                    _compensate(tx, rec)
-            # Risk: if a log save below fails after the commit, the data is reverted but the log disagrees.
+            try:
+                with self.adapter.transaction() as tx:
+                    if _changed_rows(tx, writes):
+                        raise WriteConflict(
+                            "The data changed since the revert was planned, so nothing was reverted. "
+                            "Ask for the revert again."
+                        )
+                    for rec in writes:
+                        _compensate(tx, rec)
+                    # Still inside the transaction: if this save fails, nothing is reverted.
+                    for rec in writes:
+                        rec.status, rec.reverted_by = "reverting", plan_id
+                    try:
+                        self.log.update_many(writes)
+                    except BaseException:
+                        for rec in writes:
+                            rec.status, rec.reverted_by = "applied", None
+                        raise
+            except BaseException:
+                if writes[0].status == "reverting":
+                    # Failed at or after the commit: the data says whether the revert happened.
+                    self._settle_revert(plan_id, writes)
+                raise
             for rec in writes:
                 rec.status = "reverted"
-                rec.reverted_by = plan_id
-                self.log.update(rec)
-            self.log.add_revert(plan_id, [r.id for r in writes], time.time())
+            self.log.update_many(writes, revert={"id": plan_id, "write_ids": [r.id for r in writes], "at": time.time()})
             return writes
