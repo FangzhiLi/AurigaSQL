@@ -42,7 +42,7 @@ export function writeNoteFor(conv: Conversation, turn: number, answerText: strin
     const note = rejectionNote(rejection);
     if (note) return note;
   }
-  // After a declined write the turn closes with "The change was not applied.", which only repeats the card's "You declined this change" line.
+  // After a declined write the turn closes with "The change was not applied.", which only repeats the card's "No changes made" line.
   if (declinedTurn(conv, turn)) return null;
   // An applied write ends its turn with "Updated 3 rows in orders.", which only repeats the card's line.
   if (changedWrites(conv, turn).length > 0) return null;

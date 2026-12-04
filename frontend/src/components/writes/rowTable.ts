@@ -79,7 +79,3 @@ export function restoredLine(rows: number): string {
   return `${rowsLabel(rows)} restored`;
 }
 
-/** The primary button: the action itself, "Update 3 rows". */
-export function writeAction(kind: string, rowCount: number): string {
-  return `${(VERBS[kind] ?? ["Change"])[0]} ${rowsLabel(rowCount)}`;
-}

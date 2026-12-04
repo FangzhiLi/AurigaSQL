@@ -206,7 +206,7 @@ function stripSqlFence(text: string): string {
 }
 
 /** Drops the agent's words that follow a declined write in its turn: they only repeat the card's
- *  "You declined this change" line. */
+ *  "No changes made" line. */
 function afterDeclineHidden(conv: Conversation, nodes: CardContent[]): CardContent[] {
   let turn = -1;
   let declinedSeen = false;

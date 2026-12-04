@@ -68,9 +68,9 @@ export function isTurnReverted(conv: Conversation, turn: number): boolean {
   return revertStateForTurn(conv, turn).status === "reverted";
 }
 
-/** True when every write the agent asked for in this turn was turned down (Don't apply, a timeout
+/** True when every write the agent asked for in this turn was turned down (Cancel, a timeout
  *  or Stop), not a conflict, after which the agent may ask again. The agent still finishes the
- *  turn in the background, but the round shows nothing more than its "You declined this change" line. */
+ *  turn in the background, but the round shows nothing more than its "No changes made" line. */
 export function declinedTurn(conv: Conversation, turn: number): boolean {
   const writes = Object.values(conv.writes ?? {}).filter((w) => w.turn === turn);
   return writes.length > 0 && writes.every((w) => w.status === "discarded" && w.reason !== "conflict");
