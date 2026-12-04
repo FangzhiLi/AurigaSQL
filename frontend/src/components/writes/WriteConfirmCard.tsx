@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Pencil } from "lucide-react";
 import type { WriteSummary } from "../../state/types";
 import { cn } from "../../lib/cn";
 import { BubblePop, usePopDismiss } from "./BubblePop";
@@ -7,12 +6,6 @@ import { CardButtons, CardError, ConfirmShell, type CardVariant } from "./Confir
 import { guardAnswer } from "./guardAnswer";
 import { RowDiffTable } from "./RowDiffTable";
 import { diffTable, writeDone, writeQuestion } from "./rowTable";
-import { showDemoReset } from "../../lib/demoReset";
-
-/** The rest of the demo-copy note: it points at Reset only when the UI offers it. */
-function demoNoteTail(): string {
-  return showDemoReset() ? ". Reset it anytime from the Data Source panel." : "; the original demo data stays safe.";
-}
 
 export const DISCARDED_LINE = "No changes made";
 
@@ -42,13 +35,11 @@ export function WriteConfirmCard({
   write,
   onAnswer,
   settling = false,
-  demoCopyOf,
 }: {
   variant: CardVariant;
   write: WriteSummary;
   onAnswer: (decision: "apply" | "discard") => void | Promise<void>;
   settling?: boolean; // the agent is still finishing this write's turn
-  demoCopyOf?: string; // display name of the demo source: the change goes to the user's copy of it
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,14 +76,6 @@ export function WriteConfirmCard({
         title={writeQuestion(write.kind, write.rowCount, write.table)}
       >
         <RowDiffTable table={diffTable(write.kind, write.rows, write.pk)} />
-        {demoCopyOf && (
-          <div className="mt-3 flex items-center gap-1.5 text-[12px] text-accent">
-            <Pencil className="h-3 w-3 shrink-0" />
-            <span className="min-w-0 truncate" title={`This only changes your copy of ${demoCopyOf}${demoNoteTail()}`}>
-              This only changes your copy of <b>{demoCopyOf}</b>{demoNoteTail()}
-            </span>
-          </div>
-        )}
         <CardError message={error} />
         <CardButtons
           disabled={busy}

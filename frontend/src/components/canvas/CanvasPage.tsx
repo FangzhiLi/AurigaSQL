@@ -1324,7 +1324,6 @@ function CanvasInner(props: {
                       onAnswerRevert: (decision) => props.onAnswerRevert?.(conv.id, tn.refId ?? "", decision),
                       onDismissRevert: () => props.onDismissRevert?.(conv.id),
                       settling: isRunningConversation(conv) && turn === lastTurn,
-                      demoCopyOf: conv.source?.source_type === "demo" ? conv.source.display_name : undefined,
                     }
                   : undefined,
               actionGap: rowGapY,

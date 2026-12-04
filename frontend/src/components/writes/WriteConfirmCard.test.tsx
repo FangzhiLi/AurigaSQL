@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { RevertPlan, WriteSummary } from "../../state/types";
 import { WriteConfirmCard } from "./WriteConfirmCard";
 import { RevertConfirmCard } from "./RevertConfirmCard";
@@ -46,32 +46,10 @@ describe("WriteConfirmCard", () => {
     expect(html).toContain(">Apply change</button>");
   });
 
-  it("on a demo source the pending card says the change goes to the user's copy", () => {
-    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} demoCopyOf="Financial" />);
-    expect(html.replace(/<[^>]+>/g, "")).toContain("This only changes your copy of Financial; the original demo data stays safe.");
-    expect(html).not.toContain("Data Source panel");
-    expect(html).toContain("<b>Financial</b>");
-  });
-
-  describe("with the reset switch on", () => {
-    afterEach(() => vi.unstubAllEnvs());
-    it("points at Reset in the Data Source panel", () => {
-      vi.stubEnv("VITE_SHOW_DEMO_RESET", "true");
-      const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} demoCopyOf="Financial" />);
-      expect(html.replace(/<[^>]+>/g, "")).toContain("This only changes your copy of Financial. Reset it anytime from the Data Source panel.");
-    });
-  });
-
-  it("without demoCopyOf there is no copy note", () => {
-    const html = renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={write} onAnswer={noop} />);
-    expect(html).not.toContain("This changes your copy of");
-  });
-
-  it("settled cards never show the copy note", () => {
-    for (const status of ["applied", "discarded"] as const) {
-      const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={{ ...write, status }} onAnswer={noop} demoCopyOf="Financial" />);
-      expect(html).not.toContain("This changes your copy of");
-    }
+  it("shows no demo-copy note under the rows", () => {
+    const html = renderToStaticMarkup(<WriteConfirmCard variant="chat" write={write} onAnswer={noop} />);
+    expect(html).not.toContain("your copy of");
+    expect(html).not.toContain("demo data stays safe");
   });
 
   it("collapses a discarded write to one line without buttons", () => {

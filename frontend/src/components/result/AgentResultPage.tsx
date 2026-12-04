@@ -703,7 +703,6 @@ export function AgentResultPage(props: {
                             variant="chat"
                             write={write}
                             settling={isLast && isRunning}
-                            demoCopyOf={conv.source?.source_type === "demo" ? conv.source.display_name : undefined}
                             onAnswer={(decision) => props.onAnswerWrite?.(conv.id, writeId, decision)}
                           />
                         ) : null;
