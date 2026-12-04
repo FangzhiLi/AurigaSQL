@@ -49,8 +49,8 @@ export function WriteConfirmCard({
     || (write.status === "discarded" && write.reason !== "conflict" && pop.phase !== "popping");
   // Cancel ends the turn on the server right away, so the card settles as soon as the burst is over.
   if (declined) return <Line text={DISCARDED_LINE} variant={variant} />;
-  // In chat the "Update 3 rows in orders" line waits for the round's result, like the round's frame.
-  if (write.status === "applied" && variant === "chat" && settling) return null;
+  // The "Update 3 rows in orders" line waits for the round's result, in chat and on the canvas.
+  if (write.status === "applied" && settling) return null;
   if (write.status !== "pending" && pop.phase !== "popping") {
     return <Line text={collapsedLine(write, variant)} variant={variant} error={error} />;
   }

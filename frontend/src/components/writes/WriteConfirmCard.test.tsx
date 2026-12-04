@@ -290,10 +290,11 @@ describe("WriteConfirmCard after Cancel", () => {
 });
 
 describe("WriteConfirmCard once applied", () => {
-  it("waits for the round's result before showing the line in chat, not on the canvas", () => {
+  it("waits for the round's result before showing the line, in chat and on the canvas", () => {
     const applied = { ...write, status: "applied" as const };
-    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={applied} settling onAnswer={noop} />)).toBe("");
-    expect(renderToStaticMarkup(<WriteConfirmCard variant="chat" write={applied} onAnswer={noop} />)).toContain("Update 2 rows in orders");
-    expect(renderToStaticMarkup(<WriteConfirmCard variant="canvas" write={applied} settling onAnswer={noop} />)).toContain("Update 2 rows in orders");
+    for (const variant of ["chat", "canvas"] as const) {
+      expect(renderToStaticMarkup(<WriteConfirmCard variant={variant} write={applied} settling onAnswer={noop} />)).toBe("");
+      expect(renderToStaticMarkup(<WriteConfirmCard variant={variant} write={applied} onAnswer={noop} />)).toContain("Update 2 rows in orders");
+    }
   });
 });
