@@ -36,6 +36,26 @@ $PY tools/stress_writes/report.py /tmp/stress/results > REPORT.md
 
 To run a subset, pass `--engine` or `--db` (both can be repeated). Results go to `<fixtures>/results/<mode>.json`.
 
+### The full run (the paper's configuration)
+
+```bash
+PY=backend/.venv-runtime/bin/python PG_ADMIN_DSN=postgresql://postgres:PASSWORD@127.0.0.1:5432/postgres \
+    tools/stress_writes/run_full.sh
+```
+
+It builds the fixtures if needed, runs a short smoke test that must come out clean, then random (30 episodes
+× 200 steps per engine and database), mutants and crash (200 kills per engine) as parallel shards, then
+concurrency (1–16 threads) and scale alone. `merge.py` combines the shards. The run directory holds
+`env.txt` (commit, CPU, governor, versions), the logs, `results/`, `REPORT.md`, `summary_table.tex` and
+`scale_figure.tex`. `ONLY=crash` runs one mode; `BEFORE=<older run>/results` adds a before/after crash row.
+
+### Paper output
+
+```bash
+$PY tools/stress_writes/report.py <run>/results --before <older run>/results --latex > summary_table.tex
+$PY tools/stress_writes/report.py <run>/results --figure > scale_figure.tex   # needs \usepackage{pgfplots}
+```
+
 ## What each mode checks
 
 | mode | what it does | what passing means |

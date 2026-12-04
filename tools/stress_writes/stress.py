@@ -714,51 +714,58 @@ def run_crash(fx: Fixtures, args) -> dict:
 
 
 def inject_log_failures(fx: Fixtures, engine: str, args) -> dict:
-    """Make the log save fail right after the database commit of an apply, and of a revert, then restart."""
+    """Make a log save fail during an apply, and during a revert, then restart from the log.
+
+    An apply or revert saves the log before its database commit (the intent) and after it. The failing
+    save is the first one ("before_commit": the disk is full from the start) or the second ("after_commit":
+    only the save after the commit fails). After the restart the log must agree with the data.
+    """
     from unittest import mock
 
     from data.writes import log as log_mod
 
     res = {}
     for step in ("apply", "revert"):
-        inst = Instance(fx, engine, "superhero", args.workdir)
-        try:
-            svc = inst.service()
-            original = inst.table_hashes("colour")[0]
-            rec = svc.preview(task_id="inj", turn=1, sql="UPDATE \"colour\" SET \"colour\" = 'injected' WHERE \"id\" IN (1, 2)")
-            real_save = log_mod.WriteLog._save
-            fail = {"on": False}
-
-            def save(self):
-                if fail["on"]:
-                    raise OSError("disk full (injected)")
-                return real_save(self)
-
-            with mock.patch.object(log_mod.WriteLog, "_save", save):
-                if step == "apply":
-                    fail["on"] = True
-                    try:
-                        svc.apply(rec.id)
-                    except OSError:
-                        pass
-                else:
+        for when, nth in (("before_commit", 1), ("after_commit", 2)):
+            inst = Instance(fx, engine, "superhero", args.workdir)
+            try:
+                svc = inst.service()
+                original = inst.table_hashes("colour")[0]
+                rec = svc.preview(task_id="inj", turn=1, sql="UPDATE \"colour\" SET \"colour\" = 'injected' WHERE \"id\" IN (1, 2)")
+                if step == "revert":
                     svc.apply(rec.id)
                     plan = svc.plan_revert([rec.id])
-                    fail["on"] = True
+                real_save = log_mod.WriteLog._save
+                saves = {"n": 0}
+
+                def save(self):
+                    saves["n"] += 1
+                    if saves["n"] >= nth:
+                        raise OSError("disk full (injected)")
+                    return real_save(self)
+
+                error = None
+                with mock.patch.object(log_mod.WriteLog, "_save", save):
                     try:
-                        svc.execute_revert(plan.id)
-                    except OSError:
-                        pass
-            restarted = WriteLog(inst.log_path)
-            status = restarted.get(rec.id).status
-            data_changed = inst.table_hashes("colour")[0] != original
-            can_revert = None
-            if status == "applied":
-                plan = inst.service(restarted).plan_revert([rec.id])
-                can_revert = plan.status
-            res[step] = {"status_after_restart": status, "data_changed": data_changed, "revert_plan_after_restart": can_revert}
-        finally:
-            inst.drop()
+                        svc.apply(rec.id) if step == "apply" else svc.execute_revert(plan.id)
+                    except OSError as exc:
+                        error = str(exc)
+                # A restart: a new log and service, as service_for builds them (the service settles the log).
+                restarted = WriteLog(inst.log_path)
+                svc2 = inst.service(restarted)
+                status = restarted.get(rec.id).status
+                data_changed = inst.table_hashes("colour")[0] != original
+                agrees = (status == "applied") == data_changed and status in ("applied", "discarded", "reverted")
+                can_revert = svc2.plan_revert([rec.id]).status if status == "applied" else None
+                res[f"{step}:{when}"] = {
+                    "step": step, "failing_save": when, "error_raised": error is not None,
+                    "status_after_restart": status, "data_changed": data_changed,
+                    "log_agrees_with_data": agrees, "revert_plan_after_restart": can_revert,
+                }
+                if not agrees:
+                    print(f"[crash] {engine} injection {step}:{when} log disagrees: {res[f'{step}:{when}']}", flush=True)
+            finally:
+                inst.drop()
     return res
 
 
