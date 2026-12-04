@@ -36,14 +36,20 @@ def _rows(changes: list[RowChange]) -> list[dict[str, Any]]:
     return [{"before": c.before, "after": c.after} for c in changes]
 
 
+# applying / reverting last only while the source lock is held (or until a restart settles them):
+# the client sees the status the write had before.
+_CLIENT_STATUS = {"applying": "pending", "reverting": "applied"}
+
+
 def write_summary(rec: WriteRecord) -> dict[str, Any]:
     """A write as the client sees it: applied rows once applied, otherwise the preview."""
-    rows = rec.changes if rec.status in ("applied", "reverted") else rec.preview
+    status = _CLIENT_STATUS.get(rec.status, rec.status)
+    rows = rec.changes if status in ("applied", "reverted") else rec.preview
     return {
         "write_id": rec.id, "source_id": rec.source_id, "task_id": rec.task_id, "turn": rec.turn,
         "table": rec.table, "kind": rec.kind, "pk": list(rec.pk), "sql": rec.sql, "row_count": len(rows),
         "rows": _rows(rows),
-        "status": rec.status, "created_at": rec.created_at, "applied_at": rec.applied_at,
+        "status": status, "created_at": rec.created_at, "applied_at": rec.applied_at,
         "reverted_by": rec.reverted_by, "thread_label": rec.thread_label,
     }
 

@@ -1,4 +1,7 @@
-"""Persisted per-data-source log of agent writes (pending / applied / discarded / reverted)."""
+"""Persisted per-data-source log of agent writes (pending / applied / discarded / reverted).
+
+applying and reverting are written just before the database commit: a record left in one of them
+(the process died, or the save after the commit failed) is settled by WriteService against the data."""
 
 import json
 import os
@@ -11,7 +14,8 @@ from typing import Literal
 from data.writes.adapters import RowChange
 from shared.config import RUNTIME_ROOT
 
-WriteStatus = Literal["pending", "applied", "discarded", "reverted", "reset"]
+WriteStatus = Literal["pending", "applying", "applied", "discarded", "reverting", "reverted", "reset"]
+UNSETTLED: tuple[str, ...] = ("applying", "reverting")
 
 
 class WriteLogCorrupt(RuntimeError):
@@ -111,6 +115,24 @@ class WriteLog:
             self._records[rec.id] = rec
             self._save()
 
+    def update_many(self, recs: list[WriteRecord], revert: dict | None = None) -> None:
+        """Store several records, and optionally a revert entry, with one save."""
+        with self._lock:
+            for rec in recs:
+                if rec.id not in self._records:
+                    raise KeyError(rec.id)
+            for rec in recs:
+                self._records[rec.id] = rec
+            if revert is not None:
+                self._reverts.append(dict(revert))
+            self._save()
+
+    def unsettled(self) -> list[WriteRecord]:
+        """Records whose commit may or may not have happened (applying / reverting), in write order."""
+        with self._lock:
+            hits = [r for r in self._records.values() if r.status in UNSETTLED]
+        return sorted(hits, key=lambda r: int(r.id[1:]))
+
     def get(self, write_id: str) -> WriteRecord:
         with self._lock:
             return self._records[write_id]
@@ -133,9 +155,9 @@ class WriteLog:
             self._save()
 
     def mark_reset(self) -> list[str]:
-        """Mark every applied write as reset (its data is gone); returns their ids in write order."""
+        """Mark every applied (or unsettled) write as reset (its data is gone); returns their ids in write order."""
         with self._lock:
-            hits = [r for r in self._records.values() if r.status == "applied"]
+            hits = [r for r in self._records.values() if r.status == "applied" or r.status in UNSETTLED]
             for rec in hits:
                 rec.status = "reset"
             if hits:

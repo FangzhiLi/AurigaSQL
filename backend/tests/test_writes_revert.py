@@ -2,6 +2,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -399,6 +400,133 @@ class RevertCases:
             lock.release()
         t.join(10)
         self.assert_reverted(plan, w1.id)
+
+
+    # ---- the log and the data after a crash or a failed log save ----
+
+    def fail_saves_from(self, n):
+        """The n-th log save from now on, and every later one, raises (the disk filled up, say)."""
+        real = WriteLog._save
+        count = {"n": 0}
+
+        def save(log):
+            count["n"] += 1
+            if count["n"] >= n:
+                raise OSError("disk full (test)")
+            return real(log)
+
+        return mock.patch.object(WriteLog, "_save", save)
+
+    def restart(self):
+        log = WriteLog(self.log._path)
+        return log, WriteService(self.source, self.adapter, log)
+
+    def preview(self, sql):
+        return self.service.preview(task_id="A", turn=0, sql=sql)
+
+    def test_log_save_failing_after_the_apply_commit_is_settled_on_restart(self):
+        original = self.snapshot()
+        rec = self.preview("UPDATE rv_orders SET status = 'x' WHERE id IN (1, 2)")
+        with self.fail_saves_from(2):  # save 1 is the intent, before the commit; save 2 comes after it
+            with self.assertRaises(OSError):
+                self.service.apply(rec.id)
+        self.assertNotEqual(self.snapshot(), original)
+        log, service = self.restart()
+        self.assertEqual(log.get(rec.id).status, "applied")
+        plan = service.plan_revert([rec.id])
+        self.assertEqual(plan.status, "ok")
+        service.execute_revert(plan.id)
+        self.assertEqual(self.snapshot(), original)
+
+    def test_log_save_failing_before_the_apply_commit_changes_nothing(self):
+        original = self.snapshot()
+        rec = self.preview("DELETE FROM rv_orders WHERE id = 3")
+        with self.fail_saves_from(1):
+            with self.assertRaises(OSError):
+                self.service.apply(rec.id)
+        self.assertEqual(self.snapshot(), original)
+        log, _ = self.restart()
+        self.assertEqual(log.get(rec.id).status, "discarded")
+
+    def test_log_save_failing_after_the_revert_commit_is_settled_on_restart(self):
+        original = self.snapshot()
+        w1 = self.write("UPDATE rv_orders SET status = 'a' WHERE id = 1")
+        w2 = self.write("UPDATE rv_orders SET status = 'b' WHERE id = 1")
+        plan = self.service.plan_revert([w1.id])
+        self.assertEqual(plan.status, "cascade")
+        with self.fail_saves_from(2):
+            with self.assertRaises(OSError):
+                self.service.execute_revert(plan.id)
+        self.assertEqual(self.snapshot(), original)
+        log, _ = self.restart()
+        for wid in (w1.id, w2.id):
+            self.assertEqual(log.get(wid).status, "reverted")
+            self.assertEqual(log.get(wid).reverted_by, plan.id)
+        self.assertEqual([(r["id"], sorted(r["write_ids"])) for r in log.reverts()], [(plan.id, sorted([w1.id, w2.id]))])
+
+    def test_log_save_failing_before_the_revert_commit_changes_nothing(self):
+        w1 = self.write("UPDATE rv_orders SET status = 'a' WHERE id = 1")
+        changed = self.snapshot()
+        plan = self.service.plan_revert([w1.id])
+        with self.fail_saves_from(1):
+            with self.assertRaises(OSError):
+                self.service.execute_revert(plan.id)
+        self.assertEqual(self.snapshot(), changed)
+        self.assert_applied(w1.id)
+        log, service = self.restart()
+        self.assertEqual(log.get(w1.id).status, "applied")
+        self.assertEqual(service.plan_revert([w1.id]).status, "ok")
+
+    def test_restart_discards_a_write_that_died_before_its_commit(self):
+        original = self.snapshot()
+        rec = self.preview("UPDATE rv_orders SET status = 'x' WHERE id = 2")
+        rec.status, rec.changes, rec.applied_at = "applying", list(rec.preview), time.time()
+        self.log.update(rec)
+        log, _ = self.restart()
+        self.assertEqual(log.get(rec.id).status, "discarded")
+        self.assertEqual(log.get(rec.id).changes, [])
+        self.assertEqual(self.snapshot(), original)
+
+    def test_restart_keeps_writes_applied_when_the_revert_died_before_its_commit(self):
+        w1 = self.write("INSERT INTO rv_pairs (a, b, v) VALUES (9, 9, 'n')")
+        rec = self.log.get(w1.id)
+        rec.status, rec.reverted_by = "reverting", "R99"
+        self.log.update(rec)
+        log, service = self.restart()
+        self.assertEqual(log.get(w1.id).status, "applied")
+        self.assertIsNone(log.get(w1.id).reverted_by)
+        self.assertEqual(log.reverts(), [])
+        self.assertEqual(service.plan_revert([w1.id]).status, "ok")
+
+    def test_unsettled_write_whose_rows_match_neither_side_stays_applied(self):
+        rec = self.preview("UPDATE rv_orders SET status = 'x' WHERE id = 1")
+        rec.status, rec.changes, rec.applied_at = "applying", list(rec.preview), time.time()
+        self.log.update(rec)
+        self.run_sql("UPDATE rv_orders SET status = 'outside' WHERE id = 1")
+        log, service = self.restart()
+        self.assertEqual(log.get(rec.id).status, "applied")
+        self.assertEqual(service.plan_revert([rec.id]).status, "blocked")
+
+    def test_unsettled_write_is_settled_by_the_next_operation(self):
+        w1 = self.write("UPDATE rv_orders SET status = 'x' WHERE id = 1")
+        rec = self.log.get(w1.id)
+        rec.status = "applying"  # as if the save after the commit was lost
+        self.log.update(rec)
+        log = WriteLog(self.log._path)
+        with source_lock(self.source.id):  # e.g. open_demo_copy builds the service under the lock
+            service = WriteService(self.source, self.adapter, log)
+        self.assertEqual(log.get(w1.id).status, "applying")
+        self.assertEqual(service.plan_revert([w1.id]).status, "ok")
+        self.assertEqual(log.get(w1.id).status, "applied")
+
+    def test_a_revert_saves_the_log_twice_however_many_writes_it_reverts(self):
+        writes = [self.write(f"UPDATE rv_orders SET status = 's{i}' WHERE id = 1") for i in range(6)]
+        plan = self.service.plan_revert([writes[0].id])
+        self.assertEqual(len(plan.writes), 6)
+        real = WriteLog._save
+        with mock.patch.object(WriteLog, "_save", autospec=True, side_effect=real) as save:
+            self.service.execute_revert(plan.id)
+        self.assertEqual(save.call_count, 2)
 
 
 class SqliteRevertTests(RevertCases, unittest.TestCase):
