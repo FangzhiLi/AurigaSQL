@@ -53,7 +53,7 @@ export type ThreadFooter = { state: "ended" } | null;
 export type ConfirmData = {
   write?: WriteSummary;
   plan?: RevertPlan;
-  outcome?: RevertOutcome; // a revert that went through: "3 rows restored"
+  outcome?: RevertOutcome; // a revert that went through: "Add back 3 rows to orders"
   restored?: WriteSummary[]; // the writes that revert put back, shown as a table under the line
   onAnswerWrite?: (decision: "apply" | "discard") => void | Promise<void>;
   onAnswerRevert?: (decision: "revert" | "cancel") => void | Promise<void>;

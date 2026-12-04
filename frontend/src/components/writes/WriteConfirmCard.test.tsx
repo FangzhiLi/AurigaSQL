@@ -99,9 +99,9 @@ describe("WriteConfirmCard", () => {
 });
 
 describe("RevertOutcomeLine", () => {
-  it("shows how many rows a settled revert restored, in the collapsed style", () => {
+  it("shows how many rows a settled revert touched, in the collapsed style", () => {
     const html = renderToStaticMarkup(<RevertOutcomeLine variant="chat" restoredRows={3} writes={[]} />);
-    expect(html).toContain(">3 rows restored<");
+    expect(html).toContain(">Revert 3 rows<");
     expect(html).toContain("text-muted");
     expect(html).not.toContain("<button");
   });

@@ -126,10 +126,9 @@ export function roundTagLabel(change: RoundChange): string {
   return `${verb} ${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
 }
 
-/** "Changed data · 3 rows in orders", "Changed data · 5 rows in 2 tables", "Reverted · 3 rows restored". */
+/** "Changed data · 3 rows in orders", "Changed data · 5 rows in 2 tables", "Reverted · 3 rows in orders". */
 export function roundChangeText(change: RoundChange): string {
   const rows = `${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
-  if (change.state === "reverted") return `Reverted · ${rows} restored`;
   const where = change.tables.length === 1 ? change.tables[0] : `${change.tables.length} tables`;
-  return `Changed data · ${rows} in ${where}`;
+  return `${change.state === "reverted" ? "Reverted" : "Changed data"} · ${rows} in ${where}`;
 }

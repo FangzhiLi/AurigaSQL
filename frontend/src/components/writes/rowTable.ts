@@ -71,8 +71,18 @@ export function writeQuestion(kind: string, rowCount: number, table: string): st
   return `${writeLine(kind, rowCount, table)}?`;
 }
 
-/** "3 rows restored" */
-export function restoredLine(rows: number): string {
-  return `${rowsLabel(rows)} restored`;
+const UNDO: Record<string, [string, string]> = { insert: ["Remove", "from"], delete: ["Add back", "to"], update: ["Restore", "in"] };
+
+/** A revert that went through, by what it did to the rows: "Remove 1 row from schools" (an insert
+ *  undone), "Add back 182 rows to satscores" (a delete undone), "Restore 3 rows in orders" (an
+ *  update undone). Mixed kinds, or writes no longer known: "Revert 5 rows in 2 tables", "Revert 3 rows". */
+export function revertLine(rows: number, writes: { kind: string; table: string }[]): string {
+  const count = rowsLabel(rows);
+  if (writes.length === 0) return `Revert ${count}`;
+  const tables = [...new Set(writes.map((w) => w.table))];
+  const where = tables.length === 1 ? tables[0] : `${tables.length} tables`;
+  const kinds = new Set(writes.map((w) => w.kind));
+  const undo = kinds.size === 1 ? UNDO[writes[0]!.kind] : undefined;
+  return undo ? `${undo[0]} ${count} ${undo[1]} ${where}` : `Revert ${count} in ${where}`;
 }
 
