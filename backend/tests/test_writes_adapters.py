@@ -433,6 +433,38 @@ class PostgresAdapterTests(AdapterCases, unittest.TestCase):
             " WHERE n.nspname LIKE 'pg_temp%' AND p.proname LIKE '_aw%')"
         )[0]
 
+    def test_concurrent_captures_on_one_table_do_not_deadlock(self):
+        """Each capture creates and drops a trigger; two at once used to deadlock upgrading their table locks."""
+        import threading
+
+        errors = []
+
+        def capture(n):
+            try:
+                for i in range(30):
+                    self.adapter.run_captured(
+                        self.parse(f"UPDATE orders SET note = 'w{n}-{i}' WHERE id = {n + 1}"), commit=(i % 2 == 0)
+                    )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        def revert_like(n):
+            # A revert locks its rows (SELECT ... FOR UPDATE), then changes them.
+            try:
+                for i in range(30):
+                    with self.adapter.transaction() as tx:
+                        tx.fetch("orders", ["id"], [(n + 1,)])
+                        tx.update("orders", ["id"], [{"id": n + 1, "note": f"r{n}-{i}"}])
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=f, args=(n,)) for n, f in enumerate([capture, revert_like, capture, revert_like])]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual([type(e).__name__ for e in errors], [])
+
     def test_types_decode_from_catalog(self):
         ch = self.adapter.run_captured(self.parse("UPDATE orders SET status='x' WHERE id=4"), commit=False)
         before = ch[0].before
