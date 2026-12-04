@@ -31,6 +31,9 @@ PARALLEL=${PARALLEL:-15}
 ONLY=${ONLY:-random mutants crash concurrency scale}
 BEFORE=${BEFORE:-}
 export PYTHONPATH=
+# random and mutants derive episode seeds with hash() of strings: a fixed hash seed makes every run repeat
+# the same sequences (the 5070 runs used 0), so a before/after pair replays the same episodes.
+export PYTHONHASHSEED=${PYTHONHASHSEED:-0}
 
 S=tools/stress_writes
 PGARG=()
@@ -53,7 +56,7 @@ log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/progress.log"; }
   if [ -n "$PG_ADMIN_DSN" ]; then
     "$PY" -c 'import sys, psycopg; c = psycopg.connect(sys.argv[1]); print("postgres", c.execute("show server_version").fetchone()[0])' "$PG_ADMIN_DSN"
   fi
-  echo "ONLY=$ONLY PARALLEL=$PARALLEL"
+  echo "ONLY=$ONLY PARALLEL=$PARALLEL PYTHONHASHSEED=$PYTHONHASHSEED"
 } > "$OUT/env.txt" 2>&1
 cat "$OUT/env.txt"
 if [ "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)" != performance ]; then
