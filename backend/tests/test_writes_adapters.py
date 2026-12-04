@@ -642,6 +642,14 @@ class DuckDbAdapterTests(AdapterCases, unittest.TestCase):
             t.join()
         self.assertEqual(errors, [])
 
+    def test_write_connections_run_single_threaded(self):
+        # Multi-threaded DuckDB 2.0 can update a re-inserted row twice; see DuckDbWriteAdapter._connect.
+        conn = self.adapter._connect()
+        try:
+            self.assertEqual(conn.execute("SELECT current_setting('threads')").fetchone()[0], 1)
+        finally:
+            conn.close()
+
     def test_missing_file_is_not_created(self):
         missing = Path(self.tmp.name) / "gone.duckdb"
         with self.assertRaises(Exception):

@@ -657,7 +657,12 @@ class DuckDbWriteAdapter:
         deadline = time.monotonic() + _DUCK_BUSY_SECS
         while True:
             try:
-                return duckdb.connect(self.db_path)
+                conn = duckdb.connect(self.db_path)
+                # DuckDB 2.0 run multi-threaded can apply a point UPDATE twice to a row that was deleted and
+                # re-inserted (seen on financial.trans, 1M rows, by the stress tests): the RETURNING rows and
+                # counts the capture and revert rely on come back doubled. One thread avoids it.
+                conn.execute("SET threads = 1")
+                return conn
             except duckdb.ConnectionException as exc:
                 if "different configuration" not in str(exc) or time.monotonic() >= deadline:
                     raise
