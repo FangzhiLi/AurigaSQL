@@ -117,6 +117,15 @@ export function roundChange(conv: Conversation, turn: number): RoundChange | nul
   return { state: applied.length > 0 ? "changed" : "reverted", rows: shown.reduce((n, w) => n + w.rowCount, 0), tables, kinds };
 }
 
+const TAG_VERBS: Record<WriteSummary["kind"], string> = { delete: "Deleted", update: "Updated", insert: "Added" };
+
+/** The canvas tag: "Deleted 182 rows", "Updated 3 rows", "Added 1 row", "Changed 5 rows" for a mix; "Reverted". */
+export function roundTagLabel(change: RoundChange): string {
+  if (change.state === "reverted") return "Reverted";
+  const verb = change.kinds.length === 1 ? TAG_VERBS[change.kinds[0]!] : "Changed";
+  return `${verb} ${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
+}
+
 /** "Changed data · 3 rows in orders", "Changed data · 5 rows in 2 tables", "Reverted · 3 rows restored". */
 export function roundChangeText(change: RoundChange): string {
   const rows = `${change.rows} ${change.rows === 1 ? "row" : "rows"}`;
