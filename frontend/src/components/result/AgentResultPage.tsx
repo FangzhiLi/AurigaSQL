@@ -734,7 +734,7 @@ export function AgentResultPage(props: {
                           {/* A round that changed data shows the changed rows from its writes, with only the undo action. */}
                           {changed.length > 0 && (
                             <>
-                              <WriteRowsResult writes={changed} variant="chat" />
+                              <WriteRowsResult writes={changed} />
                               {!conv.temporary && <div className="flex justify-end gap-1.5 pr-1">{revertIcon}</div>}
                             </>
                           )}

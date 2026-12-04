@@ -20,7 +20,7 @@ export function RevertOutcomeLine({
   return (
     <div className="flex flex-col gap-2">
       {line}
-      <WriteRowsResult writes={writes} variant={variant} restore />
+      <WriteRowsResult writes={writes} restore />
     </div>
   );
 }

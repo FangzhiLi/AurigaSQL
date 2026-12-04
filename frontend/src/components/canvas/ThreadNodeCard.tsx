@@ -974,7 +974,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
 
             {isAnswer ? (
               data.changed?.length ? (
-                <WriteRowsResult writes={data.changed} variant="canvas" />
+                <WriteRowsResult writes={data.changed} />
               ) : (
                 <WriteNoteGate hide={!!hideResult}><FinalAnswerPreview result={result} /></WriteNoteGate>
               )

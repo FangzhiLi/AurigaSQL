@@ -1,6 +1,5 @@
 import { useState } from "react";
 import type { WriteSummary } from "../../state/types";
-import { cn } from "../../lib/cn";
 import { RowDiffTable } from "./RowDiffTable";
 import { diffTable, restoreTable, rowsLabel } from "./rowTable";
 
@@ -13,11 +12,9 @@ export const PREVIEW_ROWS = 10;
  *  line above it ("Delete 182 rows from satscores", "Add back 182 rows to satscores") already says what changed. */
 export function WriteRowsResult({
   writes,
-  variant,
   restore = false,
 }: {
   writes: WriteSummary[];
-  variant: "chat" | "canvas";
   restore?: boolean;
 }) {
   const [all, setAll] = useState(false);
@@ -29,12 +26,8 @@ export function WriteRowsResult({
     return { write: w, rows };
   });
   return (
-    <section
-      className={cn(
-        "flex flex-col gap-2",
-        variant === "chat" && "rounded-2xl border border-line bg-card p-4 shadow-sm",
-      )}
-    >
+    // No card of its own, in chat or on the canvas: the table sits right under the line that says what changed.
+    <section className="flex flex-col gap-2">
       {parts.map(({ write, rows }) =>
         rows.length > 0 ? (
           <div key={write.writeId} className="flex flex-col gap-1">
