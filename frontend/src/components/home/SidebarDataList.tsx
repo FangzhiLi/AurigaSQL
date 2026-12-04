@@ -13,6 +13,7 @@ import {
 } from "../../lib/dataSourceGroups";
 import { useOpenSettings } from "../../state/settingsContext";
 import { DialectIcon } from "./DialectIcon";
+import { showDemoReset } from "../../lib/demoReset";
 
 /** "home" picks the source for the next question; "chat" belongs to an open conversation,
  *  whose source is fixed, so its rows only show the sources and cannot be picked. */
@@ -158,8 +159,9 @@ function SourceRow(props: DataListProps & { source: DataSource; query: string })
   const name = <Highlighted text={source.display_name} query={props.query} />;
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
-  // The reset endpoint only accepts demo sources, so test_write sources never get Reset.
-  const resettable = !!props.onResetSource && source.source_type === "demo" && needsReset(source);
+  // The reset endpoint only accepts demo sources, so test_write sources never get Reset. Behind a
+  // switch (off by default), which also hides the demo change count below.
+  const resettable = showDemoReset() && !!props.onResetSource && source.source_type === "demo" && needsReset(source);
   // A row that stops being resettable (e.g. after a reset elsewhere) must not keep a stale confirm open.
   useEffect(() => {
     if (!resettable) setConfirming(false);
