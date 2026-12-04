@@ -306,6 +306,23 @@ class RevertCases:
                     _compensate(tx, bad)
         self.assertEqual(self.snapshot(), before)
 
+    def test_revert_with_percent_sign_in_names(self):
+        """BIRD's california_schools has columns like "Percent (%) Eligible Free (K-12)"."""
+        self.run_sql('DROP TABLE IF EXISTS "pct%t"')
+        self.addCleanup(lambda: self.run_sql('DROP TABLE IF EXISTS "pct%t"'))
+        self.run_sql('CREATE TABLE "pct%t" ("id%" INTEGER PRIMARY KEY, "Rate (%)" REAL, "50%s" TEXT)')
+        self.run_sql('INSERT INTO "pct%t" ("id%", "Rate (%)", "50%s") VALUES (1, 0.5, \'a\'), (2, 0.25, \'b\')')
+        w1 = self.write('UPDATE "pct%t" SET "Rate (%)" = 0.75, "50%s" = \'x\' WHERE "id%" = 1')
+        w2 = self.write('DELETE FROM "pct%t" WHERE "id%" = 2')
+        w3 = self.write('INSERT INTO "pct%t" ("id%", "Rate (%)", "50%s") VALUES (3, 1.0, \'c\')')
+        plan = self.service.plan_revert([w1.id, w2.id, w3.id])
+        self.assertEqual(plan.status, "ok")
+        self.service.execute_revert(plan.id)
+        self.assert_reverted(plan, w1.id, w2.id, w3.id)
+        with self.adapter.transaction() as tx:
+            rows = tx.fetch("pct%t", ["id%"], [(1,), (2,), (3,)])
+        self.assertEqual([(r or {}).get("50%s") for r in rows.values()], ["a", "b", None])
+
     # ---- execution guarantees ----
 
     def test_failure_mid_revert_changes_nothing(self):

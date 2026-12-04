@@ -71,6 +71,11 @@ def _qi(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _pg_qi(name: str) -> str:
+    """A quoted identifier for SQL sent with parameters: psycopg reads every % as a placeholder."""
+    return _qi(name).replace("%", "%%")
+
+
 def _strip_sql(sql: str) -> str:
     text = sql.strip()
     while text.endswith(";"):
@@ -86,7 +91,8 @@ def _chunks(items: list, size: int = _CHUNK) -> Iterator[list]:
 def _key_filter(pk: list[str], keys: list[tuple], ph: str) -> tuple[str, list]:
     if not pk:
         raise WriteRejected("The table has no primary key, so its rows cannot be addressed.", "unsafe_table")
-    one = "(" + " AND ".join(f"{_qi(c)} = {ph}" for c in pk) + ")"
+    q = _pg_qi if ph == "%s" else _qi
+    one = "(" + " AND ".join(f"{q(c)} = {ph}" for c in pk) + ")"
     params: list = []
     for key in keys:
         params.extend(key)
@@ -386,7 +392,7 @@ class _PgTxn:
         for chunk in _chunks(decoded):
             where, params = _key_filter(pk, chunk, "%s")
             rows = self.conn.execute(
-                f"SELECT to_jsonb(t)::text FROM {_qi(table)} t WHERE {where} FOR UPDATE", params
+                f"SELECT to_jsonb(t)::text FROM {_pg_qi(table)} t WHERE {where} FOR UPDATE", params
             ).fetchall()
             for (text,) in rows:
                 row = norm(text)
@@ -398,7 +404,7 @@ class _PgTxn:
         for chunk in _chunks(list(keys)):
             where, params = _key_filter(pk, chunk, "%s")
             count += self.conn.execute(
-                f"DELETE FROM {_qi(table)} WHERE {where}", [self._param(p) for p in params]
+                f"DELETE FROM {_pg_qi(table)} WHERE {where}", [self._param(p) for p in params]
             ).rowcount
         return count
 
@@ -407,7 +413,7 @@ class _PgTxn:
         for row in rows:
             cols = list(row)
             count += self.conn.execute(
-                f"INSERT INTO {_qi(table)} ({', '.join(_qi(c) for c in cols)}) OVERRIDING SYSTEM VALUE "
+                f"INSERT INTO {_pg_qi(table)} ({', '.join(_pg_qi(c) for c in cols)}) OVERRIDING SYSTEM VALUE "
                 f"VALUES ({', '.join('%s' for _ in cols)})",
                 [self._param(row[c]) for c in cols],
             ).rowcount
@@ -420,8 +426,8 @@ class _PgTxn:
             if not sets:
                 continue  # nothing to set; not counted
             count += self.conn.execute(
-                f"UPDATE {_qi(table)} SET {', '.join(f'{_qi(c)} = %s' for c in sets)} "
-                f"WHERE {' AND '.join(f'{_qi(c)} = %s' for c in pk)}",
+                f"UPDATE {_pg_qi(table)} SET {', '.join(f'{_pg_qi(c)} = %s' for c in sets)} "
+                f"WHERE {' AND '.join(f'{_pg_qi(c)} = %s' for c in pk)}",
                 [self._param(row[c]) for c in sets] + [self._param(row[c]) for c in pk],
             ).rowcount
         return count
