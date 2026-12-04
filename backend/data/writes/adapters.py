@@ -521,6 +521,9 @@ class PostgresWriteAdapter:
         _pg_require_supported_types(table, types)
         norm = _pg_normaliser(types)
         self._set_timeout(conn)
+        # DROP TRIGGER below needs ACCESS EXCLUSIVE. Taking it first, instead of upgrading to it from the lock
+        # CREATE TRIGGER takes, keeps a concurrent capture or revert on this table from deadlocking with us.
+        conn.execute(f"LOCK TABLE {_qi(table)} IN ACCESS EXCLUSIVE MODE")
         conn.execute(
             "CREATE TEMP TABLE _aw_changes (seq bigserial PRIMARY KEY, op text, before jsonb, after jsonb) "
             "ON COMMIT DROP"
