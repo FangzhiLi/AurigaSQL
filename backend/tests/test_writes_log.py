@@ -1,7 +1,9 @@
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from data.writes.adapters import RowChange
 from data.writes.log import WriteLog, WriteLogCorrupt, WriteRecord, write_log_for
@@ -129,6 +131,59 @@ class WriteLogTests(unittest.TestCase):
         for _ in range(10):
             log.add(make(log, status="applied", applied_at=2.0))
         self.assertEqual(log.mark_reset(), [f"W{i}" for i in range(1, 11)])
+
+
+
+
+    def test_save_syncs_the_file_and_the_rename_to_disk(self):
+        log = WriteLog(self.path)
+        with mock.patch("data.writes.log.os.fsync", wraps=os.fsync) as fsync:
+            log.next_write_id()
+        self.assertEqual(fsync.call_count, 2 if os.name == "posix" else 1)
+        self.assertFalse(self.path.with_suffix(".json.tmp").exists())
+
+    def test_unsettled_records_survive_a_reload(self):
+        log = WriteLog(self.path)
+        applying = make(log, status="applying", applied_at=2.0)
+        reverting = make(log, status="reverting", applied_at=3.0)
+        log.add(applying)
+        log.add(reverting)
+        again = WriteLog(self.path)
+        self.assertEqual(again.get(applying.id).status, "applying")
+        self.assertEqual([r.id for r in again.unsettled()], [applying.id, reverting.id])
+
+    def test_update_many_saves_once_with_the_revert_entry(self):
+        log = WriteLog(self.path)
+        a, b = make(log, status="applied", applied_at=1.0), make(log, status="applied", applied_at=2.0)
+        log.add(a)
+        log.add(b)
+        a.status = b.status = "reverted"
+        with mock.patch.object(WriteLog, "_save", autospec=True, side_effect=WriteLog._save) as save:
+            log.update_many([a, b], revert={"id": "R1", "write_ids": [a.id, b.id], "at": 5.0})
+        self.assertEqual(save.call_count, 1)
+        again = WriteLog(self.path)
+        self.assertEqual({again.get(a.id).status, again.get(b.id).status}, {"reverted"})
+        self.assertEqual(again.reverts(), [{"id": "R1", "write_ids": [a.id, b.id], "at": 5.0}])
+
+    def test_update_many_refuses_an_unknown_record_and_saves_nothing(self):
+        log = WriteLog(self.path)
+        a = make(log, status="applied", applied_at=1.0)
+        log.add(a)
+        ghost = make(log, wid="W99")
+        a.status = "reverted"
+        with self.assertRaises(KeyError):
+            log.update_many([a, ghost])
+        self.assertEqual(WriteLog(self.path).get(a.id).status, "applied")
+
+    def test_mark_reset_includes_unsettled_writes(self):
+        log = WriteLog(self.path)
+        a = make(log, status="applied", applied_at=1.0)
+        b = make(log, status="applying", applied_at=2.0)
+        c = make(log, status="reverting", applied_at=3.0)
+        for r in (a, b, c):
+            log.add(r)
+        self.assertEqual(log.mark_reset(), [a.id, b.id, c.id])
+        self.assertEqual(log.unsettled(), [])
 
 
 if __name__ == "__main__":
