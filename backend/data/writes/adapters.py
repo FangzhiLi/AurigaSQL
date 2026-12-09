@@ -19,6 +19,8 @@ _SQLITE_MAX_VARS = 900
 _FK_SIDE_EFFECTS = {"CASCADE", "SET NULL", "SET DEFAULT"}
 # Like the agent's read paths: a write (or revert) transaction may not run longer than this.
 WRITE_TIMEOUT_SECS = 60
+# Bound how long Postgres capture waits for ACCESS EXCLUSIVE so a long external query cannot stall table readers.
+PG_LOCK_TIMEOUT_SECS = 5
 
 
 @dataclass
@@ -506,10 +508,16 @@ class PostgresWriteAdapter:
 
     def _capture(self, conn, stmt: WriteStatement) -> list[RowChange]:
         table = stmt.table
+        self._set_timeout(conn)
         types = _pg_column_types(conn, table)
         _pg_require_supported_types(table, types)
         norm = _pg_normaliser(types)
-        self._set_timeout(conn)
+        # Take ACCESS EXCLUSIVE up front (what DROP TRIGGER needs) so this transaction never
+        # upgrades from CREATE TRIGGER's ShareRowExclusiveLock and cannot deadlock with concurrent
+        # RowShareLock -> RowExclusiveLock writers (e.g. revert or external sessions).
+        lock_ms = max(1, int(min(PG_LOCK_TIMEOUT_SECS, WRITE_TIMEOUT_SECS) * 1000))
+        conn.execute(f"SET LOCAL lock_timeout = '{lock_ms}ms'")
+        conn.execute(f"LOCK TABLE {_qi(table)} IN ACCESS EXCLUSIVE MODE")
         conn.execute(
             "CREATE TEMP TABLE _aw_changes (seq bigserial PRIMARY KEY, op text, before jsonb, after jsonb) "
             "ON COMMIT DROP"

@@ -1,6 +1,8 @@
 import os
 import sqlite3
 import tempfile
+import threading
+import time
 import unittest
 from datetime import date, datetime
 from decimal import Decimal
@@ -446,6 +448,46 @@ class PostgresAdapterTests(AdapterCases, unittest.TestCase):
             id="p", source_group="g", engine="postgres", display_name="p", ready=True, dsn=PG_DSN
         )
         self.assertIsInstance(adapter_for(source), PostgresWriteAdapter)
+
+    def test_capture_does_not_deadlock_with_external_select_for_update(self):
+        ext_locked = threading.Event()
+        errors = []
+        stmt = self.parse("UPDATE orders SET status='x' WHERE id=2")
+
+        def run_capture():
+            ext_locked.wait(5)
+            try:
+                self.adapter.run_captured(stmt, commit=True)
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(("capture", exc))
+
+        t = threading.Thread(target=run_capture)
+        t.start()
+        with self.psycopg.connect(PG_DSN) as ext:
+            ext.execute("SELECT * FROM orders WHERE id = 1 FOR UPDATE").fetchall()
+            ext_locked.set()
+            time.sleep(0.2)
+            try:
+                ext.execute("UPDATE orders SET status='y' WHERE id = 1")
+                ext.commit()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(("external", exc))
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(self.status_of(1), "y")
+        self.assertEqual(self.status_of(2), "x")
+        self.assertEqual(self.trigger_count(), 0)
+
+    def test_capture_respects_lock_timeout(self):
+        with self.psycopg.connect(PG_DSN) as ext:
+            ext.execute("SELECT * FROM orders WHERE id = 1 FOR UPDATE").fetchall()
+            with mock.patch.object(adapters_mod, "PG_LOCK_TIMEOUT_SECS", 0.2):
+                with self.assertRaises(self.psycopg.errors.LockNotAvailable):
+                    self.adapter.run_captured(self.parse("UPDATE orders SET status='x' WHERE id=2"), commit=True)
+            ext.rollback()
+        self.assertEqual(self.status_of(2), "pending")
+        self.assertEqual(self.trigger_count(), 0)
 
 
 class ValueCodecTests(unittest.TestCase):
