@@ -203,27 +203,28 @@ class WriteService:
 
     def preview(self, *, task_id: str, turn: int, sql: str, thread_label: str = "") -> WriteRecord:
         stmt = parse_write_statement(sql, self.source.engine)
-        pk = self.adapter.primary_key(stmt.table)
-        if not pk:
-            raise WriteRejected(f"Table {stmt.table} has no primary key, so its changes cannot be previewed or reverted.", "unsafe_table")
-        changes = self.adapter.run_captured(stmt, commit=False)
-        if not changes:
-            raise WriteRejected("The statement would not change any rows.", "no_rows")
-        if stmt.kind == "update" and all(c.before == c.after for c in changes):
-            raise WriteRejected("This change would not modify any rows.", "already_matches")
-        limit = max_write_rows()
-        if len(changes) > limit:
-            raise WriteRejected(
-                f"The statement would change {len(changes)} rows; the limit is {limit}. Narrow it with a WHERE clause.",
-                "too_many_rows", rows=len(changes), limit=limit,
+        with self._lock:
+            pk = self.adapter.primary_key(stmt.table)
+            if not pk:
+                raise WriteRejected(f"Table {stmt.table} has no primary key, so its changes cannot be previewed or reverted.", "unsafe_table")
+            changes = self.adapter.run_captured(stmt, commit=False)
+            if not changes:
+                raise WriteRejected("The statement would not change any rows.", "no_rows")
+            if stmt.kind == "update" and all(c.before == c.after for c in changes):
+                raise WriteRejected("This change would not modify any rows.", "already_matches")
+            limit = max_write_rows()
+            if len(changes) > limit:
+                raise WriteRejected(
+                    f"The statement would change {len(changes)} rows; the limit is {limit}. Narrow it with a WHERE clause.",
+                    "too_many_rows", rows=len(changes), limit=limit,
+                )
+            rec = WriteRecord(
+                id=self.log.next_write_id(), source_id=self.source.id, task_id=task_id, turn=turn,
+                table=stmt.table, kind=stmt.kind, sql=sql, pk=pk, preview=changes, changes=[],
+                status="pending", created_at=time.time(), thread_label=thread_label,
             )
-        rec = WriteRecord(
-            id=self.log.next_write_id(), source_id=self.source.id, task_id=task_id, turn=turn,
-            table=stmt.table, kind=stmt.kind, sql=sql, pk=pk, preview=changes, changes=[],
-            status="pending", created_at=time.time(), thread_label=thread_label,
-        )
-        self.log.add(rec)
-        return rec
+            self.log.add(rec)
+            return rec
 
     def _pending(self, write_id: str) -> WriteRecord:
         rec = self.log.get(write_id)

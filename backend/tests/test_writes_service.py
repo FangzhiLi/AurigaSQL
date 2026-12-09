@@ -2,16 +2,17 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from data.models import DataSource
 from data.writes import service as service_mod
-from data.writes.adapters import PostgresWriteAdapter, SqliteWriteAdapter
+from data.writes.adapters import PostgresWriteAdapter, SqliteWriteAdapter, _PgTxn
 from data.writes.guard import WriteRejected
 from data.writes.log import WriteLog
-from data.writes.service import WriteConflict, WriteService
+from data.writes.service import WriteConflict, WriteService, source_lock
 
 PG_DSN = os.environ.get("AURIGASQL_TEST_PG_ADMIN_DSN")
 
@@ -163,6 +164,30 @@ class ServiceCases:
         rec, outcome = self._race(lambda svc, wid: svc.discard(wid))
         self.assertEqual(outcome, ["value-error"])
         self.assertEqual(self.log.get(rec.id).status, "applied")
+
+    def test_preview_waits_for_the_source_lock(self):
+        lock = source_lock(self.source.id)
+        outcome = []
+
+        def run_preview():
+            try:
+                outcome.append(self.preview("UPDATE items SET status='x' WHERE id = 1"))
+            except BaseException as exc:  # noqa: BLE001
+                outcome.append(exc)
+
+        lock.acquire()
+        t = threading.Thread(target=run_preview)
+        try:
+            t.start()
+            t.join(0.3)
+            self.assertTrue(t.is_alive(), "preview should wait for the source lock")
+        finally:
+            lock.release()
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(len(outcome), 1)
+        self.assertNotIsInstance(outcome[0], BaseException)
+        self.assertEqual(outcome[0].status, "pending")
 
     def test_rejects_zero_rows(self):
         with self.assertRaises(WriteRejected):
@@ -319,6 +344,48 @@ class PostgresServiceTests(ServiceCases, unittest.TestCase):
         real_id = applied.changes[0].after["id"]
         self.assertNotEqual(preview_id, real_id)
         self.assertIn((real_id, "n"), self.rows())
+
+    def test_concurrent_preview_apply_revert_does_not_deadlock(self):
+        self.conn.execute("INSERT INTO items (status) VALUES ('d'),('e'),('f')")
+        before = self.rows()
+        real_fetch = _PgTxn.fetch
+
+        def delayed_fetch(txn, *args, **kwargs):
+            res = real_fetch(txn, *args, **kwargs)
+            # Widen the RowShareLock -> RowExclusiveLock window inside execute_revert.
+            time.sleep(0.05)
+            return res
+
+        n_threads = 6
+        iters = 4
+        barrier = threading.Barrier(n_threads)
+        errors = []
+
+        def worker(row_id):
+            barrier.wait()
+            for turn in range(iters):
+                try:
+                    rec = self.service.preview(
+                        task_id=f"t{row_id}",
+                        turn=turn,
+                        sql=f"UPDATE items SET status = 'w{row_id}_{turn}' WHERE id = {row_id}",
+                    )
+                    self.service.apply(rec.id)
+                    plan = self.service.plan_revert([rec.id])
+                    self.service.execute_revert(plan.id)
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+                    return
+
+        with mock.patch.object(_PgTxn, "fetch", delayed_fetch):
+            threads = [threading.Thread(target=worker, args=(i + 1,)) for i in range(n_threads)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+        self.assertTrue(all(not t.is_alive() for t in threads), "worker thread did not finish")
+        self.assertEqual(errors, [])
+        self.assertEqual(self.rows(), before)
 
 
 class SameEffectTests(unittest.TestCase):
