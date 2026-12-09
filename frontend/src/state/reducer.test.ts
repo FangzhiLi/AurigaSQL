@@ -346,12 +346,34 @@ describe("reducer", () => {
       type: "CONVERSATION_STARTED", id: "workspace", database: "db2", databases: ["db2"], title: "q2", createdAt: 2,
       mode: "workspace", canvasWorkId: "work",
     });
+    // The canvas loses its only thread and stays open, empty, rather than jumping to another chat.
     const canvas = reducer(workspace, { type: "DELETE_CONVERSATION", id: "workspace" });
-    expect(canvas).toMatchObject({ view: "canvas", activeId: "t1", currentCanvasWorkId: "t1" });
+    expect(canvas).toMatchObject({ view: "canvas", activeId: null, currentCanvasWorkId: "work" });
     const chat = reducer(workspace, { type: "OPEN_CONVERSATION", id: "t1", view: "result" });
     const remaining = reducer(chat, { type: "DELETE_CONVERSATION", id: "t1" });
     expect(remaining).toMatchObject({ view: "result", activeId: "workspace" });
     expect(remaining.conversations.map((c) => c.id)).toEqual(["workspace"]);
+  });
+
+  it("deleting the focused thread on a canvas keeps the canvas open on its other threads", () => {
+    const first = reducer(started, {
+      type: "CONVERSATION_STARTED", id: "a", database: "db2", databases: ["db2"], title: "a", createdAt: 2,
+      mode: "workspace", canvasWorkId: "work",
+    });
+    const second = reducer(first, {
+      type: "CONVERSATION_STARTED", id: "b", database: "db2", databases: ["db2"], title: "b", createdAt: 3,
+      mode: "workspace", canvasWorkId: "work",
+    });
+    // A newer chat elsewhere is first in history; deleting must not jump to it.
+    const other = reducer(second, {
+      type: "CONVERSATION_STARTED", id: "elsewhere", database: "db3", databases: ["db3"], title: "x", createdAt: 4,
+      mode: "workspace", canvasWorkId: "other-work",
+    });
+    const focused = reducer(reducer(other, { type: "OPEN_CONVERSATION", id: "b", view: "canvas" }), { type: "SET_VIEW", view: "canvas" });
+    expect(focused).toMatchObject({ view: "canvas", activeId: "b", currentCanvasWorkId: "work" });
+    const s = reducer(focused, { type: "DELETE_CONVERSATION", id: "b" });
+    expect(s).toMatchObject({ view: "canvas", activeId: "a", currentCanvasWorkId: "work", canvasDb: "db2" });
+    expect(s.canvasScope).toBe(focused.canvasScope);
   });
 
   it("OPEN_WORKSPACE can preserve the active workspace thread when expanding embedded canvas", () => {

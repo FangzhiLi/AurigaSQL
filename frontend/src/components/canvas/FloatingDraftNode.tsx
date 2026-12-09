@@ -4,7 +4,7 @@ import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_TARGET_HANDLE } from "./ThreadNodeCard"
 
 /** Room above the box for its tone and copy toolbar; the box itself starts this far down the node. */
 export const DRAFT_CARD_TOP = 56;
-import { ArrowUp, Check, Copy, GripVertical, Loader2 } from "lucide-react";
+import { ArrowUp, Check, Copy, GripVertical, Loader2, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ModelPicker } from "../ModelPicker";
 import { CANVAS_TONES, type CanvasToneId } from "../../lib/canvasTones";
@@ -13,6 +13,8 @@ import { scheduleSubmissionNotices } from "../../lib/submissionWait";
 export type FloatingDraftData = {
   onSubmit: (text: string, toneId: CanvasToneId) => boolean | void | Promise<boolean | void>;
   onOpenLlmConfig?: () => void;
+  /** Takes the box off the canvas without asking anything. */
+  onClose?: () => void;
   title?: string;
   placeholder?: string;
   initialText?: string;
@@ -160,6 +162,22 @@ export function FloatingDraftNode({ data, selected }: NodeProps<FloatingDraftNod
             <GripVertical className="h-4 w-4" />
             {data.title ?? "Workspace"}
           </div>
+          {data.onClose && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                data.onClose?.();
+              }}
+              onDoubleClick={(event) => event.stopPropagation()}
+              disabled={submitting}
+              className="nodrag nopan -mr-1.5 ml-auto flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Close question box"
+              title="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         <textarea
