@@ -7,14 +7,14 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from dbagent.agents.dbtools import DBType
+from dbagent.agents.dbtools import DBType, connect_sqlite_readonly, readonly_sql_error
 from data import demo_copies
 from data.models import DataSource
 from data.sources_test_write import WRITABLE_PROMPT_RULES, is_writable
 from shared.config import LOGS_DIR
 
 from .models import AgentRunConfig, DataSourceSession
-from .sql_utils import ensure_readonly_sql, format_rows
+from .sql_utils import format_rows
 
 SQL_TIMEOUT_SECS = 60
 
@@ -102,8 +102,8 @@ def create_session(
 
 
 def execute_final_sql(session: DataSourceSession, sql: str) -> str:
-    ok, error = ensure_readonly_sql(sql)
-    if not ok:
+    error = readonly_sql_error(sql, dialect="sqlite", allow_explain=True, allow_introspection=False)
+    if error:
         return f"SQL Error: {error}"
     db_path = session.run_config.db_path
     if not db_path:
@@ -127,8 +127,7 @@ def cleanup(session: DataSourceSession) -> None:
 
 
 def _connect_readonly(db_path: Path) -> sqlite3.Connection:
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+    return connect_sqlite_readonly(db_path)
 
 
 def _execute_with_timeout(conn: sqlite3.Connection, sql: str) -> tuple[list[str], list[tuple]]:

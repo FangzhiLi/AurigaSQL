@@ -13,8 +13,11 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from dbagent.agents.dbtools import connect_duckdb_readonly, connect_sqlite_readonly
 
 from fastapi import HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
@@ -550,17 +553,13 @@ def _source_schema_text(source: DataSource) -> str:
     if source.schema_path and source.schema_path.exists():
         return source.schema_path.read_text(encoding="utf-8")
     if source.engine == "sqlite" and source.db_path and source.db_path.exists():
-        import sqlite3
-
-        with sqlite3.connect(f"file:{source.db_path.resolve()}?mode=ro", uri=True) as conn:
+        with closing(connect_sqlite_readonly(source.db_path)) as conn:
             rows = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
             ).fetchall()
         return "\n\n".join(row[0] for row in rows if row and row[0])
     if source.engine == "duckdb" and source.db_path and source.db_path.exists():
-        import duckdb
-
-        with duckdb.connect(database=str(source.db_path), read_only=True) as conn:
+        with connect_duckdb_readonly(source.db_path) as conn:
             return duckdb_schema_text(conn)
     if source.engine == "postgres" and source.source_type in {"user_connection", "test_write"} and source.dsn:
         try:
