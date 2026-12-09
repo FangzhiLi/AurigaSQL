@@ -322,6 +322,120 @@ class DuckdbServiceTests(ServiceCases, unittest.TestCase):
         with self.duckdb.connect(self.db, read_only=True) as conn:
             return conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
 
+    def test_agent_reads_wait_for_writes_instead_of_failing(self):
+        # DuckDB refuses a read-only connection while this process has the file open read-write
+        # (and the reverse), so without the per-file lock reads fail and writes are starved.
+        from dbagent.agents import dbtools
+
+        stop = time.monotonic() + 3
+        read_errors: list[str] = []
+        reads = [0]
+        writes: list[float] = []
+
+        def reader():
+            while time.monotonic() < stop:
+                out = dbtools.run_duckdb_readonly(self.db, "SELECT count(*) FROM items")
+                if out.startswith("Error"):
+                    read_errors.append(out)
+                else:
+                    reads[0] += 1
+
+        def writer():
+            i = 0
+            while time.monotonic() < stop:
+                i += 1
+                started = time.monotonic()
+                rec = self.service.preview(task_id="t", turn=i, sql=f"UPDATE items SET status = 'w{i}' WHERE id = 1")
+                self.service.apply(rec.id)
+                plan = self.service.plan_revert([rec.id])
+                self.service.execute_revert(plan.id)
+                writes.append(time.monotonic() - started)
+
+        threads = [threading.Thread(target=reader) for _ in range(2)] + [threading.Thread(target=writer)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(read_errors[:3], [])
+        self.assertGreater(reads[0], 0)
+        self.assertGreaterEqual(len(writes), 5)
+        self.assertLess(max(writes), 2.0)
+        self.assertEqual(self.rows(), [(1, "a"), (2, "b"), (3, "c")])
+
+
+class DuckdbFileLockTests(unittest.TestCase):
+    def setUp(self):
+        from dbagent.agents.dbtools import DuckdbFileLock
+
+        self.lock = DuckdbFileLock()
+
+    def _start(self, fn):
+        t = threading.Thread(target=fn, daemon=True)
+        t.start()
+        return t
+
+    def test_waiting_writer_blocks_new_readers_but_not_a_nested_read(self):
+        order: list[str] = []
+        outer_held = threading.Event()
+        release_outer = threading.Event()
+
+        def reader_thread():
+            with self.lock.shared():
+                outer_held.set()
+                release_outer.wait(5)
+                # A writer is now waiting; a nested read on this thread must not deadlock.
+                with self.lock.shared():
+                    order.append("nested read")
+
+        def writer_thread():
+            with self.lock.exclusive(timeout=5):
+                order.append("write")
+
+        def late_reader():
+            with self.lock.shared():
+                order.append("late read")
+
+        r = self._start(reader_thread)
+        self.assertTrue(outer_held.wait(5))
+        w = self._start(writer_thread)
+        deadline = time.monotonic() + 5
+        while not self.lock._writers_waiting and time.monotonic() < deadline:
+            time.sleep(0.01)
+        late = self._start(late_reader)
+        time.sleep(0.1)
+        self.assertEqual(order, [])  # the late reader queues behind the waiting writer
+        release_outer.set()
+        for t in (r, w, late):
+            t.join(5)
+            self.assertFalse(t.is_alive())
+        self.assertEqual(order, ["nested read", "write", "late read"])
+
+    def test_writer_times_out_while_a_reader_is_open_and_lets_readers_through(self):
+        held = threading.Event()
+        release = threading.Event()
+
+        def reader():
+            with self.lock.shared():
+                held.set()
+                release.wait(5)
+
+        r = self._start(reader)
+        self.assertTrue(held.wait(5))
+        with self.assertRaises(TimeoutError):
+            with self.lock.exclusive(timeout=0.1):
+                pass
+        with self.lock.shared():  # the timed-out writer no longer blocks readers
+            pass
+        release.set()
+        r.join(5)
+
+    def test_same_path_spellings_share_one_lock(self):
+        from dbagent.agents.dbtools import duckdb_file_lock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.duckdb"
+            self.assertIs(duckdb_file_lock(path), duckdb_file_lock(str(Path(tmp) / "." / "x.duckdb")))
+
 
 @unittest.skipUnless(PG_DSN, "AURIGASQL_TEST_PG_ADMIN_DSN not set")
 class PostgresServiceTests(ServiceCases, unittest.TestCase):

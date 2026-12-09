@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -215,19 +216,107 @@ def _readonly_payload(dialect: str, query: str, columns: list[str], rows: list[t
     return dump_json(payload)
 
 
+class DuckdbFileLock:
+    """Readers-writer lock for one DuckDB file within this process.
+
+    DuckDB refuses to open a file in this process with a configuration that differs
+    from a connection already open on it, so a read-write connection and a read-only
+    one cannot overlap: whichever comes second fails. Read-only connections hold this
+    lock shared and write transactions hold it exclusively, so they queue instead.
+
+    A waiting writer blocks new readers, so a steady stream of reads cannot starve
+    writes. A thread that already holds the lock shared may take it shared again
+    (nested read-only connections) without waiting, which would otherwise deadlock
+    behind a waiting writer.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._readers: dict[int, int] = {}
+        self._writer: int | None = None
+        self._writers_waiting = 0
+
+    @contextmanager
+    def shared(self):
+        me = threading.get_ident()
+        with self._cond:
+            if self._writer == me:
+                raise RuntimeError("DuckDB file is held for writing by this thread")
+            if not self._readers.get(me):
+                while self._writer is not None or self._writers_waiting:
+                    self._cond.wait()
+            self._readers[me] = self._readers.get(me, 0) + 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._readers[me] -= 1
+                if not self._readers[me]:
+                    del self._readers[me]
+                    self._cond.notify_all()
+
+    @contextmanager
+    def exclusive(self, timeout: float | None = None):
+        me = threading.get_ident()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._cond:
+            if self._writer == me or self._readers.get(me):
+                raise RuntimeError("DuckDB file is already held by this thread")
+            self._writers_waiting += 1
+            try:
+                while self._writer is not None or self._readers:
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if remaining is not None and remaining <= 0:
+                        raise TimeoutError("DuckDB database is busy: timed out waiting for open readers")
+                    self._cond.wait(remaining)
+                self._writer = me
+            finally:
+                self._writers_waiting -= 1
+                if self._writer != me:
+                    self._cond.notify_all()  # let readers through if this writer gave up
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._writer = None
+                self._cond.notify_all()
+
+
+_DUCKDB_FILE_LOCKS: dict[str, DuckdbFileLock] = {}
+_DUCKDB_FILE_LOCKS_GUARD = threading.Lock()
+
+
+def duckdb_file_lock(db_path: str | Path) -> DuckdbFileLock:
+    """The process-wide DuckdbFileLock for *db_path*, keyed by its resolved path."""
+    key = os.path.normcase(os.path.realpath(str(db_path)))
+    with _DUCKDB_FILE_LOCKS_GUARD:
+        lock = _DUCKDB_FILE_LOCKS.get(key)
+        if lock is None:
+            lock = _DUCKDB_FILE_LOCKS[key] = DuckdbFileLock()
+        return lock
+
+
+@contextmanager
 def connect_duckdb_readonly(db_path: str | Path):
     """Open a DuckDB database read-only with external access disabled and locked.
 
     Every read-only DuckDB connection in the process must use this helper so all
     callers pass the exact same configuration (DuckDB rejects concurrent connections
-    to the same file with differing configurations).
+    to the same file with differing configurations). Use it as a context manager:
+    the connection holds the file's DuckdbFileLock shared until it is closed, so it
+    waits for, rather than collides with, a write transaction on the same file.
     """
     if duckdb is None:
         raise RuntimeError("duckdb is not installed; duckdb tools are unavailable")
     path_str = str(db_path)
     if _ensure_db_file(path_str) is None:
         raise FileNotFoundError(f"database file not found: {path_str}")
-    return duckdb.connect(database=path_str, read_only=True, config=DUCKDB_READONLY_CONFIG)
+    with duckdb_file_lock(path_str).shared():
+        conn = duckdb.connect(database=path_str, read_only=True, config=DUCKDB_READONLY_CONFIG)
+        try:
+            yield conn
+        finally:
+            conn.close()
 
 
 def _connect_duckdb_readonly(db_path: str | Path):

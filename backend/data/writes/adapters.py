@@ -572,8 +572,8 @@ _DUCKDB_SUPPORTED_TYPES = {
     "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "FLOAT", "DOUBLE", "DECIMAL",
     "VARCHAR", "DATE", "TIMESTAMP",
 }
-# Another connection to the file (this process's read-only readers, or the agent's tools in another
-# process) blocks opening it for writing; retry for this long, like SQLite's busy timeout.
+# How long a write waits for the file: for this process's read-only connections to close (see
+# DuckdbFileLock) and for another process's lock on it, like SQLite's busy timeout.
 _DUCKDB_BUSY_SECS = 30
 _DUCKDB_TABLE_WHERE = (
     "WHERE database_name = current_database() AND schema_name = 'main' AND lower(table_name) = lower(?)"
@@ -668,31 +668,44 @@ class DuckdbWriteAdapter:
             try:
                 return duckdb.connect(database=self.db_path)
             except (duckdb.ConnectionException, duckdb.IOException):
-                # ConnectionException: a read-only connection is open in this process.
-                # IOException: another process holds the file lock.
+                # IOException: another process holds the file lock. ConnectionException: a
+                # connection opened in this process without connect_duckdb_readonly.
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.05)
 
     @contextmanager
+    def _connection(self) -> Iterator[Any]:
+        """A read-write connection, closed on exit. Holds the file's DuckdbFileLock exclusively for
+        its whole life: DuckDB cannot open a read-write and a read-only connection to one file in
+        the same process, so this process's read-only connections and other writes wait for it."""
+        from dbagent.agents.dbtools import duckdb_file_lock
+
+        with duckdb_file_lock(self.db_path).exclusive(timeout=_DUCKDB_BUSY_SECS):
+            conn = self._connect()
+            try:
+                yield conn
+            finally:
+                conn.close()
+
+    @contextmanager
     def _transaction(self) -> Iterator[Any]:
         """A connection in an open transaction, interrupted after WRITE_TIMEOUT_SECS; the caller
         commits, and anything left open is rolled back."""
-        conn = self._connect()
-        timer = threading.Timer(WRITE_TIMEOUT_SECS, conn.interrupt)
-        timer.daemon = True
-        try:
-            timer.start()
-            conn.execute("BEGIN TRANSACTION")
+        with self._connection() as conn:
+            timer = threading.Timer(WRITE_TIMEOUT_SECS, conn.interrupt)
+            timer.daemon = True
             try:
-                yield conn
-            except BaseException:
-                with suppress(Exception):
-                    conn.execute("ROLLBACK")
-                raise
-        finally:
-            timer.cancel()
-            conn.close()
+                timer.start()
+                conn.execute("BEGIN TRANSACTION")
+                try:
+                    yield conn
+                except BaseException:
+                    with suppress(Exception):
+                        conn.execute("ROLLBACK")
+                    raise
+            finally:
+                timer.cancel()
 
     @staticmethod
     def _table_columns(conn, table: str) -> list[tuple[str, str]]:
@@ -728,8 +741,7 @@ class DuckdbWriteAdapter:
         return any(isinstance(c.args.get("kind"), generated) for c in tree.find_all(exp.ColumnConstraint))
 
     def check_table(self, table: str) -> None:
-        conn = self._connect()
-        try:
+        with self._connection() as conn:
             is_table = conn.execute(
                 "SELECT count(*) FROM duckdb_tables() "
                 "WHERE database_name = current_database() AND schema_name = 'main' AND lower(table_name) = lower(?)",
@@ -742,8 +754,6 @@ class DuckdbWriteAdapter:
             for name, typ in self._table_columns(conn, table):
                 if typ.split("(")[0] not in _DUCKDB_SUPPORTED_TYPES:
                     raise WriteRejected(f"Column {table}.{name} has type {typ}, which cannot be previewed or reverted.", "unsafe_table")
-        finally:
-            conn.close()
 
     @staticmethod
     def _primary_key(conn, table: str) -> list[str]:
@@ -756,11 +766,8 @@ class DuckdbWriteAdapter:
         return list(row[0]) if row else []
 
     def primary_key(self, table: str) -> list[str]:
-        conn = self._connect()
-        try:
+        with self._connection() as conn:
             return self._primary_key(conn, table)
-        finally:
-            conn.close()
 
     def run_captured(self, stmt, *, commit, verify=None):
         self.check_table(stmt.table)
