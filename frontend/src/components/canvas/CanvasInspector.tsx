@@ -1,4 +1,5 @@
 import { Loader2 } from "lucide-react";
+import { ErrorText } from "../ErrorText";
 import { cn } from "../../lib/cn";
 import { ResultArtifact } from "../result/ResultArtifact";
 import { DetailBlock, ResultPreview, SqlCodeBlock } from "../result/ProcessTimeline";
@@ -188,7 +189,7 @@ export function CanvasInspector(props: {
               </div>
             ) : tn.kind === "error" ? (
               <pre className="whitespace-pre-wrap rounded-xl border border-danger bg-danger-soft p-3 font-sans text-[13px] leading-relaxed text-danger">
-                {tn.body}
+                <ErrorText text={tn.body} />
               </pre>
             ) : tn.kind === "answer" ? (
               <CanvasFinalResultDetail result={result ?? null} sql={tn.body || null} />

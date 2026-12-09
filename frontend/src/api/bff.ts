@@ -793,7 +793,8 @@ export const bff = {
   ) =>
     jsonFetch("/freechat/start", { json: { source_id, query, model, parent_context, ...(temporary ? { temporary: true } : {}), ...(task_id ? { task_id } : {}) }, signal, timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseStartFreechatResponse),
   turn: (task_id: string, message: string, mode = "a-interact", model?: string | null) =>
-    jsonFetch("/turn", { json: { task_id, message, mode, model }, timeoutMs: MODEL_REQUEST_TIMEOUT_MS }, parseTurnResponse),
+    // No timeout: a turn lasts as long as the agent works and the user takes to answer it.
+    jsonFetch("/turn", { json: { task_id, message, mode, model } }, parseTurnResponse),
   answerUser: (task_id: string, answer: string) =>
     jsonFetch("/answer_user", { json: { task_id, answer }, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseStatusResponse),
   confirmWrite: (task_id: string, write_id: string, decision: "apply" | "discard") =>

@@ -1,5 +1,6 @@
 import type { DataSource } from "../api/bff";
 import type { Conversation } from "../state/types";
+import { ErrorText } from "./ErrorText";
 
 export function ChatStartupNotice({ conversation, onConfirmSource, onNewChat }: {
   conversation: Conversation;
@@ -10,7 +11,7 @@ export function ChatStartupNotice({ conversation, onConfirmSource, onNewChat }: 
     return (
       <section role="alert" className="rounded-2xl border border-danger bg-danger-soft p-4 text-[13px] text-danger">
         <p className="font-semibold">Could not start this chat</p>
-        <p className="mt-1 whitespace-pre-wrap break-words">{conversation.error}</p>
+        <p className="mt-1 whitespace-pre-wrap break-words"><ErrorText text={conversation.error ?? ""} /></p>
         <button
           type="button"
           onClick={onNewChat}
