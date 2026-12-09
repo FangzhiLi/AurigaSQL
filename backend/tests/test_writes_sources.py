@@ -46,7 +46,7 @@ class SourceCases(unittest.TestCase):
         patcher = patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for key in ("AURIGASQL_ENABLE_TEST_WRITES", "AURIGASQL_TEST_WRITE_SQLITE",
+        for key in ("AURIGASQL_ENABLE_TEST_WRITES", "AURIGASQL_TEST_WRITE_SQLITE", "AURIGASQL_TEST_WRITE_DUCKDB",
                     "AURIGASQL_TEST_WRITE_PG_DSN", "AURIGASQL_TEST_WRITE_LABEL"):
             os.environ.pop(key, None)
 
@@ -133,6 +133,49 @@ class SourceCases(unittest.TestCase):
         self.assertTrue(Path(session.run_config.db_path).exists())
         cleanup_data_session(session)
         self.assertTrue(Path(self.db).exists())
+
+    def make_duckdb(self):
+        import duckdb
+
+        path = str(Path(self.tmp.name) / "ducks.duckdb")
+        with duckdb.connect(path) as conn:
+            conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, status VARCHAR)")
+            conn.execute("INSERT INTO orders VALUES (1, 'a')")
+        return path
+
+    def test_duckdb_source_is_listed_writable_and_opened_in_place(self):
+        path = self.make_duckdb()
+        self.env(AURIGASQL_TEST_WRITE_DUCKDB=path)
+        src = resolve_data_source("test-write:duckdb")
+        self.assertEqual((src.engine, src.display_name, src.source_type), ("duckdb", "ducks · test, writable", "test_write"))
+        self.assertTrue(is_writable(src))
+        session = create_data_session(src, "t6-duck")
+        self.addCleanup(lambda: __import__("shutil").rmtree(session.workspace_dir, ignore_errors=True))
+        self.assertTrue(session.writable)
+        self.assertEqual(session.run_config.db_path, path)
+        self.assertIn("write_data", session.run_config.prompt_prefix)
+        cleanup_data_session(session)
+        self.assertTrue(Path(path).exists())
+
+    def test_duckdb_temporary_session_copies_and_is_not_writable(self):
+        path = self.make_duckdb()
+        self.env(AURIGASQL_TEST_WRITE_DUCKDB=path)
+        session = create_data_session(resolve_data_source("test-write:duckdb"), "t6-duck-tmp", temporary=True)
+        self.assertFalse(session.writable)
+        self.assertNotEqual(session.run_config.db_path, path)
+        self.assertNotIn("Data changes are allowed", session.run_config.prompt_prefix)
+        cleanup_data_session(session)
+        self.assertTrue(Path(path).exists())
+
+    def test_missing_duckdb_file_is_not_listed(self):
+        self.env(AURIGASQL_TEST_WRITE_DUCKDB=str(Path(self.tmp.name) / "nope.duckdb"))
+        self.assertNotIn("test-write:duckdb", [s.id for s in list_test_write_sources()])
+
+    def test_duckdb_switch_off_lists_nothing(self):
+        self.clear_env()
+        os.environ["AURIGASQL_TEST_WRITE_DUCKDB"] = self.make_duckdb()
+        with self.assertRaises(KeyError):
+            resolve_data_source("test-write:duckdb")
 
     def test_switch_off_makes_test_write_source_read_only(self):
         self.env()
