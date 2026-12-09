@@ -81,6 +81,11 @@ SQLITE_READONLY_PRAGMAS: frozenset[str] = frozenset(
     }
 )
 
+# Pragmas SQLite runs internally while reading (FTS5 runs ``PRAGMA data_version``
+# when it opens a table). The engine authorizer allows them; Layer 2 still
+# rejects them in user SQL because they are not in SQLITE_READONLY_PRAGMAS.
+_SQLITE_INTERNAL_READ_PRAGMAS: frozenset[str] = frozenset({"data_version"})
+
 _BLOCKED_SQLITE_FUNCTIONS: frozenset[str] = frozenset(
     {
         "load_extension",
@@ -120,7 +125,12 @@ def _sqlite_readonly_authorizer(
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_PRAGMA:
-        if arg1 and arg1.lower() in SQLITE_READONLY_PRAGMAS:
+        name = (arg1 or "").lower()
+        if name in SQLITE_READONLY_PRAGMAS:
+            return sqlite3.SQLITE_OK
+        # Read-only pragmas SQLite issues internally, only without an argument
+        # (``PRAGMA data_version = x`` is not a read).
+        if name in _SQLITE_INTERNAL_READ_PRAGMAS and arg2 is None:
             return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_DENY
@@ -389,7 +399,8 @@ def _is_readonly_query_ast(node: Any) -> bool:
 
     while isinstance(node, exp.Subquery) and node.this is not None:
         node = node.this
-    if not isinstance(node, (exp.Select, exp.SetOperation, exp.Values)):
+    # exp.Pivot covers DuckDB's standalone PIVOT / UNPIVOT statements.
+    if not isinstance(node, (exp.Select, exp.SetOperation, exp.Values, exp.Pivot)):
         return False
     return node.find(_disallowed_ast_nodes()) is None
 

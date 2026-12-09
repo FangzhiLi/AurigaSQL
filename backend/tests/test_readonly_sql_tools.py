@@ -128,6 +128,27 @@ class SqliteReadonlySecurityTests(unittest.TestCase):
         self.assertEqual(existing.read_text(encoding="utf-8"), "KEEP")
         self.assertEqual(self._snapshot_items(), [(1, "alpha", 10), (2, "beta", 10)])
 
+    def test_fts5_tables_are_readable_but_data_version_stays_blocked_for_users(self):
+        # FTS5 runs PRAGMA data_version internally when it opens a table; the
+        # engine authorizer must allow that, while user SQL still cannot use it.
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
+            conn.execute("INSERT INTO docs VALUES ('hello world'), ('goodbye')")
+
+        with closing(connect_sqlite_readonly(self.db_path)) as conn:
+            self.assertEqual(len(conn.execute("SELECT * FROM docs").fetchall()), 2)
+            self.assertEqual(
+                conn.execute("SELECT body FROM docs WHERE docs MATCH 'hello'").fetchall(),
+                [("hello world",)],
+            )
+            with self.assertRaises((sqlite3.DatabaseError, sqlite3.OperationalError)):
+                conn.execute("PRAGMA data_version = 1")
+
+        out = run_sqlite_readonly(str(self.db_path), "SELECT body FROM docs WHERE docs MATCH 'hello'")
+        self.assertNotIn("Error", out)
+        self.assertIn("hello world", out)
+        self.assertIsNotNone(readonly_sql_error("PRAGMA data_version", "sqlite"))
+
     def test_layer1_allows_legitimate_reads_and_schema_pragmas(self):
         queries = [
             "SELECT * FROM items ORDER BY id",
@@ -268,6 +289,21 @@ class DuckDbReadonlySecurityTests(unittest.TestCase):
     def _snapshot_items(self) -> list[tuple]:
         with connect_duckdb_readonly(self.db_path) as conn:
             return conn.execute("SELECT id, name, parent_id FROM items ORDER BY id").fetchall()
+
+    def test_standalone_pivot_and_unpivot_are_allowed_reads(self):
+        with duckdb.connect(str(self.db_path)) as conn:
+            conn.execute("CREATE TABLE sales (region VARCHAR, yr INTEGER, q1 INTEGER, q2 INTEGER)")
+            conn.execute("INSERT INTO sales VALUES ('east', 2025, 1, 2), ('west', 2025, 3, 4)")
+        reads = [
+            "PIVOT sales ON region USING sum(q1)",
+            "PIVOT sales ON region USING sum(q1) GROUP BY yr",
+            "UNPIVOT sales ON q1, q2 INTO NAME quarter VALUE amount",
+        ]
+        for sql in reads:
+            with self.subTest(sql=sql):
+                self.assertIsNone(readonly_sql_error(sql, "duckdb"))
+                out = run_duckdb_readonly(str(self.db_path), sql)
+                self.assertFalse(out.startswith("Error"), out)
 
     def test_layer1_blocks_external_access_writes_and_config_changes_without_creating_files(self):
         copy_target = self.tmp / "layer1_out.csv"
