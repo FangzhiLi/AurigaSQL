@@ -346,6 +346,10 @@ class DuckdbAdapterTests(AdapterCases, unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_write_connections_run_single_threaded(self):
+        with self.adapter._transaction() as conn:
+            self.assertEqual(conn.execute("SELECT current_setting('threads')").fetchone()[0], 1)
+
     def _query(self, sql):
         with self.duckdb.connect(self.path, read_only=True) as conn:
             return conn.execute(sql).fetchone()

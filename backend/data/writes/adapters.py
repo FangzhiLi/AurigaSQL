@@ -666,13 +666,24 @@ class DuckdbWriteAdapter:
         deadline = time.monotonic() + _DUCKDB_BUSY_SECS
         while True:
             try:
-                return duckdb.connect(database=self.db_path)
+                conn = duckdb.connect(database=self.db_path)
             except (duckdb.ConnectionException, duckdb.IOException):
                 # IOException: another process holds the file lock. ConnectionException: a
                 # connection opened in this process without connect_duckdb_readonly.
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.05)
+                continue
+            try:
+                # Writes are small keyed statements, so parallelism buys nothing. On a large table
+                # multi-threaded DuckDB 2.0.1 was seen to return one row twice from a point UPDATE
+                # after its key had been deleted and re-inserted; the row-count checks turn that
+                # into a refused write, and a single thread avoids it.
+                conn.execute("SET threads = 1")
+            except BaseException:
+                conn.close()
+                raise
+            return conn
 
     @contextmanager
     def _connection(self) -> Iterator[Any]:

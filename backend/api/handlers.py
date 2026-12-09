@@ -1475,7 +1475,8 @@ async def remove_connection(connection_id: str):
 async def database_schema(database: str):
     """Return schema text for the data source currently identified by display name."""
     source = _source_for_display_name(database)
-    schema = _source_schema_text(source)
+    # Off the event loop: a DuckDB read waits on DuckdbFileLock while a write is open.
+    schema = await asyncio.to_thread(_source_schema_text, source)
     return {
         "database": source.display_name,
         "schema": schema,
