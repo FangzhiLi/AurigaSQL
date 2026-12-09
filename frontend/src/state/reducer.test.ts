@@ -365,22 +365,39 @@ describe("reducer", () => {
     expect(s.canvasDb).toBe("db1");
   });
 
-  it("OPEN_WORKSPACE shows the active Chat thread, or restores the last canvas when home is empty", () => {
+  it("OPEN_WORKSPACE shows the active Chat thread, or restores the last canvas on a reloaded home", () => {
     const workspace = reducer(initialState, {
       type: "CONVERSATION_STARTED", id: "tw", database: "db1", databases: ["db1"], title: "q", createdAt: 1,
       mode: "workspace", canvasWorkId: "work-1",
     });
-    const home = reducer(workspace, { type: "NEW_FLOW" });
-    const chat = reducer(home, {
+    // A reload lands on home with no active thread but keeps the last canvas work (see loadAppState).
+    const reloaded = { ...workspace, view: "home" as const, activeId: null };
+    const chat = reducer(reducer(workspace, { type: "NEW_FLOW" }), {
       type: "CONVERSATION_STARTED", id: "chat", database: "db2", databases: ["db2"], title: "chat", createdAt: 2,
       mode: "agent",
     });
-    for (const previous of [home, chat]) {
+    for (const previous of [reloaded, chat]) {
       const reopened = reducer(previous, { type: "OPEN_WORKSPACE", database: "Canvas", preserveActiveThread: true });
       expect(reopened.view).toBe("canvas");
       expect(reopened.activeId).toBe(previous === chat ? "chat" : "tw");
       expect(reopened.currentCanvasWorkId).toBe(previous === chat ? "chat" : "work-1");
       expect(reopened.conversations).toEqual(previous.conversations);
+    }
+  });
+
+  it("OPEN_WORKSPACE after New chat opens an empty canvas instead of the previous thread", () => {
+    for (const mode of ["agent", "workspace"] as const) {
+      const previous = reducer(initialState, {
+        type: "CONVERSATION_STARTED", id: "old", database: "db1", databases: ["db1"], title: "q", createdAt: 1,
+        mode, canvasWorkId: "work-1",
+      });
+      const fresh = reducer(previous, { type: "NEW_FLOW" });
+      const canvas = reducer(fresh, { type: "OPEN_WORKSPACE", database: "db2", preserveActiveThread: true });
+      expect(canvas.view).toBe("canvas");
+      expect(canvas.activeId).toBeNull();
+      expect(canvas.currentCanvasWorkId).toBeNull();
+      expect(canvas.canvasDb).toBe("db2");
+      expect(canvas.conversations).toEqual(previous.conversations);
     }
   });
 

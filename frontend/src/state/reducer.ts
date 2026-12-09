@@ -528,7 +528,8 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     }
     case "NEW_FLOW":
-      return { ...state, view: "home", activeId: null, canvasScope: "all", entryMode: "agent" };
+      // A new chat leaves the previous canvas behind: opening Canvas next shows an empty board.
+      return { ...state, view: "home", activeId: null, currentCanvasWorkId: null, canvasScope: "all", entryMode: "agent" };
     case "START_OVER_WORKSPACE": {
       return {
         ...state,
