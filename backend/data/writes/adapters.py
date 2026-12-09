@@ -702,7 +702,15 @@ class DuckdbWriteAdapter:
     @contextmanager
     def _transaction(self) -> Iterator[Any]:
         """A connection in an open transaction, interrupted after WRITE_TIMEOUT_SECS; the caller
-        commits, and anything left open is rolled back."""
+        commits, and anything left open is rolled back.
+
+        DuckDB detects a write-write conflict with another connection (a program outside
+        AurigaSQL writing the same rows) by aborting this transaction; that is raised as
+        WriteConflict, like a change the row checks catch, rather than as a raw engine error."""
+        import duckdb
+
+        from data.writes.service import WriteConflict  # service imports this module
+
         with self._connection() as conn:
             timer = threading.Timer(WRITE_TIMEOUT_SECS, conn.interrupt)
             timer.daemon = True
@@ -711,9 +719,14 @@ class DuckdbWriteAdapter:
                 conn.execute("BEGIN TRANSACTION")
                 try:
                     yield conn
-                except BaseException:
+                except BaseException as exc:
                     with suppress(Exception):
                         conn.execute("ROLLBACK")
+                    if isinstance(exc, duckdb.TransactionException) and "conflict" in str(exc).lower():
+                        raise WriteConflict(
+                            "Another program changed the same rows at the same time, so nothing was changed. "
+                            "Try again."
+                        ) from exc
                     raise
             finally:
                 timer.cancel()

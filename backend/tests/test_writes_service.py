@@ -322,6 +322,38 @@ class DuckdbServiceTests(ServiceCases, unittest.TestCase):
         with self.duckdb.connect(self.db, read_only=True) as conn:
             return conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
 
+    def _external_edit_inside(self, target, name):
+        """Patch target.name so that, once, a connection outside AurigaSQL updates row 1 without
+        committing just before the method runs inside AurigaSQL's transaction."""
+        ext = self.duckdb.connect(self.db)
+        self.addCleanup(ext.close)
+        original = getattr(target, name)
+        fired = []
+
+        def wrapped(*args, **kwargs):
+            if not fired:
+                fired.append(True)
+                ext.execute("BEGIN")
+                ext.execute("UPDATE items SET status = 'ext' WHERE id = 1")
+            return original(*args, **kwargs)
+
+        return ext, mock.patch.object(target, name, wrapped)
+
+    def test_concurrent_external_write_on_revert_is_a_conflict(self):
+        from data.writes import adapters
+
+        rec = self.service.preview(task_id="t", turn=1, sql="UPDATE items SET status = 'mine' WHERE id = 1")
+        self.service.apply(rec.id)
+        plan = self.service.plan_revert([rec.id])
+        ext, patch = self._external_edit_inside(adapters._DuckdbTxn, "update")
+        with patch, self.assertRaises(WriteConflict):
+            self.service.execute_revert(plan.id)
+        self.assertEqual(self.log.get(rec.id).status, "applied")
+        ext.execute("ROLLBACK")
+        ext.close()
+        self.service.execute_revert(self.service.plan_revert([rec.id]).id)  # retrying works
+        self.assertEqual(self.rows()[0], (1, "a"))
+
     def test_agent_reads_wait_for_writes_instead_of_failing(self):
         # DuckDB refuses a read-only connection while this process has the file open read-write
         # (and the reverse), so without the per-file lock reads fail and writes are starved.
