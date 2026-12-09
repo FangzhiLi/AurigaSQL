@@ -290,6 +290,62 @@ class DuckDbReadonlySecurityTests(unittest.TestCase):
         with connect_duckdb_readonly(self.db_path) as conn:
             return conn.execute("SELECT id, name, parent_id FROM items ORDER BY id").fetchall()
 
+    def test_schema_endpoint_waits_for_a_write_off_the_event_loop(self):
+        import asyncio
+        import threading
+        import time
+        from unittest import mock
+
+        from api import handlers
+        from dbagent.agents.dbtools import duckdb_file_lock
+
+        source = DataSource(
+            id="connection:schema",
+            source_group="user_connection",
+            engine="duckdb",
+            display_name="schema",
+            ready=True,
+            source_type="user_connection",
+            db_path=self.db_path,
+        )
+        held = threading.Event()
+
+        def writer():
+            with duckdb_file_lock(self.db_path).exclusive():
+                held.set()
+                time.sleep(0.6)
+
+        t = threading.Thread(target=writer, daemon=True)
+        t.start()
+        self.assertTrue(held.wait(5))
+
+        async def run():
+            gaps: list[float] = []
+
+            async def ticker():
+                last = time.monotonic()
+                while True:
+                    await asyncio.sleep(0.02)
+                    now = time.monotonic()
+                    gaps.append(now - last)
+                    last = now
+
+            tick = asyncio.create_task(ticker())
+            started = time.monotonic()
+            result = await handlers.database_schema("schema")
+            waited = time.monotonic() - started
+            tick.cancel()
+            return result, gaps, waited
+
+        with mock.patch.object(handlers, "_source_for_display_name", return_value=source):
+            result, gaps, waited = asyncio.run(run())
+        t.join(5)
+        self.assertIn("CREATE TABLE items", result["schema"])
+        self.assertGreater(waited, 0.3)  # it did wait for the write
+        # ...but the event loop kept running meanwhile.
+        self.assertTrue(gaps, "the event loop never ran while the handler waited")
+        self.assertLess(max(gaps), 0.25)
+
     def test_standalone_pivot_and_unpivot_are_allowed_reads(self):
         with duckdb.connect(str(self.db_path)) as conn:
             conn.execute("CREATE TABLE sales (region VARCHAR, yr INTEGER, q1 INTEGER, q2 INTEGER)")

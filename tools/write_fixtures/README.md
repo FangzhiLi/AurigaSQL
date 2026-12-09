@@ -39,6 +39,7 @@ the end it prints the variables to export, including both DSNs (with their passw
 |---|---|
 | `AURIGASQL_ENABLE_TEST_WRITES=true` | Master switch. Without exactly `true`, no test source appears and the agent never gets the write tools. |
 | `AURIGASQL_TEST_WRITE_SQLITE=/path/to/orders.sqlite` | Defines the SQLite test source (id `test-write:sqlite`). The file must exist. |
+| `AURIGASQL_TEST_WRITE_DUCKDB=/path/to/orders.duckdb` | Defines the DuckDB test source (id `test-write:duckdb`). The file must exist. Writes can't change a primary-key column, and while a write runs the agent's read tools on this file wait for it to finish. Another process that has the file open (a DuckDB CLI, say) makes writes wait up to 30 s and then fail, because DuckDB lets only one process open a file for writing. |
 | `AURIGASQL_TEST_WRITE_PG_DSN=<writer DSN>` | Defines the Postgres test source (id `test-write:postgres`). Use the `writer` DSN printed by the builder, not the admin DSN. Only the approved write path and the schema panel use it; the agent's own tools always connect with `default_transaction_read_only=on` and a 60 s statement timeout added, and take one statement at a time. |
 | `AURIGASQL_TEST_WRITE_PG_RO_DSN=<reader DSN>` | Optional, recommended. The agent's read tools and the final SQL connect with this DSN (the `reader` role) instead of the writer DSN, so even a bypass of the read-only session setting cannot write. |
 | `AURIGASQL_TEST_WRITE_LABEL=<name>` | Optional. Display name of the SQLite source. Default: `<file stem> · test, writable`. |
@@ -63,7 +64,7 @@ or by asking the agent to revert.
 
 - Development only. Do not set these variables on a shared or production machine, and
   never point them at data you care about.
-- The SQLite source uses the file in place (it is not copied per chat), so every chat
+- The SQLite and DuckDB sources use the file in place (it is not copied per chat), so every chat
   and canvas thread sees the same data.
 - Writes are limited to one INSERT, UPDATE or DELETE on one table that has a primary key,
   touching at most 1000 rows (`AURIGASQL_TEST_WRITE_MAX_ROWS`). An UPDATE that would not
