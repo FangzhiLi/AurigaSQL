@@ -3,12 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 import shutil
 
-from dbagent.agents.dbtools import DBType
+from dbagent.agents.dbtools import DBType, connect_duckdb_readonly, readonly_sql_error
 from data.models import DataSource
 from shared.config import LOGS_DIR
 
 from .models import AgentRunConfig, DataSourceSession
-from .sql_utils import ensure_readonly_sql, format_rows
+from .sql_utils import format_rows
 
 
 def create_session(source: DataSource, task_id: str, *, workspace_dir: Path | None = None) -> DataSourceSession:
@@ -38,16 +38,14 @@ def create_session(source: DataSource, task_id: str, *, workspace_dir: Path | No
 
 
 def execute_final_sql(session: DataSourceSession, sql: str) -> str:
-    ok, error = ensure_readonly_sql(sql)
-    if not ok:
+    error = readonly_sql_error(sql, dialect="duckdb", allow_explain=True, allow_introspection=False)
+    if error:
         return f"SQL Error: {error}"
     db_path = session.run_config.db_path
     if not db_path:
         return "SQL Error: DuckDB database path was not initialized"
     try:
-        import duckdb
-
-        with duckdb.connect(database=db_path, read_only=True) as conn:
+        with connect_duckdb_readonly(db_path) as conn:
             rows = conn.execute(sql.strip().rstrip(";")).fetchall()
             columns = [description[0] for description in conn.description] if conn.description else []
     except Exception as exc:

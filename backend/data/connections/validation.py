@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
+from contextlib import closing
 import time
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, quote_plus
+
+from dbagent.agents.dbtools import connect_duckdb_readonly, connect_sqlite_readonly
 
 ConnectionEngine = Literal["sqlite", "duckdb", "postgres", "mysql"]
 PostgresSslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
@@ -82,9 +84,8 @@ def detect_local_file_engine(db_path: Path) -> ConnectionEngine | None:
 
 
 def _test_sqlite(db_path: Path) -> None:
-    uri = f"{db_path.as_uri()}?mode=ro"
     deadline = time.monotonic() + 10
-    with sqlite3.connect(uri, uri=True) as conn:
+    with closing(connect_sqlite_readonly(db_path)) as conn:
         def progress_handler() -> int:
             return 1 if time.monotonic() >= deadline else 0
 
@@ -96,9 +97,7 @@ def _test_sqlite(db_path: Path) -> None:
 
 
 def _test_duckdb(db_path: Path) -> None:
-    import duckdb
-
-    with duckdb.connect(database=str(db_path), read_only=True) as conn:
+    with connect_duckdb_readonly(db_path) as conn:
         conn.execute("SELECT 1").fetchone()
 
 

@@ -64,11 +64,83 @@ def dump_json(payload: Any) -> str:
     return json.dumps(payload, indent=2, default=str, ensure_ascii=False)
 
 
-def _connect_readonly(db_path: str) -> sqlite3.Connection:
-    from urllib.parse import quote
+SQLITE_READONLY_PRAGMAS: frozenset[str] = frozenset(
+    {
+        "table_info",
+        "table_xinfo",
+        "table_list",
+        "index_list",
+        "index_info",
+        "index_xinfo",
+        "foreign_key_list",
+        "database_list",
+        "collation_list",
+        "function_list",
+        "module_list",
+        "pragma_list",
+    }
+)
 
-    uri = f"file:{quote(str(db_path))}?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+_BLOCKED_SQLITE_FUNCTIONS: frozenset[str] = frozenset(
+    {
+        "load_extension",
+        "fts3_tokenizer",
+        "writefile",
+        "edit",
+    }
+)
+
+_SQLITE_READONLY_ACTIONS: frozenset[int] = frozenset(
+    action
+    for action in (
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        getattr(sqlite3, "SQLITE_RECURSIVE", None),
+    )
+    if action is not None
+)
+
+DUCKDB_READONLY_CONFIG: dict[str, Any] = {
+    "enable_external_access": False,
+    "lock_configuration": True,
+}
+
+
+def _sqlite_readonly_authorizer(
+    action: int,
+    arg1: str | None,
+    arg2: str | None,
+    dbname: str | None,
+    source: str | None,
+) -> int:
+    if action in _SQLITE_READONLY_ACTIONS:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_FUNCTION:
+        if (arg2 or "").lower() in _BLOCKED_SQLITE_FUNCTIONS:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_PRAGMA:
+        if arg1 and arg1.lower() in SQLITE_READONLY_PRAGMAS:
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_DENY
+
+
+def connect_sqlite_readonly(db_path: str | Path) -> sqlite3.Connection:
+    """Open a SQLite database read-only with ATTACH disabled and a read-only authorizer."""
+    uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+        conn.set_authorizer(_sqlite_readonly_authorizer)
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _connect_readonly(db_path: str | Path) -> sqlite3.Connection:
+    return connect_sqlite_readonly(db_path)
 
 
 def _execute_sqlite_with_timeout(conn: sqlite3.Connection, query: str) -> tuple[list[str], list[tuple]]:
@@ -133,12 +205,23 @@ def _readonly_payload(dialect: str, query: str, columns: list[str], rows: list[t
     return dump_json(payload)
 
 
-def _connect_duckdb_readonly(db_path: str):
+def connect_duckdb_readonly(db_path: str | Path):
+    """Open a DuckDB database read-only with external access disabled and locked.
+
+    Every read-only DuckDB connection in the process must use this helper so all
+    callers pass the exact same configuration (DuckDB rejects concurrent connections
+    to the same file with differing configurations).
+    """
     if duckdb is None:
         raise RuntimeError("duckdb is not installed; duckdb tools are unavailable")
-    if _ensure_db_file(db_path) is None:
-        raise FileNotFoundError(f"database file not found: {db_path}")
-    return duckdb.connect(database=db_path, read_only=True)
+    path_str = str(db_path)
+    if _ensure_db_file(path_str) is None:
+        raise FileNotFoundError(f"database file not found: {path_str}")
+    return duckdb.connect(database=path_str, read_only=True, config=DUCKDB_READONLY_CONFIG)
+
+
+def _connect_duckdb_readonly(db_path: str | Path):
+    return connect_duckdb_readonly(db_path)
 
 
 def _duckdb_identifier(name: str) -> str:
@@ -185,7 +268,7 @@ def sample_sqlite_rows(db_path: str, table_name: str, limit: int = 15) -> str:
             return f"Error sampling sqlite rows: database file not found: {db_path}"
         with closing(_connect_readonly(db_path)) as conn:
             cursor = conn.cursor()
-            quoted_table = f"`{table_name}`"
+            quoted_table = f"`{table_name.replace('`', '``')}`"
             cursor.execute(f"SELECT * FROM {quoted_table} ORDER BY RANDOM() LIMIT ?;", (limit,))
             columns = [description[0] for description in cursor.description]
             rows = cursor.fetchall()
@@ -264,8 +347,243 @@ def _validate_select_like_sql(sql_text: str) -> tuple[bool, str]:
     return True, query
 
 
-def run_sqlite_readonly(db_path: str, sql_text: str) -> str:
+_SQLITE_EXPLAIN_PREFIX_RE = re.compile(r"^\s*QUERY\s+PLAN\b", re.IGNORECASE)
+_DUCKDB_EXPLAIN_OPTION_RE = re.compile(
+    r"^\s*(?:ANALYZE\b|\(\s*(?:ANALYZE|FORMAT)\b[^)]*\))",
+    re.IGNORECASE,
+)
+
+
+def _disallowed_ast_nodes() -> tuple[type, ...]:
+    from sqlglot import exp
+
+    names = (
+        "Insert",
+        "Update",
+        "Delete",
+        "Merge",
+        "Create",
+        "Drop",
+        "Alter",
+        "Copy",
+        "Attach",
+        "Detach",
+        "Set",
+        "Install",
+        "Pragma",
+        "Command",
+        "Transaction",
+        "Commit",
+        "Rollback",
+        "TruncateTable",
+        "Grant",
+        "Revoke",
+        "LoadData",
+        "Into",
+    )
+    return tuple(getattr(exp, name) for name in names if hasattr(exp, name))
+
+
+def _is_readonly_query_ast(node: Any) -> bool:
+    from sqlglot import exp
+
+    while isinstance(node, exp.Subquery) and node.this is not None:
+        node = node.this
+    if not isinstance(node, (exp.Select, exp.SetOperation, exp.Values)):
+        return False
+    return node.find(_disallowed_ast_nodes()) is None
+
+
+def _is_allowed_sqlite_pragma(stmt: Any) -> bool:
+    from sqlglot import exp
+
+    node = stmt.this
+    if isinstance(node, exp.EQ):
+        target = node.this
+        arg = node.expression
+        if not isinstance(arg, (exp.Identifier, exp.Column, exp.Literal, exp.Var)):
+            return False
+    else:
+        target = node
+
+    if isinstance(target, exp.Dot):
+        if target.this.name.lower() != "main":
+            return False
+        pragma_name = target.expression.name
+    elif isinstance(target, (exp.Identifier, exp.Column, exp.Var)):
+        pragma_name = target.name
+    else:
+        return False
+
+    return pragma_name.lower() in SQLITE_READONLY_PRAGMAS
+
+
+def _command_expr_text(expr: Any) -> str:
+    if expr is None:
+        return ""
+    if isinstance(expr, str):
+        return expr.strip()
+    return str(expr.name).strip()
+
+
+def _extract_explain_inner(expr: Any, dialect: str) -> str:
+    inner = _command_expr_text(expr)
+    if dialect == "sqlite":
+        inner = _SQLITE_EXPLAIN_PREFIX_RE.sub("", inner, count=1).strip()
+    elif dialect == "duckdb":
+        for _ in range(2):
+            updated = _DUCKDB_EXPLAIN_OPTION_RE.sub("", inner, count=1).strip()
+            if updated == inner:
+                break
+            inner = updated
+    return inner
+
+
+def _is_allowed_duckdb_show(stmt: Any) -> bool:
+    from sqlglot import exp
+    from sqlglot.errors import ErrorLevel
+
+    if isinstance(stmt, exp.Show):
+        return stmt.find(_disallowed_ast_nodes()) is None
+    expr = _command_expr_text(stmt.expression)
+    if not expr:
+        return False
+    if expr.upper() in {"TABLES", "ALL TABLES", "DATABASES"}:
+        return True
+    try:
+        parsed = [
+            e
+            for e in sqlglot.parse(f"DESCRIBE {expr}", read="duckdb", error_level=ErrorLevel.RAISE)
+            if e is not None and not isinstance(e, exp.Semicolon)
+        ]
+    except Exception:
+        return False
+    if len(parsed) != 1 or not isinstance(parsed[0], exp.Describe):
+        return False
+    target = parsed[0].this
+    return isinstance(target, exp.Table) or _is_readonly_query_ast(target)
+
+
+def _readonly_rejection_message(dialect: str, *, allow_explain: bool, allow_introspection: bool) -> str:
+    if not allow_explain and not allow_introspection:
+        return "Only read-only SELECT, WITH, set-operation, or VALUES queries are allowed."
+    if dialect == "sqlite":
+        if allow_introspection:
+            return "Only read-only SQLite queries (SELECT, WITH, EXPLAIN, or schema PRAGMAs) are allowed."
+        return "Only read-only SQLite queries (SELECT, WITH, or EXPLAIN) are allowed."
+    if dialect == "duckdb":
+        if allow_introspection:
+            return "Only read-only DuckDB queries (SELECT, WITH, EXPLAIN, DESCRIBE, SHOW, or SUMMARIZE) are allowed."
+        return "Only read-only DuckDB queries (SELECT, WITH, or EXPLAIN) are allowed."
+    return "Only read-only queries are allowed."
+
+
+def readonly_sql_error(
+    sql_text: str,
+    dialect: str,
+    *,
+    allow_explain: bool = True,
+    allow_introspection: bool = True,
+) -> str | None:
+    """Return an error message if *sql_text* is not a single allowed read-only statement."""
+    text = sql_text.strip()
+    if not text.rstrip(";").strip():
+        return "Empty SQL query"
+
+    stmt_error = single_statement_error(text, dialect=dialect)
+    if stmt_error:
+        return stmt_error
+
+    if sqlglot is None:
+        return "SQL parser is unavailable; cannot verify read-only SQL."
+
+    from sqlglot import exp
+    from sqlglot.errors import ErrorLevel
+
+    reject_msg = _readonly_rejection_message(
+        dialect, allow_explain=allow_explain, allow_introspection=allow_introspection
+    )
+
+    try:
+        statements = [
+            e
+            for e in sqlglot.parse(text, read=dialect, error_level=ErrorLevel.RAISE)
+            if e is not None and not isinstance(e, exp.Semicolon)
+        ]
+    except Exception:
+        return reject_msg
+
+    if not statements:
+        return "Empty SQL query"
+    if len(statements) != 1:
+        return "Only one SQL statement is allowed."
+
+    stmt = statements[0]
+
+    if _is_readonly_query_ast(stmt):
+        return None
+
+    if allow_explain and isinstance(stmt, exp.Command) and str(stmt.this).upper() == "EXPLAIN":
+        inner = _extract_explain_inner(stmt.expression, dialect)
+        if not inner:
+            return reject_msg
+        inner_err = readonly_sql_error(
+            inner,
+            dialect=dialect,
+            allow_explain=False,
+            allow_introspection=False,
+        )
+        return None if inner_err is None else reject_msg
+
+    if allow_introspection:
+        if dialect == "sqlite" and isinstance(stmt, exp.Pragma):
+            return None if _is_allowed_sqlite_pragma(stmt) else reject_msg
+        if dialect == "duckdb":
+            if isinstance(stmt, (exp.Describe, exp.Summarize)):
+                target = stmt.this
+                if isinstance(target, exp.Table) or _is_readonly_query_ast(target):
+                    return None
+                return reject_msg
+            if isinstance(stmt, exp.Show) or (
+                isinstance(stmt, exp.Command) and str(stmt.this).upper() == "SHOW"
+            ):
+                return None if _is_allowed_duckdb_show(stmt) else reject_msg
+
+    return reject_msg
+
+
+def _validate_sqlite_sql(
+    sql_text: str,
+    *,
+    allow_explain: bool = True,
+    allow_introspection: bool = True,
+) -> tuple[bool, str]:
     ok, query = _validate_readonly_sql(sql_text)
+    if not ok:
+        return ok, query
+    error = readonly_sql_error(
+        query,
+        dialect="sqlite",
+        allow_explain=allow_explain,
+        allow_introspection=allow_introspection,
+    )
+    if error:
+        return False, f"Error: {error}"
+    return True, query
+
+
+def _validate_duckdb_sql(sql_text: str) -> tuple[bool, str]:
+    ok, query = _validate_readonly_sql(sql_text)
+    if not ok:
+        return ok, query
+    error = readonly_sql_error(query, dialect="duckdb")
+    if error:
+        return False, f"Error: {error}"
+    return True, query
+
+
+def run_sqlite_readonly(db_path: str, sql_text: str) -> str:
+    ok, query = _validate_sqlite_sql(sql_text)
     if not ok:
         return query
     try:
@@ -281,7 +599,7 @@ def run_sqlite_readonly(db_path: str, sql_text: str) -> str:
 
 
 def explain_sqlite_query(db_path: str, sql_text: str) -> str:
-    ok, query = _validate_readonly_sql(sql_text)
+    ok, query = _validate_sqlite_sql(sql_text, allow_explain=False, allow_introspection=False)
     if not ok:
         return query
     try:
@@ -360,7 +678,7 @@ def validate_duckdb_query(sql_text: str) -> str:
 
 
 def run_duckdb_readonly(db_path: str, sql_text: str) -> str:
-    ok, query = _validate_readonly_sql(sql_text)
+    ok, query = _validate_duckdb_sql(sql_text)
     if not ok:
         return query
     try:
