@@ -348,6 +348,10 @@ class DuckdbAdapterTests(AdapterCases, unittest.TestCase):
         with self.duckdb.connect(self.path, read_only=True) as conn:
             return conn.execute(sql).fetchone()
 
+    def _query_all(self, sql):
+        with self.duckdb.connect(self.path, read_only=True) as conn:
+            return conn.execute(sql).fetchall()
+
     def row(self, row_id):
         return self._query(f"SELECT * FROM orders WHERE id={row_id}")
 
@@ -445,6 +449,39 @@ class DuckdbAdapterTests(AdapterCases, unittest.TestCase):
         self.assertEqual(self._query("SELECT * FROM huge"), (big, neg - 1))
         with self.adapter.transaction() as tx:
             self.assertEqual(tx.delete("huge", ["id"], [(big,)]), 1)
+
+    def test_rows_with_infinite_temporal_values_are_refused(self):
+        # DuckDB reads infinity as date/datetime.max and would revert it to that finite value.
+        self.ddl("CREATE TABLE inf (id INTEGER PRIMARY KEY, d DATE, ts TIMESTAMP, note VARCHAR)")
+        self.ddl("INSERT INTO inf VALUES (1, 'infinity', NULL, 'a'), (2, NULL, '-infinity', 'b'), "
+                 "(3, '9999-12-31', '9999-12-31 23:59:59.999999', 'c'), (4, NULL, NULL, 'd')")
+        original = sorted(self._query_all("SELECT id, isinf(d), isinf(ts), note FROM inf"))
+        for sql in ("UPDATE inf SET note = 'x' WHERE id = 1", "UPDATE inf SET note = 'x' WHERE id = 2",
+                    "UPDATE inf SET d = 'infinity' WHERE id = 4", "DELETE FROM inf WHERE id <= 2",
+                    "INSERT INTO inf VALUES (5, '-infinity', NULL, NULL)"):
+            with self.subTest(sql=sql), self.assertRaises(WriteRejected):
+                self.adapter.run_captured(self.parse(sql), commit=True)
+        self.assertEqual(sorted(self._query_all("SELECT id, isinf(d), isinf(ts), note FROM inf")), original)
+        # Finite extremes and NULLs are ordinary values.
+        ch = self.adapter.run_captured(self.parse("UPDATE inf SET note = 'y' WHERE id >= 3"), commit=True)
+        self.assertEqual(len(ch), 2)
+        self.assertNotIn("_aurigasql_infinite", ch[0].before)
+
+    def test_infinity_flag_does_not_clash_with_a_column(self):
+        self.ddl('CREATE TABLE clash (id INTEGER PRIMARY KEY, "_aurigasql_infinite" BOOLEAN, d DATE)')
+        self.ddl("INSERT INTO clash VALUES (1, true, '2024-01-01')")
+        ch = self.adapter.run_captured(self.parse("UPDATE clash SET d = '2024-01-02' WHERE id = 1"), commit=True)
+        self.assertEqual(ch[0].before, {"id": 1, "_aurigasql_infinite": True, "d": {"$ts": "2024-01-01"}})
+
+    def test_terminator_followed_by_a_comment(self):
+        for sql in ("DELETE FROM orders WHERE id = 1; -- explanation",
+                    "DELETE FROM orders WHERE id = 1; /* why */",
+                    "DELETE FROM orders WHERE note = 'a;b' -- c\n;; -- d"):
+            with self.subTest(sql=sql):
+                ch = self.adapter.run_captured(self.parse(sql), commit=False)
+                self.assertEqual(len(ch), 1 if "id = 1" in sql else 0)
+        ch = self.adapter.run_captured(self.parse("UPDATE orders SET note = 'x' WHERE id = 2; -- why"), commit=False)
+        self.assertEqual((ch[0].before["note"], ch[0].after["note"]), ("a", "x"))
 
     def test_update_of_a_primary_key_column_is_refused(self):
         with self.assertRaises(WriteRejected):

@@ -572,6 +572,16 @@ _DUCKDB_TABLE_WHERE = (
 )
 
 
+def _duckdb_statement_body(sql: str) -> str:
+    """The statement up to its last token: drops the terminator and any comment after it, so a
+    clause can be appended (_strip_sql keeps a ';' that a trailing comment follows)."""
+    from sqlglot.dialects.dialect import Dialect
+    from sqlglot.tokens import TokenType
+
+    tokens = [t for t in Dialect.get_or_raise("duckdb").tokenize(sql) if t.token_type != TokenType.SEMICOLON]
+    return sql[: tokens[-1].end + 1] if tokens else _strip_sql(sql)
+
+
 def _duckdb_rows(cur) -> list[dict]:
     names = [d[0] for d in cur.description]
     return [dict(zip(names, values)) for values in cur.fetchall()]
@@ -768,13 +778,36 @@ class DuckdbWriteAdapter:
         tree = parsed[0]
         if tree.args.get("returning"):
             raise WriteRejected("RETURNING is not allowed in a write.", "unsupported")
-        # A newline keeps RETURNING out of a trailing line comment.
-        returning_sql = _strip_sql(stmt.sql) + "\nRETURNING *"
+        # Every captured row also returns a flag column: is any DATE/TIMESTAMP value infinite?
+        columns = self._table_columns(conn, stmt.table)
+        names = {n.lower() for n, _ in columns}
+        flag = "_aurigasql_infinite"
+        while flag in names:
+            flag += "_"
+        temporal = [n for n, typ in columns if typ in ("DATE", "TIMESTAMP")]
+        flag_sql = "FALSE"
+        if temporal:
+            flag_sql = "COALESCE(" + " OR ".join(f"isinf({_qi(c)})" for c in temporal) + ", FALSE)"
+        flag_sql += f" AS {_qi(flag)}"
+
+        def rows(sql: str) -> list[dict]:
+            found = _duckdb_rows(conn.execute(sql))
+            # DuckDB reads +-infinity as Python's date/datetime extrema and binds those back as finite
+            # values, so a revert would replace the infinity with a real date.
+            if any([r.pop(flag, False) for r in found]):
+                raise WriteRejected(
+                    "This write touches a row with an infinite DATE or TIMESTAMP value, which cannot be "
+                    "previewed or reverted.",
+                    "unsupported",
+                )
+            return found
+
+        returning_sql = _duckdb_statement_body(stmt.sql) + f"\nRETURNING *, {flag_sql}"
 
         if stmt.kind == "insert":
-            return [RowChange("insert", None, _encode_row(r)) for r in _duckdb_rows(conn.execute(returning_sql))]
+            return [RowChange("insert", None, _encode_row(r)) for r in rows(returning_sql)]
         if stmt.kind == "delete":
-            return [RowChange("delete", _encode_row(r), None) for r in _duckdb_rows(conn.execute(returning_sql))]
+            return [RowChange("delete", _encode_row(r), None) for r in rows(returning_sql)]
 
         pk = self._primary_key(conn, stmt.table)
         if not pk:
@@ -783,11 +816,11 @@ class DuckdbWriteAdapter:
             raise WriteRejected("Updates that change a primary key column are not supported for DuckDB sources.", "unsupported")
         if tree.args.get("from_") or tree.args.get("from"):
             raise WriteRejected("UPDATE ... FROM is not allowed; use a WHERE clause.", "unsupported")
-        select = exp.select("*").from_(tree.this.copy())
+        select = exp.select("*", flag_sql, dialect="duckdb").from_(tree.this.copy())
         if tree.args.get("where") is not None:
             select = select.where(tree.args["where"].this.copy())
-        before = {tuple(r[c] for c in pk): r for r in _duckdb_rows(conn.execute(select.sql(dialect="duckdb")))}
-        after = _duckdb_rows(conn.execute(returning_sql))
+        before = {tuple(r[c] for c in pk): r for r in rows(select.sql(dialect="duckdb"))}
+        after = rows(returning_sql)
         # The WHERE is evaluated twice; a non-deterministic one could pick different rows.
         if len(after) != len(before) or any(tuple(r[c] for c in pk) not in before for r in after):
             raise WriteRejected("The rows this update changes could not be determined reliably.", "unsupported")
