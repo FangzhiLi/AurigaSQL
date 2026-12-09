@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronRight, Database, MessageCircle, PanelLeft, PanelLeftClose, Plus, Search, Settings2, Sparkles, SquarePen, X } from "lucide-react";
 import type { DataSource, DemoGroupId } from "../../api/bff";
 import type { Conversation } from "../../state/types";
@@ -9,13 +9,16 @@ import { cn } from "../../lib/cn";
 import { useOpenSettings } from "../../state/settingsContext";
 import { SidebarWidthContext } from "../../state/sidebarWidthContext";
 import {
-  clampDataSplit,
   dataSectionCollapsed,
   DEFAULT_DATA_SPLIT,
+  dragDataSection,
+  halfViewportSplit,
   isDataSectionOpen,
   setDataSplit,
+  setHeldDataSplit,
   useDataRevealCount,
   useDataSplit,
+  useHeldDataSplit,
 } from "../../lib/sidebarLayout";
 import { DialectIcon } from "./DialectIcon";
 import { SidebarDataList, type DataListMode } from "./SidebarDataList";
@@ -27,6 +30,9 @@ type SidebarSection = "chat" | "workspace";
 const SECTION_LABEL = "text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted";
 const ICON_BUTTON = "flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-ink";
 const RAIL_BUTTON = "flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink";
+
+// The divider's line is 10 px above the Data source section: half its h-3 plus its my-1.
+const DIVIDER_LINE_ABOVE = 10;
 
 export function HomeSidebar(props: {
   conversations: Conversation[];
@@ -69,10 +75,20 @@ export function HomeSidebar(props: {
   // closing the section during that suggestion keeps it closed.
   const [dismissedSuggestion, setDismissedSuggestion] = useState<string | null>(null);
   const dataOpen = isDataSectionOpen(dataSectionCollapsed.use(), props.suggestedDataSourceId, dismissedSuggestion);
+  // On load the section fits its rows, capped by the saved split. Dragged (or moved by keys), it
+  // takes that height and keeps it until a reload or a double-click, even over a short list;
+  // dragged down past its header, it collapses.
   const storedSplit = useDataSplit();
-  const [dragSplit, setDragSplit] = useState<number | null>(null);
-  const split = dragSplit ?? storedSplit;
+  const heldSplit = useHeldDataSplit();
+  const [drag, setDrag] = useState<{ split: number; collapse: boolean } | null>(null);
+  const sizedSplit = drag?.split ?? heldSplit;
+  const draggingRef = useRef(false);
   const splitAreaRef = useRef<HTMLDivElement>(null);
+  const dataSectionRef = useRef<HTMLElement>(null);
+  const dataHeaderRef = useRef<HTMLDivElement>(null);
+  // The divider never rises above the middle of the window; re-measured as the window changes.
+  const [maxSplit, setMaxSplit] = useState(1);
+  const split = Math.min(sizedSplit ?? storedSplit, maxSplit);
 
   // The composer's source pill asks to show the data sources: expand and scroll to the pick.
   const revealCount = useDataRevealCount();
@@ -87,7 +103,9 @@ export function HomeSidebar(props: {
 
   const picked = sources.find((source) => source.id === props.selectedDataSourceId) ?? null;
   // With nothing connected the section is a short "connect data" guide: no cap, nothing to resize.
-  const resizable = dataOpen && sources.length > 0;
+  // With sources the divider stays even while the section is collapsed: pulling it up opens it.
+  const draggable = sources.length > 0;
+  const resizable = dataOpen && draggable;
 
   // A closed section takes its filter with it, so reopening never jumps focus into the field.
   useEffect(() => {
@@ -95,48 +113,105 @@ export function HomeSidebar(props: {
   }, [dataOpen]);
   // If the divider disappears mid-drag, end the drag rather than leave it stuck to the pointer.
   useEffect(() => {
-    if (!resizable) setDragSplit(null);
-  }, [resizable]);
+    if (draggable) return;
+    draggingRef.current = false;
+    setDrag(null);
+  }, [draggable]);
 
-  function toggleDataSection() {
-    if (dataOpen) {
-      dataSectionCollapsed.set("collapsed");
-      setDismissedSuggestion(props.suggestedDataSourceId ?? null);
-    } else {
-      dataSectionCollapsed.set("open");
-    }
+  useLayoutEffect(() => {
+    const area = splitAreaRef.current;
+    if (!area) return;
+    const update = () => {
+      const rect = area.getBoundingClientRect();
+      setMaxSplit(halfViewportSplit(rect.bottom, rect.height, window.innerHeight, DIVIDER_LINE_ABOVE));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(area);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [collapsed]);
+
+  function collapseDataSection() {
+    dataSectionCollapsed.set("collapsed");
+    setDismissedSuggestion(props.suggestedDataSourceId ?? null);
+    // Reopened, it fits its rows again.
+    setHeldDataSplit(null);
   }
 
-  function splitFromPointer(clientY: number): number | null {
-    const rect = splitAreaRef.current?.getBoundingClientRect();
-    if (!rect || rect.height <= 0) return null;
-    return clampDataSplit((rect.bottom - clientY) / rect.height);
+  function toggleDataSection() {
+    if (dataOpen) collapseDataSection();
+    else dataSectionCollapsed.set("open");
+  }
+
+  /** Where the open section would end up at this height (px). */
+  function dragTo(sectionPx: number) {
+    const area = splitAreaRef.current?.getBoundingClientRect();
+    if (!area || area.height <= 0) return null;
+    return dragDataSection(sectionPx, dataHeaderRef.current?.offsetHeight ?? 0, area.height, maxSplit);
+  }
+
+  /** The section's height as the divider's line sits at this y. */
+  function sectionPxAt(clientY: number): number {
+    const area = splitAreaRef.current?.getBoundingClientRect();
+    return area ? area.bottom - clientY - DIVIDER_LINE_ABOVE : 0;
+  }
+
+  function settleDrag(next: { split: number; collapse: boolean }) {
+    if (next.collapse) collapseDataSection();
+    else resizeDataSection(next.split);
+  }
+
+  /** Hold this height now; save it as the cap the rows fit under after a reload. */
+  function resizeDataSection(value: number) {
+    if (!dataOpen) dataSectionCollapsed.set("open");
+    setHeldDataSplit(value);
+    setDataSplit(value);
+  }
+
+  function resetDataSection() {
+    if (!dataOpen) dataSectionCollapsed.set("open");
+    setHeldDataSplit(null);
+    setDataSplit(DEFAULT_DATA_SPLIT);
   }
 
   function onDividerPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return; // a right-click opens a menu that swallows the pointerup
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDragSplit(split);
+    draggingRef.current = true;
   }
 
   function onDividerPointerMove(event: PointerEvent<HTMLDivElement>) {
-    if (dragSplit === null) return;
-    const next = splitFromPointer(event.clientY);
-    if (next !== null) setDragSplit(next);
+    if (!draggingRef.current) return;
+    const next = dragTo(sectionPxAt(event.clientY));
+    if (!next) return;
+    // Pulled up from collapsed past its header, the section opens and follows the pointer;
+    // pushed back down it shows its header alone and collapses again on release.
+    if (!dataOpen && !next.collapse) dataSectionCollapsed.set("open");
+    setDrag(next);
   }
 
   function onDividerPointerUp() {
-    if (dragSplit === null) return;
-    setDataSplit(dragSplit);
-    setDragSplit(null);
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    // A click without a drag changes nothing.
+    if (drag) settleDrag(drag);
+    setDrag(null);
   }
 
   function onDividerKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "ArrowUp") setDataSplit(split + 0.05);
-    else if (event.key === "ArrowDown") setDataSplit(split - 0.05);
-    else return;
+    const step = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
+    if (!step) return;
     event.preventDefault();
+    // From the height shown, which may be the rows' fit rather than the saved split.
+    const area = splitAreaRef.current?.getBoundingClientRect();
+    const shownPx = dataSectionRef.current?.getBoundingClientRect().height ?? 0;
+    const next = area ? dragTo(shownPx + step * 0.05 * area.height) : null;
+    if (next) settleDrag(next);
   }
 
   if (collapsed) {
@@ -266,22 +341,22 @@ export function HomeSidebar(props: {
 
         {hasData && (
           <>
-            {resizable ? (
+            {draggable ? (
               <div
                 role="separator"
                 aria-orientation="horizontal"
                 aria-label="Resize data source section"
-                aria-valuemin={15}
-                aria-valuemax={85}
+                aria-valuemin={0}
+                aria-valuemax={Math.round(Math.min(maxSplit, 0.85) * 100)}
                 aria-valuenow={Math.round(split * 100)}
                 tabIndex={0}
-                title="Drag to resize · double-click to reset"
+                title="Drag to resize · double-click to fit the list"
                 onPointerDown={onDividerPointerDown}
                 onPointerMove={onDividerPointerMove}
                 onPointerUp={onDividerPointerUp}
                 onPointerCancel={onDividerPointerUp}
                 onLostPointerCapture={onDividerPointerUp}
-                onDoubleClick={() => setDataSplit(DEFAULT_DATA_SPLIT)}
+                onDoubleClick={resetDataSection}
                 onKeyDown={onDividerKeyDown}
                 className="group relative my-1 flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center focus-visible:outline-none"
               >
@@ -294,12 +369,15 @@ export function HomeSidebar(props: {
 
             {/* Data source: the full picker, also where sources are managed */}
             <section
+              ref={dataSectionRef}
               aria-label="Data source"
-              // Shrinks before Recents' header and search would be covered (Recents keeps a minimum height).
+              // Open, it fits its rows up to the split (a long list scrolls) until the divider is moved;
+              // then the split is its height. It shrinks before Recents' header and search would be
+              // covered (Recents keeps a minimum height).
               className={cn("flex min-h-0 flex-col overflow-hidden", dataOpen ? "flex-initial" : "shrink-0")}
-              style={resizable ? { maxHeight: `${split * 100}%` } : undefined}
+              style={!resizable ? undefined : sizedSplit !== null ? { height: `${split * 100}%` } : { maxHeight: `${split * 100}%` }}
             >
-              <div className="flex shrink-0 items-center gap-1 pb-1 pl-1 pr-0.5">
+              <div ref={dataHeaderRef} className="flex shrink-0 items-center gap-1 pb-1 pl-1 pr-0.5">
                 <h2 className="flex min-w-0 flex-1">
                 <button
                   type="button"
