@@ -567,6 +567,9 @@ _DUCKDB_SUPPORTED_TYPES = {
 # Another connection to the file (this process's read-only readers, or the agent's tools in another
 # process) blocks opening it for writing; retry for this long, like SQLite's busy timeout.
 _DUCKDB_BUSY_SECS = 30
+_DUCKDB_TABLE_WHERE = (
+    "WHERE database_name = current_database() AND schema_name = 'main' AND lower(table_name) = lower(?)"
+)
 
 
 def _duckdb_rows(cur) -> list[dict]:
@@ -580,7 +583,12 @@ class _DuckdbTxn:
 
     @staticmethod
     def _param(v: Any) -> Any:
-        return decode_value(v)
+        v = decode_value(v)
+        # DuckDB 1.x binds an int outside the 64-bit range as DOUBLE, rounding a HUGEINT; text is
+        # cast to the column's type exactly.
+        if isinstance(v, int) and not isinstance(v, bool) and not -(2**63) <= v < 2**64:
+            return str(v)
+        return v
 
     def fetch(self, table, pk, keys):
         found: dict[tuple, dict] = {}
@@ -588,6 +596,7 @@ class _DuckdbTxn:
         decoded = [tuple(decode_value(x) for x in k) for k in keys]
         for chunk in _chunks(decoded):
             where, params = _key_filter(pk, chunk, "?")
+            params = [self._param(p) for p in params]
             for row in _duckdb_rows(self.conn.execute(f"SELECT * FROM {_qi(table)} WHERE {where}", params)):
                 found[tuple(row[c] for c in pk)] = _encode_row(row)
         return {k: found.get(d) for k, d in zip(keys, decoded)}
@@ -667,13 +676,38 @@ class DuckdbWriteAdapter:
             timer.cancel()
             conn.close()
 
-    def _table_columns(self, conn, table: str) -> list[tuple[str, str, bool]]:
+    @staticmethod
+    def _table_columns(conn, table: str) -> list[tuple[str, str]]:
         return conn.execute(
-            "SELECT column_name, data_type, is_generated FROM duckdb_columns() "
-            "WHERE database_name = current_database() AND schema_name = 'main' AND lower(table_name) = lower(?) "
-            "ORDER BY column_index",
+            f"SELECT column_name, data_type FROM duckdb_columns() {_DUCKDB_TABLE_WHERE} ORDER BY column_index",
             [table],
         ).fetchall()
+
+    @staticmethod
+    def _has_generated_columns(conn, table: str) -> bool:
+        meta = [d[0] for d in conn.execute("SELECT * FROM duckdb_columns() LIMIT 0").description]
+        if "is_generated" in meta:  # DuckDB 2.0+
+            sql = f"SELECT count(*) FROM duckdb_columns() {_DUCKDB_TABLE_WHERE} AND is_generated"
+            return bool(conn.execute(sql, [table]).fetchone()[0])
+        return DuckdbWriteAdapter._generated_in_definition(conn, table)
+
+    @staticmethod
+    def _generated_in_definition(conn, table: str) -> bool:
+        """DuckDB 1.x has no is_generated, and column_default mixes defaults with generation
+        expressions, so read generated columns from the table's CREATE statement."""
+        import sqlglot
+        from sqlglot import exp
+        from sqlglot.errors import SqlglotError
+
+        row = conn.execute(f"SELECT sql FROM duckdb_tables() {_DUCKDB_TABLE_WHERE}", [table]).fetchone()
+        try:
+            tree = sqlglot.parse_one(row[0], read="duckdb") if row and row[0] else None
+        except SqlglotError:
+            tree = None
+        if tree is None:
+            raise WriteRejected(f"Could not read the definition of table {table}.", "unsafe_table")
+        generated = (exp.GeneratedAsIdentityColumnConstraint, exp.ComputedColumnConstraint)
+        return any(isinstance(c.args.get("kind"), generated) for c in tree.find_all(exp.ColumnConstraint))
 
     def check_table(self, table: str) -> None:
         conn = self._connect()
@@ -685,9 +719,9 @@ class DuckdbWriteAdapter:
             ).fetchone()[0]
             if not is_table:
                 raise WriteRejected(f"Table {table} does not exist.", "unsafe_table")
-            for name, typ, generated in self._table_columns(conn, table):
-                if generated:
-                    raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.", "unsafe_table")
+            if self._has_generated_columns(conn, table):
+                raise WriteRejected(f"Table {table} has generated columns, which cannot be previewed or reverted.", "unsafe_table")
+            for name, typ in self._table_columns(conn, table):
                 if typ.split("(")[0] not in _DUCKDB_SUPPORTED_TYPES:
                     raise WriteRejected(f"Column {table}.{name} has type {typ}, which cannot be previewed or reverted.", "unsafe_table")
         finally:

@@ -387,6 +387,15 @@ class DuckdbAdapterTests(AdapterCases, unittest.TestCase):
         with self.assertRaises(WriteRejected):
             self.adapter.check_table("gen_t")
 
+    def test_generated_columns_found_without_is_generated(self):
+        # DuckDB 1.x's duckdb_columns() has no is_generated; the CREATE statement is read instead.
+        self.ddl("CREATE TABLE gen_t (id INTEGER PRIMARY KEY, a INTEGER, g INTEGER AS (a * 2))")
+        self.ddl("CREATE TABLE def_t (id INTEGER PRIMARY KEY, a INTEGER DEFAULT 3, d DATE DEFAULT current_date)")
+        with self.duckdb.connect(self.path, read_only=True) as conn:
+            self.assertTrue(DuckdbWriteAdapter._generated_in_definition(conn, "gen_t"))
+            self.assertFalse(DuckdbWriteAdapter._generated_in_definition(conn, "def_t"))
+            self.assertFalse(DuckdbWriteAdapter._generated_in_definition(conn, "orders"))
+
     def test_check_table_rejects_side_effect_foreign_keys(self):
         # DuckDB refuses to declare them at all, so a write can never cascade.
         self.ddl("CREATE TABLE fk_parent (id INTEGER PRIMARY KEY)")
@@ -422,6 +431,20 @@ class DuckdbAdapterTests(AdapterCases, unittest.TestCase):
             self.assertEqual(tx.fetch("typed", ["id"], [(1,)])[(1,)], ch[0].after)
             tx.update("typed", ["id"], [{k: decode_value(v) for k, v in ch[0].before.items()}])
         self.assertEqual(self._query("SELECT * FROM typed"), original)
+
+    def test_hugeint_beyond_64_bits_binds_exactly(self):
+        # DuckDB 1.x would bind these ints as DOUBLE and round them.
+        big, neg = 2**70 + 1, -(2**100) - 3
+        self.ddl("CREATE TABLE huge (id HUGEINT PRIMARY KEY, v HUGEINT)")
+        self.ddl(f"INSERT INTO huge VALUES ({big}, {neg})")
+        ch = self.adapter.run_captured(self.parse(f"DELETE FROM huge WHERE id = {big}"), commit=True)
+        with self.adapter.transaction() as tx:
+            self.assertEqual(tx.insert("huge", [{k: decode_value(v) for k, v in ch[0].before.items()}]), 1)
+            self.assertEqual(tx.fetch("huge", ["id"], [(big,)])[(big,)], ch[0].before)
+            self.assertEqual(tx.update("huge", ["id"], [{"id": big, "v": neg - 1}]), 1)
+        self.assertEqual(self._query("SELECT * FROM huge"), (big, neg - 1))
+        with self.adapter.transaction() as tx:
+            self.assertEqual(tx.delete("huge", ["id"], [(big,)]), 1)
 
     def test_update_of_a_primary_key_column_is_refused(self):
         with self.assertRaises(WriteRejected):
