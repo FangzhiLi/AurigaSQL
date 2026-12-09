@@ -171,7 +171,7 @@ export function FloatingDraftNode({ data, selected }: NodeProps<FloatingDraftNod
               }}
               onDoubleClick={(event) => event.stopPropagation()}
               disabled={submitting}
-              className="nodrag nopan -mr-1.5 ml-auto flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              className="nodrag nopan -my-1 -mr-1.5 ml-auto flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Close question box"
               title="Close"
             >
