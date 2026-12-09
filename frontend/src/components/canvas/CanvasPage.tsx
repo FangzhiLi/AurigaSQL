@@ -37,6 +37,7 @@ import type { DataSource } from "../../api/bff";
 import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
+import { canFollowUpFrom } from "../../lib/followUpCards";
 import { changedWrites, restoredWrites, withWriteAnswers } from "../../lib/writeAnswers";
 import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { DRAFT_CARD_TOP, FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
@@ -1277,7 +1278,7 @@ function CanvasInner(props: {
               onHeightChange: (height) => onCardHeightChange(id, height),
               compact: props.embedded,
               onCreateBranchDraft:
-                !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
+                canFollowUpFrom(conv, tn, isLast)
                   ? () =>
                       addBranchDraft(id, {
                         parentThreadId: conv.id,

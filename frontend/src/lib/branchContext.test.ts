@@ -134,9 +134,39 @@ describe("buildBranchParentContext", () => {
     expect(buildBranchParentContext([threadA], null)).toBeUndefined();
   });
 
-  it("leaves confirm cards out of the branch context", () => {
+  it("leaves out a confirm card whose write is gone", () => {
     const c = conv("C", [...sqlTool("c1", "C-r1"), { kind: "write_request", writeId: "w1" }, ...sqlTool("c2", "C-r2")]);
     const cards = branchContextCards([c], { parentThreadId: "C", parentNodeId: null } as never);
     expect(cards.map((x) => x.node.kind)).toEqual(["question", "tool", "tool"]);
+  });
+});
+
+describe("database changes in the branch context", () => {
+  const rows = [{ before: { CDSCode: "011", City: "Newark", County: "Alameda" }, after: { CDSCode: "011", City: "Newark Test", County: "Alameda" } }];
+  const w1 = { writeId: "w1", turn: 0, table: "schools", kind: "update" as const, rowCount: 1, rows, pk: ["CDSCode"] };
+  const timeline: TimelineEvent[] = [...sqlTool("c1", "C-r1"), { kind: "write_request", writeId: "w1" }];
+  const outcome = { revertId: "r1", turn: 0, writeIds: ["w1"], restoredRows: 1, startedByButton: true };
+
+  it("tells a follow-up from the restored-rows card that the change was reverted", () => {
+    const c = conv("C", timeline, { writes: { w1: { ...w1, status: "reverted" } }, revertOutcomes: [outcome] });
+    const text = buildBranchParentContext([c], { parentThreadId: "C", parentNodeId: "revert-outcome-r1", label: "Reverted change" })!;
+    expect(text).toContain("[Card 3: write_confirm]\nDatabase change applied, then reverted: update 1 row in schools");
+    expect(text).toContain("[Card 4: revert_confirm]\nThe user reverted an earlier database change: restored 1 row in schools");
+    expect(text).toContain("CDSCode=011: City 'Newark Test' -> 'Newark'");
+    expect(text).not.toContain("County");
+  });
+
+  it("says a declined change was not applied", () => {
+    const c = conv("C", timeline, { writes: { w1: { ...w1, status: "discarded", reason: "declined" } } });
+    const text = buildBranchParentContext([c], { parentThreadId: "C", parentNodeId: "n2", label: "Change data" })!;
+    expect(text).toContain("Database change not applied (the user cancelled it): update 1 row in schools");
+    expect(text).toContain("CDSCode=011: City 'Newark' -> 'Newark Test'");
+  });
+
+  it("leaves out a change that still waits for the user", () => {
+    const c = conv("C", timeline, { writes: { w1: { ...w1, status: "pending" } }, status: "active" });
+    const cards = branchContextCards([c], { parentThreadId: "C", parentNodeId: "n1", label: "x" });
+    expect(cards.map((x) => x.node.kind)).toEqual(["question", "tool"]);
+    expect(branchContextCards([c], { parentThreadId: "C", parentNodeId: null } as never).map((x) => x.node.kind)).toEqual(["question", "tool"]);
   });
 });

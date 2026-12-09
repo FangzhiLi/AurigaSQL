@@ -630,7 +630,6 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       tn.title === "get_knowledge_definition" ||
       tn.title === "get_all_knowledge_definitions" ||
       tn.title === "get_all_external_knowledge_names");
-  const branchable = tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question";
   const askingConfirm = (tn.kind === "write_confirm" || tn.kind === "revert_confirm") && !!tn.asking;
   const wideRevert = tn.kind === "revert_confirm" && !!tn.wide;
   const cardWidthClass = isAnswer || askingConfirm || wideRevert ? "w-[560px]" : tn.kind === "tool_group" ? (detailsOpen ? "w-[704px]" : "w-[320px]") : "w-[320px]";
@@ -821,7 +820,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
 
-      {selected && branchable && onCreateBranchDraft && (
+      {selected && onCreateBranchDraft && (
         <ActionPillRow
           gap={actionGap ?? 50}
           compact={compact}
