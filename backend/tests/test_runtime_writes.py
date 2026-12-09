@@ -46,7 +46,7 @@ def scripted(*steps):
         remaining = list(steps)
         tool_names: list[list[str]] = []
 
-        def __init__(self, _, *, temporary=False):
+        def __init__(self, _, **_kwargs):
             pass
 
         def complete(self, messages, tools):

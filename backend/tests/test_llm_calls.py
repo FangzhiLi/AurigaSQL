@@ -487,7 +487,7 @@ class AgentConnectorTests(ProfileStoreMixin, unittest.TestCase):
 class RaisingConnector:
     model_name = "test"
 
-    def __init__(self, _):
+    def __init__(self, _, **_kwargs):
         pass
 
     def complete(self, messages, tools):

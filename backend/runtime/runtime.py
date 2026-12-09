@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextlib
 import json
 import logging
 import os
 import re
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,8 +61,10 @@ _FENCED_SQL_RE = re.compile(
 )
 _SQL_START_RE = re.compile(r"\b(?:SELECT|WITH|EXPLAIN)\b", re.IGNORECASE)
 TEMPORARY_CHAT_IDLE_SECONDS = 24 * 60 * 60
-# Closes a run the user stopped, after its current tool calls, so it stops calling the model.
+# Closes a run the user stopped: after its current tool calls, or in place of the model reply it was waiting for.
 STOPPED_TEXT = "The user stopped this turn."
+# How long a new message waits for a stopped turn that is still finishing a step it cannot cut short.
+STOPPING_TURN_WAIT_SECS = 10.0
 
 
 def extract_executable_sql(*candidates: str) -> str:
@@ -79,10 +84,48 @@ def extract_executable_sql(*candidates: str) -> str:
     return ""
 
 
+class TurnStop:
+    """Lets Stop end a turn's model call at once instead of after the model replies.
+
+    The agent runs in a worker thread. Its model calls run on the event loop, where
+    cancelling one also closes the request.
+    """
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._lock = threading.Lock()
+        self._stopped = False
+        self._call: Optional[concurrent.futures.Future[Any]] = None
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+            call = self._call
+        if call is not None:
+            call.cancel()
+
+    def run(self, make_call: Callable[[], Any]) -> Any:
+        """Run the coroutine make_call() returns on the event loop; None once stopped. Worker thread only."""
+        with self._lock:
+            if self._stopped:
+                return None
+            call = asyncio.run_coroutine_threadsafe(make_call(), self._loop)
+            self._call = call
+        try:
+            return call.result()
+        except concurrent.futures.CancelledError:
+            if self._stopped:
+                return None
+            raise
+        finally:
+            with self._lock:
+                self._call = None
+
+
 class RegistryLiteLLMConnector(LLMConnector):
     """LiteLLM connector backed by the BFF's frontend model registry."""
 
-    def __init__(self, model_id: Optional[str], *, temporary: bool = False) -> None:
+    def __init__(self, model_id: Optional[str], *, temporary: bool = False, stop: Optional[TurnStop] = None) -> None:
         import litellm
 
         self._litellm = litellm
@@ -90,6 +133,7 @@ class RegistryLiteLLMConnector(LLMConnector):
         self.provider_name = self.spec.provider
         self.model_name = self.spec.litellm_model
         self.temporary = temporary
+        self.stop = stop
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
         kwargs: dict[str, Any] = {
@@ -106,7 +150,13 @@ class RegistryLiteLLMConnector(LLMConnector):
             kwargs["no-log"] = True
             kwargs["caching"] = False
         try:
-            response = self._litellm.completion(**kwargs)
+            if self.stop is None:
+                response = self._litellm.completion(**kwargs)
+            else:
+                response = self.stop.run(lambda: self._litellm.acompletion(**kwargs))
+                if response is None:
+                    # Stopped: end the run the way a stop after tool calls does.
+                    return LLMResponse(STOPPED_TEXT, "stop", {"role": "assistant", "content": STOPPED_TEXT})
         except Exception as exc:
             raise UserFacingLLMError(
                 friendly_llm_error(exc, provider=self.spec.provider, model=self.spec.litellm_model, api_base=self.spec.api_base)
@@ -161,6 +211,11 @@ class SessionState:
     # Set when the user declines a write or revert: the turn ends with this text after the tool call,
     # without asking the model again.
     closing_text: Optional[str] = None
+    stop: Optional[TurnStop] = None  # the running turn's
+    idle: asyncio.Event = field(default_factory=asyncio.Event)  # set while no turn runs
+
+    def __post_init__(self) -> None:
+        self.idle.set()
 
 
 class DbAgentRuntime:
@@ -210,6 +265,13 @@ class DbAgentRuntime:
         state = self._sessions.get(task_id)
         if state is None:
             raise KeyError(f"no session for task {task_id}")
+        if state.running and state.cancelled:
+            # A stopped turn ends within moments, unless a step it cannot cut short is still running.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(state.idle.wait(), STOPPING_TURN_WAIT_SECS)
+            state = self._sessions.get(task_id)
+            if state is None:
+                raise KeyError(f"no session for task {task_id}")
         if state.running:
             raise ValueError("A turn is already running for this session")
         if model:
@@ -222,6 +284,8 @@ class DbAgentRuntime:
         state.error = None
         state.closing_text = None
         state.running = True
+        state.idle.clear()
+        state.stop = TurnStop(asyncio.get_running_loop())
         state.turn += 1
         user_evt = {"type": "user_message", "text": message}
         self._publish_event(state, user_evt)
@@ -309,6 +373,8 @@ class DbAgentRuntime:
             state.pending_question = None
             state.pending_answer = None
             state.running = False
+            state.stop = None
+            state.idle.set()
             state.trajectory.extend(state.pending_notes)
             state.pending_notes.clear()
             snapshot = self.public_state(task_id) if state.temporary or state.discard_requested else None
@@ -333,6 +399,8 @@ class DbAgentRuntime:
             return False
         state.cancelled = True
         state.done = True
+        if state.stop is not None:
+            state.stop.stop()
         if state.pending_answer and not state.pending_answer.done():
             state.pending_answer.set_result("The user cancelled the request.")
         self.writes.cancel_waits(task_id)
@@ -438,7 +506,7 @@ class DbAgentRuntime:
         on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
         on_progress: Callable[[str, str | None], None] | None = None,
     ):
-        connector = RegistryLiteLLMConnector(state.model, temporary=True) if state.temporary else RegistryLiteLLMConnector(state.model)
+        connector = RegistryLiteLLMConnector(state.model, temporary=state.temporary, stop=state.stop)
         agent = SQLAgent(
             connector,
             AgentConfig(max_steps=30),

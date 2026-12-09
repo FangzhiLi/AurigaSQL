@@ -24,7 +24,7 @@ from runtime.runtime import DbAgentRuntime
 class FakeConnector:
     model_name = "test"
 
-    def __init__(self, _, *, temporary=False):
+    def __init__(self, _, **_kwargs):
         self.calls = 0
 
     def complete(self, messages, tools):
