@@ -362,10 +362,10 @@ function CardCopyButton(props: { card: CopyableCard; compact?: boolean; classNam
   );
 }
 
-/** "You asked" or "Follow-up", after the person's avatar when someone is signed in. */
+/** "You asked" or "You followed up", after the person's avatar when someone is signed in. */
 function QuestionLabel({ followUp }: { followUp: boolean }) {
   const account = useAccount();
-  const label = <span className="text-[11px] font-medium text-accent">{followUp ? "Follow-up" : "You asked"}</span>;
+  const label = <span className="text-[11px] font-medium text-accent">{followUp ? "You followed up" : "You asked"}</span>;
   if (!account) return label;
   return (
     <span className="-my-0.5 flex items-center gap-1.5">
