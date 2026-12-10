@@ -21,8 +21,6 @@ import { ChatHeader } from "../ChatHeader";
 import { ChatStartupNotice } from "../ChatStartupNotice";
 import { TemporaryChatControl } from "../TemporaryChatControl";
 import { cn } from "../../lib/cn";
-import { useAccount } from "../../state/accountContext";
-import { UserAvatar } from "../account/UserAvatar";
 import type { Conversation } from "../../state/types";
 import { extractAgentResult } from "../../lib/extractAgentResult";
 import { buildRounds, type RoundClarification } from "../../lib/buildRounds";
@@ -215,23 +213,13 @@ function ClarificationThread({
 /** A user turn, rendered as a right-aligned chat bubble. The database context
  *  rides along the first question only. */
 export function QuestionBubble({ text, database }: { text: string; database?: string }) {
-  const account = useAccount();
   return (
-    <div className="relative flex flex-col items-end gap-1.5">
-      {account && <UserAvatar user={account.user} size="md" className="absolute left-full top-1.5 ml-[var(--avatar-gap,12px)] hidden md:flex" />}
+    <div className="flex flex-col items-end gap-1.5">
       <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-md border border-accent/20 bg-accent-soft px-4 py-2.5 text-[15px] font-medium leading-relaxed text-ink">
         {text}
       </div>
     </div>
   );
-}
-
-/** The width of the transcript. With someone signed in it leaves room at the right for their avatar,
- *  and as much at the left where there is room to spare, so that the text stays centered. */
-export function useTranscriptWidth(): string {
-  return useAccount()
-    ? "max-w-3xl md:max-w-[calc(48rem+5.5rem)] md:pl-[clamp(0px,100%-50.75rem,2.75rem)] md:pr-11"
-    : "max-w-3xl";
 }
 
 export function RunningState({ currentStep, title = "Working on your answer" }: { currentStep: string | null; title?: string }) {
@@ -294,7 +282,6 @@ export function AgentResultPage(props: {
 
   // Transcript of every Q&A round so follow-ups append instead of overwriting.
   const rounds = useMemo(() => buildRounds(conv), [conv]);
-  const transcriptWidth = useTranscriptWidth();
   const placement = revertPlacement(conv.pendingRevert, rounds);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followUpInputRef = useRef<HTMLTextAreaElement>(null);
@@ -632,7 +619,7 @@ export function AgentResultPage(props: {
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">
           <div className="mx-auto flex w-full max-w-[1480px] items-start gap-10 xl:gap-14">
             <div className="min-w-0 flex-1 xl:pr-6">
-              <div className={cn("mx-auto flex w-full flex-col gap-5", transcriptWidth)}>
+              <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
                 {/* Error — conversation level */}
                 {conv.status === "error" && !conv.provisional && (
                   <section className="rounded-2xl border border-danger bg-danger-soft p-4">

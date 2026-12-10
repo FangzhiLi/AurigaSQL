@@ -1,9 +1,8 @@
 import { CheckCircle2, Pause } from "lucide-react";
 import type { QueryMode } from "../../state/types";
-import { cn } from "../../lib/cn";
 import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
-import { QuestionBubble, RunningState, useTranscriptWidth } from "./AgentResultPage";
+import { QuestionBubble, RunningState } from "./AgentResultPage";
 
 // Reserve the same space as the open Steps rail in the chat.
 const STEPS_RAIL_SPACE = "hidden w-[356px] shrink-0 xl:block";
@@ -16,7 +15,6 @@ export function PendingChatMain(props: {
   onModeChange: (mode: QueryMode) => void;
   onToggleTemporaryChat?: () => void;
 }) {
-  const transcriptWidth = useTranscriptWidth();
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <ChatHeader
@@ -31,7 +29,7 @@ export function PendingChatMain(props: {
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">
         <div className="mx-auto flex w-full max-w-[1480px] items-start gap-10 xl:gap-14">
           <div className="min-w-0 flex-1 xl:pr-6">
-            <div className={cn("mx-auto flex w-full flex-col gap-5", transcriptWidth)}>
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
               <QuestionBubble text={props.title} />
               <div className="flex flex-col gap-5" role="status">
                 {props.database ? (

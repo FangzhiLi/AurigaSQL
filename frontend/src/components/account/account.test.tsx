@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { AccountContext, type Account } from "../../state/accountContext";
 import { HomeHero } from "../home/HomeHero";
 import { HomeSidebar } from "../home/HomeSidebar";
-import { QuestionBubble } from "../result/AgentResultPage";
 
 // api/client reads this when it is first imported.
 vi.hoisted(() => {
@@ -29,9 +28,8 @@ describe("with someone signed in", () => {
     expect(html).not.toContain(">Settings<");
   });
 
-  it("greets them and puts their avatar beside their questions", () => {
+  it("greets them by name", () => {
     expect(render(<HomeHero />, signedIn)).toContain("Hi Alex,");
-    expect(render(<QuestionBubble text="How many?" />, signedIn)).toContain(">AC<");
   });
 });
 
@@ -41,6 +39,5 @@ describe("in single-user mode", () => {
     expect(html).toContain(">Settings<");
     expect(html).not.toContain("user-avatar");
     expect(render(<HomeHero />, null)).toContain("Hi, I&#x27;m");
-    expect(render(<QuestionBubble text="How many?" />, null)).not.toContain("user-avatar");
   });
 });
