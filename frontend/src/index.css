@@ -102,6 +102,23 @@
   --color-overlay: var(--overlay);
 }
 
+/* The mascot (AurigaMascotIcon), the same whatever the accent color. */
+:root {
+  --mascot-line: #12304a;
+  --mascot-shell: #ffffff;
+  --mascot-teal: #0f8b8d;
+  --mascot-gold: #d9a441;
+  --mascot-visor: #12304a;
+  --mascot-eye: #7fe0db;
+  --mascot-cell: #b7cfd4;
+}
+:root[data-theme="dark"] {
+  --mascot-line: #9db8c4;
+  --mascot-shell: #f4f8f9;
+  --mascot-teal: #2bb3b1;
+  --mascot-gold: #e8b65a;
+}
+
 /* People's avatars, in the accent color. Not --accent-soft: in Plain that is also the hover color behind them. */
 .user-avatar { background: color-mix(in oklab, var(--accent) 20%, var(--card)); color: color-mix(in oklab, var(--accent) 82%, #000); }
 :root[data-theme="dark"] .user-avatar { color: color-mix(in oklab, var(--accent) 82%, #fff); }

@@ -239,7 +239,7 @@ export function ReplyAvatar() {
   return (
     <div aria-hidden="true" className="relative -mb-3 hidden md:block">
       <span className="absolute right-full top-1.5 mr-[var(--avatar-gap,12px)] flex h-8 w-8 items-center justify-center rounded-full border border-line bg-card">
-        <AurigaMascotIcon className="h-6 w-6" />
+        <AurigaMascotIcon className="h-[22px] w-[22px]" />
       </span>
     </div>
   );

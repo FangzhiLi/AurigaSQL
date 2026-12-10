@@ -24,7 +24,7 @@ export function HomeHero(props: { compact?: boolean; variant?: "default" | "top"
         <AurigaMascotIcon
           className={cn(
             "transition-all duration-300 ease-out",
-            props.compact ? "h-11 w-11" : top ? "h-12 w-12" : "h-16 w-16",
+            props.compact ? "h-10 w-10" : top ? "h-11 w-11" : "h-14 w-14",
           )}
         />
       </div>
