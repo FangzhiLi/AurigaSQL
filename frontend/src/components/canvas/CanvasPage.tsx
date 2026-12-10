@@ -542,8 +542,13 @@ function CanvasInner(props: {
   );
 
   const focusedConversation = useMemo(
-    () => (focusThreadId ? props.conversations.find((c) => c.id === focusThreadId) ?? null : null),
-    [props.conversations, focusThreadId],
+    () =>
+      (focusThreadId ? props.conversations.find((c) => c.id === focusThreadId) : undefined) ??
+      // Just after the focused thread is deleted, focus has not caught up with the new active one;
+      // without this the canvas looks empty for a render and seeds a stray question box.
+      (props.activeId ? props.conversations.find((c) => c.id === props.activeId) : undefined) ??
+      null,
+    [props.conversations, focusThreadId, props.activeId],
   );
 
   const visibleConversations = useMemo(() => {
@@ -941,6 +946,21 @@ function CanvasInner(props: {
     [visibleConversations],
   );
 
+  // Card callbacks are built once per layout pass; read the parent's delete handler fresh.
+  const deleteConversationRef = useRef(props.onDeleteConversation);
+  deleteConversationRef.current = props.onDeleteConversation;
+
+  /** Delete threads from the canvas, with the open boxes and panels that belong to them. */
+  const deleteThreads = useCallback((ids: Set<string>) => {
+    const inThreads = (canvasNodeId: string) => ids.has(canvasNodeId.split(":")[0]);
+    setBranchDrafts((current) => current.filter((draft) => !ids.has(draft.target.parentThreadId)));
+    setSelectedBranchDraftId(null);
+    setInspectedTool((current) => (current && inThreads(current.parentId) ? null : current));
+    setHoverThreadId((current) => (current && ids.has(current) ? null : current));
+    // Follow-ups go first, so the parent is never left pointing at a missing child.
+    [...ids].reverse().forEach((id) => deleteConversationRef.current(id));
+  }, []);
+
   const onNodesChange = useCallback(
     (changes: NodeChange<CanvasNode>[]) => {
       changes.forEach((change) => {
@@ -1194,6 +1214,7 @@ function CanvasInner(props: {
           position: draftPosition(draft),
           data: {
             onOpenLlmConfig: props.onOpenLlmConfig,
+            onClose: () => setFloatingDrafts((currentDrafts) => currentDrafts.filter((item) => item.id !== draft.id)),
             initialText: draft.initialText,
             initialTextToken: draft.initialTextToken,
             onSubmit: async (text: string, toneId: CanvasToneId) => {
@@ -1222,6 +1243,10 @@ function CanvasInner(props: {
             title: "Follow-up question",
             placeholder: draft.sourceHandle ? "Ask a follow-up from this tool..." : "Ask a follow-up from this card...",
             onOpenLlmConfig: props.onOpenLlmConfig,
+            onClose: () => {
+              setBranchDrafts((currentDrafts) => currentDrafts.filter((item) => item.id !== draft.id));
+              setSelectedBranchDraftId((current) => (current === draft.id ? null : current));
+            },
             onSubmit: async (text: string, toneId: CanvasToneId) => {
               const shown = layoutResultRef.current.obstacles[draft.id];
               registerPendingSpawn(followUpSpawnKey(draft.target.parentThreadId, draft.target.parentNodeId), {
@@ -1261,6 +1286,8 @@ function CanvasInner(props: {
           const existing = byId.get(id);
           const isLast = lastGroup;
           const position = dragged(id, result.cards[id] ?? { x: 0, y: 0 });
+          // The thread's opening question card carries its delete button.
+          const threadToDelete = gi === 0 && tn.kind === "question" ? threadWithDescendants(conv.id) : null;
           const node: CardNode = {
             id,
             type: "card",
@@ -1274,6 +1301,8 @@ function CanvasInner(props: {
               footer: isLast && conv.status === "done" ? { state: "ended" } : null,
               branchOrigin: gi === 0 && branchOrigin ? branchOrigin : undefined,
               canvasTone: gi === 0 && tn.kind === "question" ? conv.canvasTone : undefined,
+              onDeleteThread: threadToDelete ? () => deleteThreads(threadToDelete) : undefined,
+              deleteFollowUps: threadToDelete ? threadToDelete.size - 1 : undefined,
               onHeightChange: (height) => onCardHeightChange(id, height),
               compact: props.embedded,
               onCreateBranchDraft:
@@ -1384,6 +1413,8 @@ function CanvasInner(props: {
     showConnectDataHint,
     startCanvasQuestion,
     threadNodes,
+    threadWithDescendants,
+    deleteThreads,
     visibleConversations,
   ]);
 

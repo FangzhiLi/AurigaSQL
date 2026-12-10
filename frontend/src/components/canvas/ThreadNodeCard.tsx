@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Sparkles,
   Terminal,
+  Trash2,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -89,6 +90,9 @@ export type CardData = {
   onExpandedToolChange?: (toolId: string | null) => void;
   compact?: boolean;
   canvasTone?: CanvasToneId;
+  /** First question card of a thread: deletes the thread (and its follow-ups) from the canvas. */
+  onDeleteThread?: () => void;
+  deleteFollowUps?: number; // follow-up threads that go with it
 };
 
 export type CardNode = Node<CardData, "card">;
@@ -350,6 +354,46 @@ function CardCopyButton(props: { card: CopyableCard; compact?: boolean; classNam
       title={copied ? "Copied" : "Copy"}
     >
       <Icon className="h-3 w-3" />
+    </button>
+  );
+}
+
+/** Trash button on a thread's first question card. The first click asks, the second deletes. */
+function DeleteThreadButton(props: { onDelete: () => void; followUps?: number; compact?: boolean }) {
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    if (!armed) return;
+    const timer = window.setTimeout(() => setArmed(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [armed]);
+
+  const followUps = props.followUps ?? 0;
+  const label = followUps > 0
+    ? `Delete this thread and its ${followUps} follow-up${followUps === 1 ? "" : "s"}`
+    : "Delete this thread";
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        if (armed) props.onDelete();
+        else setArmed(true);
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onMouseLeave={() => setArmed(false)}
+      className={cn(
+        "nodrag nopan -my-1 -mr-1 ml-auto flex shrink-0 items-center justify-center gap-1 rounded-md transition-colors",
+        props.compact ? "h-5 min-w-5" : "h-[22px] min-w-[22px]",
+        armed
+          ? "bg-danger-soft px-1.5 text-[11px] font-medium text-danger"
+          : "text-faint opacity-0 hover:bg-danger-soft hover:text-danger group-hover:opacity-100 focus-visible:opacity-100",
+      )}
+      aria-label={armed ? "Confirm delete thread" : "Delete thread"}
+      title={armed ? "Click again to delete" : label}
+    >
+      <Trash2 className="h-3 w-3" />
+      {armed && <span>Delete?</span>}
     </button>
   );
 }
@@ -948,6 +992,9 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
                   <span className="text-[11px] font-medium text-accent">
                     {branchOrigin ? "Follow-up" : "You asked"}
                   </span>
+                  {data.onDeleteThread && (
+                    <DeleteThreadButton onDelete={data.onDeleteThread} followUps={data.deleteFollowUps} compact={compact} />
+                  )}
                 </div>
                 {branchOrigin && (
                   <div className="mt-0.5 truncate text-[10.5px] font-medium text-faint">

@@ -499,6 +499,24 @@ export function reducer(state: AppState, action: Action): AppState {
           answerTarget: state.answerTarget === action.id ? null : state.answerTarget,
         };
       }
+      // Deleting the focused thread of a canvas keeps that canvas open: on one of its
+      // other threads, or empty once its last thread is gone. Elsewhere the next chat opens.
+      const deletedWorkId = deletedConversation ? conversationWorkId(state.conversations, deletedConversation) : null;
+      const stayOnCanvas = wasActive && state.view === "canvas" && deletedWorkId !== null && conversations.length > 0;
+      const sameCanvasNext = stayOnCanvas
+        ? conversations.find((c) => !c.temporary && conversationWorkId(conversations, c) === deletedWorkId) ?? null
+        : null;
+      if (stayOnCanvas) {
+        return {
+          ...state,
+          conversations,
+          activeId: sameCanvasNext?.id ?? null,
+          answerTarget: state.answerTarget === action.id ? null : state.answerTarget,
+          // An empty canvas still needs a name to render under.
+          canvasDb: sameCanvasNext?.database ?? state.canvasDb ?? deletedConversation?.database ?? null,
+          currentCanvasWorkId: deletedWorkId,
+        };
+      }
       const nextActiveId = wasActive ? conversations[0]?.id ?? null : state.activeId;
       const nextActiveConversation = nextActiveId
         ? conversations.find((c) => c.id === nextActiveId) ?? null
