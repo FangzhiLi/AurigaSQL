@@ -93,9 +93,9 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
       ) : (
         <div className="flex flex-col gap-5">
           <div className="flex flex-col gap-1.5">
-            <h1 ref={focusHeading} tabIndex={-1} className="text-[24px] font-semibold tracking-tight outline-none">Welcome back?</h1>
+            <h1 ref={focusHeading} tabIndex={-1} className="text-[24px] font-semibold tracking-tight outline-none">Is this you?</h1>
             <p className="text-[14px] leading-normal text-muted [overflow-wrap:anywhere]">
-              <span className="font-medium text-ink">{knownName}</span> has been here before. Is that you?
+              There&apos;s already an account named <span className="font-medium text-ink">{knownName}</span>.
             </p>
           </div>
           {error && <p role="alert" className="text-[13px] leading-snug text-danger">{error}</p>}
