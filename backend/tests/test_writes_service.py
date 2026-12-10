@@ -322,37 +322,113 @@ class DuckdbServiceTests(ServiceCases, unittest.TestCase):
         with self.duckdb.connect(self.db, read_only=True) as conn:
             return conn.execute("SELECT id, status FROM items ORDER BY id").fetchall()
 
-    def _external_edit_inside(self, target, name):
-        """Patch target.name so that, once, a connection outside AurigaSQL updates row 1 without
-        committing just before the method runs inside AurigaSQL's transaction."""
+    def _concurrent(self, target, name, *, before=(), after=()):
+        """Patch target.name so that, the first time it runs inside AurigaSQL's transaction, a second
+        connection (one that bypasses DuckdbFileLock, as only such a connection can) runs *before*
+        first and *after* once the method returns. Returns that connection and the patch."""
         ext = self.duckdb.connect(self.db)
         self.addCleanup(ext.close)
         original = getattr(target, name)
         fired = []
 
         def wrapped(*args, **kwargs):
-            if not fired:
-                fired.append(True)
-                ext.execute("BEGIN")
-                ext.execute("UPDATE items SET status = 'ext' WHERE id = 1")
-            return original(*args, **kwargs)
+            first = not fired
+            fired.append(True)
+            for sql in before if first else ():
+                ext.execute(sql)
+            result = original(*args, **kwargs)
+            for sql in after if first else ():
+                ext.execute(sql)
+            return result
 
         return ext, mock.patch.object(target, name, wrapped)
 
-    def test_concurrent_external_write_on_revert_is_a_conflict(self):
+    def _applied(self, sql):
+        rec = self.service.preview(task_id="t", turn=1, sql=sql)
+        self.service.apply(rec.id)
+        return rec, self.service.plan_revert([rec.id])
+
+    def test_concurrent_update_during_revert_is_a_conflict(self):
+        # DuckDB raises "Conflict on update!" at the statement.
         from data.writes import adapters
 
-        rec = self.service.preview(task_id="t", turn=1, sql="UPDATE items SET status = 'mine' WHERE id = 1")
-        self.service.apply(rec.id)
-        plan = self.service.plan_revert([rec.id])
-        ext, patch = self._external_edit_inside(adapters._DuckdbTxn, "update")
-        with patch, self.assertRaises(WriteConflict):
+        rec, plan = self._applied("UPDATE items SET status = 'mine' WHERE id = 1")
+        ext, patch = self._concurrent(
+            adapters._DuckdbTxn, "update", before=["BEGIN", "UPDATE items SET status = 'ext' WHERE id = 1"]
+        )
+        with patch, self.assertRaises(WriteConflict) as caught:
             self.service.execute_revert(plan.id)
+        self.assertIn("nothing was reverted. Ask for the revert again.", str(caught.exception))
+        self.assertIsInstance(caught.exception.__cause__.__cause__, self.duckdb.TransactionException)
         self.assertEqual(self.log.get(rec.id).status, "applied")
         ext.execute("ROLLBACK")
         ext.close()
-        self.service.execute_revert(self.service.plan_revert([rec.id]).id)  # retrying works
+        self.service.execute_revert(self.service.plan_revert([rec.id]).id)  # asking again works
         self.assertEqual(self.rows()[0], (1, "a"))
+
+    def test_concurrent_insert_committed_first_fails_the_revert_commit_as_a_conflict(self):
+        # Reverting a DELETE re-inserts the row; the other transaction inserts the same key and
+        # commits first, so DuckDB fails AurigaSQL's COMMIT ("Failed to commit: PRIMARY KEY ...").
+        from data.writes import adapters
+
+        rec, plan = self._applied("DELETE FROM items WHERE id = 3")
+        ext, patch = self._concurrent(
+            adapters._DuckdbTxn, "insert",
+            before=["BEGIN", "INSERT INTO items (id, status) VALUES (3, 'ext')"], after=["COMMIT"],
+        )
+        with patch, self.assertRaises(WriteConflict):
+            self.service.execute_revert(plan.id)
+        self.assertEqual(self.log.get(rec.id).status, "applied")
+        ext.close()
+        self.assertEqual(self.rows()[2], (3, "ext"))
+
+    def test_concurrent_insert_already_committed_is_a_conflict(self):
+        # Committed after the revert's checks but before its insert: "Duplicate key" at the statement.
+        from data.writes import adapters
+
+        rec, plan = self._applied("DELETE FROM items WHERE id = 3")
+        ext, patch = self._concurrent(
+            adapters._DuckdbTxn, "insert", before=["INSERT INTO items (id, status) VALUES (3, 'ext')"]
+        )
+        with patch, self.assertRaises(WriteConflict):
+            self.service.execute_revert(plan.id)
+        self.assertEqual(self.log.get(rec.id).status, "applied")
+        ext.close()
+        self.assertEqual(self.rows()[2], (3, "ext"))
+
+    def test_concurrent_delete_during_apply_is_a_conflict(self):
+        # DuckDB raises "Conflict on tuple deletion!" when both transactions delete the row.
+        rec = self.service.preview(task_id="t", turn=1, sql="DELETE FROM items WHERE id = 2")
+        ext, patch = self._concurrent(
+            DuckdbWriteAdapter, "_capture", before=["BEGIN", "DELETE FROM items WHERE id = 2"]
+        )
+        with patch, self.assertRaises(WriteConflict) as caught:
+            self.service.apply(rec.id)
+        self.assertIn("the write was not applied. Ask for the change again", str(caught.exception))
+        self.assertEqual(self.log.get(rec.id).status, "discarded")
+        ext.execute("ROLLBACK")
+        ext.close()
+        self.assertEqual(self.rows()[1], (2, "b"))
+
+    def test_concurrent_delete_during_preview_is_a_conflict(self):
+        ext, patch = self._concurrent(
+            DuckdbWriteAdapter, "_capture", before=["BEGIN", "DELETE FROM items WHERE id = 2"]
+        )
+        with patch, self.assertRaises(WriteConflict) as caught:
+            self.service.preview(task_id="t", turn=1, sql="DELETE FROM items WHERE id = 2")
+        self.assertIn("no preview was made", str(caught.exception))
+        ext.execute("ROLLBACK")
+
+    def test_other_engine_transaction_errors_are_not_conflicts(self):
+        from data.writes import adapters
+
+        rec, plan = self._applied("UPDATE items SET status = 'mine' WHERE id = 1")
+        error = self.duckdb.TransactionException("TransactionContext Error: something else went wrong")
+        with mock.patch.object(adapters._DuckdbTxn, "update", side_effect=error):
+            with self.assertRaises(self.duckdb.TransactionException) as caught:
+                self.service.execute_revert(plan.id)
+        self.assertNotIsInstance(caught.exception, WriteConflict)
+        self.assertEqual(self.log.get(rec.id).status, "applied")
 
     def test_agent_reads_wait_for_writes_instead_of_failing(self):
         # DuckDB refuses a read-only connection while this process has the file open read-write

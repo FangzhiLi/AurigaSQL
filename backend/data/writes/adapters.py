@@ -13,6 +13,7 @@ from typing import Any, Callable, ContextManager, Iterator, Literal, Protocol
 
 from data import demo_copies
 from data.models import DataSource
+from data.writes.errors import EngineConflict
 from data.writes.guard import WriteRejected, WriteStatement
 
 _CHUNK = 200
@@ -590,6 +591,25 @@ def _duckdb_statement_body(sql: str) -> str:
     return sql[: tokens[-1].end + 1] if tokens else _strip_sql(sql)
 
 
+def _is_duckdb_conflict(exc: BaseException) -> bool:
+    """Whether DuckDB raised *exc* because a concurrent transaction changed the same rows.
+
+    DuckDB 2.0.1 reports these as TransactionException "Conflict on update!" / "Conflict on tuple
+    deletion!" at the statement, TransactionException "Failed to commit: PRIMARY KEY or UNIQUE
+    constraint violation" at COMMIT when the other transaction inserted the same key first, and
+    ConstraintException "Duplicate key" when that insert was already committed. Any other error is
+    not a conflict and is raised unchanged.
+    """
+    import duckdb
+
+    text = str(exc).lower()
+    if isinstance(exc, duckdb.TransactionException):
+        return "conflict" in text or ("failed to commit" in text and "constraint violation" in text)
+    if isinstance(exc, duckdb.ConstraintException):
+        return "duplicate key" in text
+    return False
+
+
 def _duckdb_rows(cur) -> list[dict]:
     names = [d[0] for d in cur.description]
     return [dict(zip(names, values)) for values in cur.fetchall()]
@@ -704,13 +724,10 @@ class DuckdbWriteAdapter:
         """A connection in an open transaction, interrupted after WRITE_TIMEOUT_SECS; the caller
         commits, and anything left open is rolled back.
 
-        DuckDB detects a write-write conflict with another connection (a program outside
-        AurigaSQL writing the same rows) by aborting this transaction; that is raised as
-        WriteConflict, like a change the row checks catch, rather than as a raw engine error."""
-        import duckdb
-
-        from data.writes.service import WriteConflict  # service imports this module
-
+        DuckDB aborts a transaction that conflicts with a concurrent one on the same rows; that is
+        raised as EngineConflict (see _is_duckdb_conflict). While this transaction is open, no other
+        process can write the file and DuckdbFileLock serializes AurigaSQL's own writes, so the other
+        transaction can only come from a connection in this process that bypasses the lock."""
         with self._connection() as conn:
             timer = threading.Timer(WRITE_TIMEOUT_SECS, conn.interrupt)
             timer.daemon = True
@@ -722,11 +739,8 @@ class DuckdbWriteAdapter:
                 except BaseException as exc:
                     with suppress(Exception):
                         conn.execute("ROLLBACK")
-                    if isinstance(exc, duckdb.TransactionException) and "conflict" in str(exc).lower():
-                        raise WriteConflict(
-                            "Another program changed the same rows at the same time, so nothing was changed. "
-                            "Try again."
-                        ) from exc
+                    if _is_duckdb_conflict(exc):
+                        raise EngineConflict(f"DuckDB aborted the transaction: {exc}") from exc
                     raise
             finally:
                 timer.cancel()
