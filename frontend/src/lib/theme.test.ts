@@ -38,15 +38,15 @@ afterEach(() => {
 });
 
 describe("theme preferences", () => {
-  it("defaults to light with plain accent regardless of the system theme", () => {
+  it("defaults to light with teal accent regardless of the system theme", () => {
     const { dataset } = stubBrowserEnv({}, true);
     expect(getThemePreference()).toBe("light");
-    expect(getAccent()).toBe("plain");
+    expect(getAccent()).toBe("teal");
     expect(ACCENTS).toContain("yellow");
 
     initTheme();
     expect(dataset.theme).toBe("light");
-    expect(dataset.accent).toBe("plain");
+    expect(dataset.accent).toBe("teal");
   });
 
   it("persists light, yellow accent, and respects system dark mode", () => {

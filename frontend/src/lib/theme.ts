@@ -4,6 +4,7 @@ export type ThemePreference = "light" | "dark" | "system";
 export type AccentColor = "plain" | "teal" | "indigo" | "violet" | "amber" | "yellow";
 
 export const ACCENTS: AccentColor[] = ["plain", "teal", "indigo", "violet", "amber", "yellow"];
+const DEFAULT_ACCENT: AccentColor = "teal";
 
 const THEME_KEY = "aurigasql-theme";
 const ACCENT_KEY = "aurigasql-accent";
@@ -32,7 +33,7 @@ export function getThemePreference(): ThemePreference {
 
 export function getAccent(): AccentColor {
   const value = read(ACCENT_KEY);
-  return (ACCENTS as string[]).includes(value ?? "") ? (value as AccentColor) : "plain";
+  return (ACCENTS as string[]).includes(value ?? "") ? (value as AccentColor) : DEFAULT_ACCENT;
 }
 
 export function applyTheme(preference: ThemePreference) {

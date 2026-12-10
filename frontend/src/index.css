@@ -3,8 +3,8 @@
 /* Semantic tokens. Components must ONLY use these via the @theme utilities
    below — never raw palette colors. The theme is chosen by `data-theme` on
    <html> (see src/lib/theme.ts): light (default) or dark.
-   The accent color is chosen separately by `data-accent` (plain default,
-   teal, indigo, violet, amber, yellow), with its own light and dark shades so
+   The accent color is chosen separately by `data-accent` (teal default,
+   plain, indigo, violet, amber, yellow), with its own light and dark shades so
    it stays readable in both. */
 :root {
   color-scheme: light;
@@ -16,7 +16,7 @@
   --faint: #9b9b9b;        /* placeholder / disabled text */
   --line: #e4e4e4;         /* borders */
   --hover: #ebebeb;        /* hover fills */
-  --accent: #161616;       /* accent: plain (monochrome) by default, see [data-accent] below */
+  --accent: #161616;       /* accent: the plain (monochrome) choice; the others are under [data-accent] below */
   --accent-soft: #ebebeb;  /* accent tint fills */
   --accent-ink: #ffffff;   /* text on an accent background */
   --invert: #161616;       /* dark pill / send button background */
@@ -64,7 +64,7 @@
 
 
 /* Accent colors. Light shades pass contrast on white; dark shades on #161616. */
-/* The login page is always teal: nobody has chosen a color yet. */
+/* The login page is always teal, whatever the last person in this browser chose. */
 :root[data-accent="teal"], .login-page { --accent: #0f766e; --accent-soft: #e7f5f2; }
 :root[data-accent="indigo"] { --accent: #4f46e5; --accent-soft: #eef2ff; }
 :root[data-accent="violet"] { --accent: #7c3aed; --accent-soft: #f5f3ff; }
