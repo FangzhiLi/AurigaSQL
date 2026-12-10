@@ -10,6 +10,7 @@ from pathlib import Path
 from dbagent.agents.dbtools import DBType, connect_sqlite_readonly, readonly_sql_error
 from data import demo_copies
 from data.models import DataSource
+from data.scope import source_dir, source_key
 from data.sources_test_write import WRITABLE_PROMPT_RULES, is_writable
 from shared.config import LOGS_DIR
 
@@ -43,7 +44,7 @@ def _copy_for_session(source: DataSource, target: Path) -> None:
     if demo_copies.is_demo_writable(source):
         from data.writes.service import source_lock  # local: data.writes.* import the engines
 
-        with source_lock(source.id):  # a concurrent apply cannot tear the copy
+        with source_lock(source_key(source)):  # a concurrent apply cannot tear the copy
             users_copy = demo_copies.copy_path(source)
             if users_copy.exists() and users_copy.stat().st_size > 0:
                 shutil.copy2(users_copy, target)
@@ -57,7 +58,7 @@ def create_session(
     if source.db_path is None or not source.db_path.exists():
         raise FileNotFoundError(f"SQLite database file not found for source {source.id}: {source.db_path}")
     temporary = temporary or workspace_dir is not None
-    workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
+    workspace_dir = workspace_dir or source_dir(source, "logs", LOGS_DIR) / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     kb_entries, column_meanings = _load_knowledge(source)
     # Demo sources use their shared per-user copy and test-write sources are opened in place, so writes persist; temporary sessions

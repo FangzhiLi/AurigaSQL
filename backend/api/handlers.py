@@ -27,6 +27,7 @@ from runtime.writes_bridge import plan_payload, write_summary
 from data.models import DataSource
 from data.registry import list_data_sources, list_demo_data_sources, resolve_data_source
 from data.sources_test_write import is_writable
+from data.scope import source_key
 from data.writes.registry import service_for
 from data.writes.demo import demo_write_state, open_demo_copy, reset_demo_source
 from data.demo_copies import is_demo_writable
@@ -61,12 +62,14 @@ from data.connections.user import (
     connection_public_dict,
     create_connection,
     delete_connection,
+    imported_databases_dir,
     list_connections,
     update_connection,
+    usable_path,
 )
 from data.connections.validation import ConnectionEngine, validate_local_database
 from data.schema_text import duckdb_schema_text, mysql_schema_text, postgres_schema_text
-from shared.users import multi_user_enabled
+from shared.users import User, current_user, multi_user_enabled
 from api import auth
 from api.schemas import (
     AnalyzeRequest,
@@ -95,7 +98,18 @@ from api.schemas import (
 
 logger = logging.getLogger(__name__)
 AGENT_RUNTIME = DbAgentRuntime()
-_STARTING_FREECHAT_IDS: set[str] = set()
+_STARTING_FREECHAT_IDS: dict[str, Optional[User]] = {}  # task id -> who is starting it
+
+
+def _can_use_task(task_id: str) -> bool:
+    """False for another user's chat. Callers then answer exactly as they do for an unknown one."""
+    user = current_user()
+    return user is None or AGENT_RUNTIME.owned_by(task_id, user)
+
+
+def _need_task(task_id: str) -> None:
+    if not _can_use_task(task_id):
+        raise KeyError(f"no session for task {task_id}")
 
 
 LOCAL_FILE_IMPORT_DIR = IMPORTED_DATABASES_DIR
@@ -523,7 +537,9 @@ def _safe_import_filename(filename: str) -> str:
     return stem or "database"
 
 
-def _write_imported_database_file(engine: ConnectionEngine, filename: str, content: bytes) -> tuple[bool, str, str]:
+def _write_imported_database_file(
+    engine: ConnectionEngine, filename: str, content: bytes, user: Optional[User] = None
+) -> tuple[bool, str, str]:
     if engine not in {"sqlite", "duckdb"}:
         raise ValueError("Only SQLite and DuckDB files can be imported")
     if not content:
@@ -538,9 +554,10 @@ def _write_imported_database_file(engine: ConnectionEngine, filename: str, conte
         expected = ", ".join(sorted(allowed_suffixes))
         raise ValueError(f"{engine} files must use one of: {expected}")
 
-    LOCAL_FILE_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
+    folder = LOCAL_FILE_IMPORT_DIR if user is None else imported_databases_dir(user)
+    folder.mkdir(parents=True, exist_ok=True)
     safe_name = _safe_import_filename(filename)
-    target = LOCAL_FILE_IMPORT_DIR / f"{uuid.uuid4().hex[:10]}-{safe_name}"
+    target = folder / f"{uuid.uuid4().hex[:10]}-{safe_name}"
     target.write_bytes(content)
     ok, message, db_path = validate_local_database(engine, str(target))
     if not ok:
@@ -588,14 +605,14 @@ def _source_schema_text(source: DataSource) -> str:
     raise HTTPException(404, f"Schema not found for data source: {source.id}")
 
 
-def _source_for_display_name(name: str) -> DataSource:
+def _source_for_display_name(name: str, user: Optional[User] = None) -> DataSource:
     """Find a source by id, or by display/database name when that name is unique.
 
     Callers normally pass the source id. Older restored conversations only know a
     name, and a user connection can share it with a demo database; guessing would
     show another database's schema, so an ambiguous name is reported instead.
     """
-    sources = list_data_sources(include_not_ready=False)
+    sources = list_data_sources(user=user, include_not_ready=False)
     for source in sources:
         if source.id == name:
             return source
@@ -608,9 +625,9 @@ def _source_for_display_name(name: str) -> DataSource:
     raise HTTPException(404, f"Unknown data source: {name}")
 
 
-def _demo_connection_payload(source_group: DemoGroupId) -> dict:
-    connected = source_group in list_connected_demo_groups()
-    sources = [source for source in list_demo_data_sources() if source.source_group == source_group]
+def _demo_connection_payload(source_group: DemoGroupId, user: Optional[User]) -> dict:
+    connected = source_group in list_connected_demo_groups(user)
+    sources = [source for source in list_demo_data_sources(user=user) if source.source_group == source_group]
     ready_count = sum(1 for source in sources if source.ready)
     first_not_ready = next((source for source in sources if not source.ready), None)
     preset = DEMO_PRESETS[source_group]
@@ -625,10 +642,10 @@ def _demo_connection_payload(source_group: DemoGroupId) -> dict:
     }
 
 
-def _demo_connections_payload() -> dict:
+def _demo_connections_payload(user: Optional[User]) -> dict:
     return {
         "connections": [
-            _demo_connection_payload(source_group)
+            _demo_connection_payload(source_group, user)
             for source_group in DEMO_PRESETS
         ]
     }
@@ -1172,14 +1189,22 @@ def _public_with_write_state(source: DataSource) -> dict:
 
 async def data_sources():
     """Product-facing demo and user connection data source catalog for the chat UI."""
-    sources = [_public_with_write_state(source) for source in list_data_sources()]
-    return {"sources": sources}
+    user = current_user()
+
+    def load() -> list[dict]:  # off the event loop: it connects to each saved Postgres and MySQL
+        return [_public_with_write_state(source) for source in list_data_sources(user=user)]
+
+    return {"sources": await asyncio.to_thread(load)}
 
 
 async def demo_data_sources():
     """Full demo source catalog, independent of one-click connection state."""
-    sources = [_public_with_write_state(source) for source in list_demo_data_sources(include_not_ready=False)]
-    return {"sources": sources}
+    user = current_user()
+
+    def load() -> list[dict]:
+        return [_public_with_write_state(source) for source in list_demo_data_sources(user=user, include_not_ready=False)]
+
+    return {"sources": await asyncio.to_thread(load)}
 
 
 def _resolve_timeout_seconds(model_id: Optional[str]) -> float:
@@ -1203,7 +1228,7 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     if not query:
         raise HTTPException(400, "query is required")
 
-    sources = list_data_sources(include_not_ready=False)
+    sources = await asyncio.to_thread(list_data_sources, user=current_user(), include_not_ready=False)
     if not sources:
         raise HTTPException(409, "Connect data before asking a question")
 
@@ -1290,22 +1315,29 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
 
 async def demo_connections():
     """Demo dataset groups available for one-click data-source setup."""
-    return _demo_connections_payload()
+    return _demo_connections_payload(current_user())
 
 
 async def save_demo_connection(req: DemoConnectionRequest):
-    await asyncio.to_thread(connect_demo_group, req.source_group)
-    return _demo_connection_payload(req.source_group)
+    user = current_user()
+    await asyncio.to_thread(connect_demo_group, req.source_group, user)
+    return _demo_connection_payload(req.source_group, user)
 
 
 async def remove_demo_connection(req: DemoConnectionRequest):
-    await asyncio.to_thread(disconnect_demo_group, req.source_group)
-    return _demo_connection_payload(req.source_group)
+    user = current_user()
+    await asyncio.to_thread(disconnect_demo_group, req.source_group, user)
+    return _demo_connection_payload(req.source_group, user)
 
 
 async def connections():
     """Saved user database connections."""
-    return {"connections": [connection_public_dict(connection) for connection in list_connections()]}
+    user = current_user()
+
+    def load() -> list[dict]:  # off the event loop: it connects to each saved database
+        return [connection_public_dict(connection, user) for connection in list_connections(user)]
+
+    return {"connections": await asyncio.to_thread(load)}
 
 
 async def test_connection(req: ConnectionTestRequest):
@@ -1379,7 +1411,12 @@ async def test_connection(req: ConnectionTestRequest):
             "path": "",
         }
 
-    ok, message, db_path = await asyncio.to_thread(validate_local_database, req.engine, req.path)
+    user = current_user()
+    try:
+        path = usable_path(req.path, user)
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc), "schema_preview": "", "path": ""}
+    ok, message, db_path = await asyncio.to_thread(validate_local_database, req.engine, path)
     source = None
     if ok and db_path is not None:
         source = DataSource(
@@ -1405,7 +1442,7 @@ async def test_connection(req: ConnectionTestRequest):
         "ok": ok,
         "message": message,
         "schema_preview": schema_preview[:4000],
-        "path": str(db_path) if db_path is not None else "",
+        "path": "" if db_path is None else db_path.name if user is not None else str(db_path),
     }
 
 
@@ -1414,19 +1451,22 @@ async def import_connection_file(
     engine: ConnectionEngine = Query(...),
     filename: str = Query(...),
 ):
+    user = current_user()
     try:
         ok, message, path = await asyncio.to_thread(
             _write_imported_database_file,
             engine,
             filename,
             await request.body(),
+            user,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    return {"ok": ok, "message": message, "path": path}
+    return {"ok": ok, "message": message, "path": Path(path).name if user is not None else path}
 
 
 async def save_connection(req: ConnectionCreateRequest):
+    user = current_user()
     try:
         connection = await asyncio.to_thread(
             create_connection,
@@ -1439,13 +1479,15 @@ async def save_connection(req: ConnectionCreateRequest):
             username=req.username,
             password=req.password,
             sslmode=req.sslmode,
+            user=user,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    return {"connection": connection_public_dict(connection)}
+    return {"connection": await asyncio.to_thread(connection_public_dict, connection, user)}
 
 
 async def patch_connection(connection_id: str, req: ConnectionUpdateRequest):
+    user = current_user()
     try:
         connection = await asyncio.to_thread(
             update_connection,
@@ -1458,17 +1500,18 @@ async def patch_connection(connection_id: str, req: ConnectionUpdateRequest):
             username=req.username,
             password=req.password,
             sslmode=req.sslmode,
+            user=user,
         )
     except KeyError:
         raise HTTPException(404, "Connection not found") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    return {"connection": connection_public_dict(connection)}
+    return {"connection": await asyncio.to_thread(connection_public_dict, connection, user)}
 
 
 async def remove_connection(connection_id: str):
     try:
-        await asyncio.to_thread(delete_connection, connection_id)
+        await asyncio.to_thread(delete_connection, connection_id, current_user())
     except KeyError:
         raise HTTPException(404, "Connection not found") from None
     return {"status": "ok"}
@@ -1476,7 +1519,7 @@ async def remove_connection(connection_id: str):
 
 async def database_schema(database: str):
     """Return schema text for the data source currently identified by display name."""
-    source = _source_for_display_name(database)
+    source = await asyncio.to_thread(_source_for_display_name, database, current_user())
     # Off the event loop: a DuckDB read waits on DuckdbFileLock while a write is open.
     schema = await asyncio.to_thread(_source_schema_text, source)
     return {
@@ -1488,11 +1531,12 @@ async def database_schema(database: str):
 
 async def tasks(limit: int = 200):
     """Return safe, optional example prompts for the bundled demo data sources."""
+    user = current_user()
     out = []
     for index, item in enumerate(_read_demo_questions()):
         source_id = str(item.get("source_id") or "")
         try:
-            source = resolve_data_source(source_id)
+            source = resolve_data_source(source_id, user)
         except KeyError:
             continue
         out.append({
@@ -1513,16 +1557,19 @@ async def freechat_start(req: FreechatStartRequest):
     """Create a product chat session over a selected demo data source."""
     if req.temporary and not settings.temporary_chat_enabled:
         raise HTTPException(403, "Temporary Chat is disabled.")
+    user = current_user()
     task_id = str(req.task_id) if req.task_id else f"freechat_{uuid.uuid4().hex[:12]}"
     try:
-        source = resolve_data_source(req.source_id)
+        source = await asyncio.to_thread(resolve_data_source, req.source_id, user)
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {req.source_id}") from None
     if not source.ready:
         raise HTTPException(409, source.reason or f"Data source is not ready: {source.id}")
     if task_id in _STARTING_FREECHAT_IDS or AGENT_RUNTIME.has_session(task_id):
-        raise HTTPException(409, "A chat with this ID already exists.")
-    _STARTING_FREECHAT_IDS.add(task_id)
+        if _STARTING_FREECHAT_IDS.get(task_id, user) == user and _can_use_task(task_id) or user is None:
+            raise HTTPException(409, "A chat with this ID already exists.")
+        task_id = str(uuid.uuid4())  # another user's id: don't reveal that it is in use
+    _STARTING_FREECHAT_IDS[task_id] = user
     try:
         try:
             data_session = await asyncio.to_thread(create_data_session, source, task_id, temporary=req.temporary)
@@ -1537,12 +1584,13 @@ async def freechat_start(req: FreechatStartRequest):
                 model=req.model,
                 parent_context=req.parent_context,
                 temporary=req.temporary,
+                user=user,
             )
         except Exception:
             await asyncio.to_thread(cleanup_data_session, data_session)
             raise
     finally:
-        _STARTING_FREECHAT_IDS.remove(task_id)
+        del _STARTING_FREECHAT_IDS[task_id]
 
     return {
         "task_id": task_id,
@@ -1555,6 +1603,7 @@ async def freechat_start(req: FreechatStartRequest):
 async def turn(req: TurnRequest):
     """Run one SQL agent turn and wait for it to finish."""
     try:
+        _need_task(req.task_id)
         return await AGENT_RUNTIME.run_turn(
             task_id=req.task_id,
             message=req.message,
@@ -1568,6 +1617,7 @@ async def turn(req: TurnRequest):
 
 async def answer_user(req: AnswerUserRequest):
     try:
+        _need_task(req.task_id)
         answered = await AGENT_RUNTIME.answer_user(req.task_id, req.answer)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from None
@@ -1578,13 +1628,14 @@ async def answer_user(req: AnswerUserRequest):
 
 async def cancel_turn(req: CancelRequest):
     """Stop the in-flight dbagent turn best-effort."""
-    hit = AGENT_RUNTIME.request_cancel(req.task_id)
+    hit = _can_use_task(req.task_id) and AGENT_RUNTIME.request_cancel(req.task_id)
     return {"status": "ok" if hit else "no_active_turn", "task_id": req.task_id}
 
 
 async def confirm_write(req: ConfirmWriteRequest):
     """The user's answer to a write the session is waiting on; accepted once."""
     try:
+        _need_task(req.task_id)
         return await AGENT_RUNTIME.confirm_write(req.task_id, req.write_id, req.decision)
     except KeyError as exc:
         raise HTTPException(404, exc.args[0] if exc.args else "Not found") from None
@@ -1592,9 +1643,9 @@ async def confirm_write(req: ConfirmWriteRequest):
         raise HTTPException(409, str(exc)) from None
 
 
-def _writable_source(source_id: str) -> DataSource:
+def _writable_source(source_id: str, user: Optional[User]) -> DataSource:
     try:
-        source = resolve_data_source(source_id)
+        source = resolve_data_source(source_id, user)
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {source_id}") from None
     if not is_writable(source):
@@ -1605,15 +1656,15 @@ def _writable_source(source_id: str) -> DataSource:
 async def reset_data_source(source_id: str):
     """Restore a demo database to its original data; refused while a chat on it is busy."""
     try:
-        source = resolve_data_source(source_id)
+        source = await asyncio.to_thread(resolve_data_source, source_id, current_user())
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {source_id}") from None
     if source.source_type == "test_write":
         raise HTTPException(409, f"Reset is only available for demo databases: {source_id}")
     if not is_demo_writable(source):
         raise HTTPException(409, f"Data source is read-only: {source_id}")
-    if AGENT_RUNTIME.source_busy(source.id):
-        if AGENT_RUNTIME.source_stopping(source.id):
+    if AGENT_RUNTIME.source_busy(source_key(source)):
+        if AGENT_RUNTIME.source_stopping(source_key(source)):
             raise HTTPException(409, "The stopped chat is still finishing; try again in a few seconds.")
         raise HTTPException(409, f"Finish or stop the chat using {source.display_name} first.")
     ids = await asyncio.to_thread(reset_demo_source, source)
@@ -1622,7 +1673,7 @@ async def reset_data_source(source_id: str):
 
 async def revert_writes(req: RevertRequest):
     """Plan reverting these writes (changes no data); works without a live session."""
-    source = _writable_source(req.source_id)
+    source = await asyncio.to_thread(_writable_source, req.source_id, current_user())
     if is_demo_writable(source):
         await asyncio.to_thread(open_demo_copy, source)  # recovers a vanished copy and marks its writes reset
     service = service_for(source)
@@ -1638,7 +1689,7 @@ async def revert_writes(req: RevertRequest):
 
 
 async def confirm_revert(req: ConfirmRevertRequest):
-    source = _writable_source(req.source_id)
+    source = await asyncio.to_thread(_writable_source, req.source_id, current_user())
     if is_demo_writable(source):
         await asyncio.to_thread(open_demo_copy, source)
     try:
@@ -1652,7 +1703,7 @@ async def confirm_revert(req: ConfirmRevertRequest):
 async def list_writes(task_id: str, source_id: str):
     """This task's writes and their status, so a reloaded client can rebuild (and answer) its cards."""
     try:
-        source = resolve_data_source(source_id)
+        source = await asyncio.to_thread(resolve_data_source, source_id, current_user())
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {source_id}") from None
     if not is_writable(source):
@@ -1862,6 +1913,7 @@ async def events_proxy(task_id: str, request: Request):
     """Stream dbagent runtime events to the browser."""
 
     try:
+        _need_task(task_id)
         AGENT_RUNTIME.public_state(task_id)
     except KeyError:
         # An open-forever stream for a dead task holds one of the browser's
@@ -1942,6 +1994,7 @@ async def events_socket(websocket: WebSocket):
         q = await bus.subscribe(task_id)  # subscribe before replay so nothing slips between
         try:
             try:
+                _need_task(task_id)
                 replay = list(AGENT_RUNTIME.public_state(task_id).get("agent_events") or [])
             except KeyError:
                 await outbox.put({"task_id": task_id, "type": "not_found"})
@@ -2004,11 +2057,13 @@ async def events_socket(websocket: WebSocket):
 async def session_snapshot(task_id: str, response: Response):
     try:
         response.headers["Cache-Control"] = "no-store"
+        _need_task(task_id)
         return AGENT_RUNTIME.session_response(task_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from None
 
 
 async def cleanup(task_id: str):
-    AGENT_RUNTIME.cleanup(task_id)
+    if _can_use_task(task_id):
+        AGENT_RUNTIME.cleanup(task_id)
     return {"status": "ok", "task_id": task_id}

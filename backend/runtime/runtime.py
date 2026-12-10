@@ -47,10 +47,12 @@ from runtime.trajectory_adapter import final_answer_events, trajectory_to_agent_
 from runtime.writes_bridge import WriteBridge
 from data.engines.models import DataSourceSession
 from data.engines.session import cleanup_data_session, execute_final_sql
+from data.scope import source_dir, source_key
 from shared.config import LOGS_DIR
 from shared.llm_compat import UserFacingLLMError, friendly_llm_error, llm_call_kwargs
 from shared.model_registry import get_spec, resolve_credentials
 from shared.ollama import warn_if_near_context_limit
+from shared.users import User, require_user
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +67,9 @@ TEMPORARY_CHAT_IDLE_SECONDS = 24 * 60 * 60
 STOPPED_TEXT = "The user stopped this turn."
 # How long a new message waits for a stopped turn that is still finishing a step it cannot cut short.
 STOPPING_TURN_WAIT_SECS = 10.0
+# A turn keeps its thread while it waits for the user (up to 10 minutes), so turns have threads of
+# their own: people who are thinking must not block everyone else's requests.
+MAX_TURNS = max(1, int(os.getenv("AURIGASQL_MAX_TURNS", "").strip() or 64))
 
 
 def extract_executable_sql(*candidates: str) -> str:
@@ -202,6 +207,7 @@ class SessionState:
     pending_question: Optional[str] = None
     pending_answer: Optional[asyncio.Future[str]] = None
     temporary: bool = False
+    user: Optional[User] = None  # who started it, in multi-user mode
     discard_requested: bool = False
     expiry: Optional[asyncio.TimerHandle] = None
     turn: int = -1  # index of the current (or last) turn; run_turn makes the first one 0
@@ -224,6 +230,7 @@ class DbAgentRuntime:
         self._sessions: dict[str, SessionState] = {}
         self._lock = asyncio.Lock()
         self.writes = WriteBridge(self)
+        self._turn_threads = concurrent.futures.ThreadPoolExecutor(MAX_TURNS, thread_name_prefix="agent-turn")
 
     async def init_session(
         self,
@@ -234,7 +241,9 @@ class DbAgentRuntime:
         model: Optional[str],
         parent_context: Optional[str] = None,
         temporary: bool = False,
+        user: Optional[User] = None,
     ) -> dict[str, Any]:
+        user = require_user(user)
         async with self._lock:
             state = SessionState(
                 task_id=task_id,
@@ -243,6 +252,7 @@ class DbAgentRuntime:
                 model=model,
                 parent_context=parent_context,
                 temporary=temporary,
+                user=user,
             )
             self._sessions[task_id] = state
             if temporary:
@@ -333,7 +343,9 @@ class DbAgentRuntime:
             else:
                 state.ipc_dir = self._ipc_dir_for_task(task_id)
                 ipc_task = asyncio.create_task(self._bridge_ipc_requests(state, stop_aux))
-            output = await asyncio.to_thread(self._run_agent_sync, state, message, ask_callback, on_trajectory_item, on_progress)
+            output = await loop.run_in_executor(
+                self._turn_threads, self._run_agent_sync, state, message, ask_callback, on_trajectory_item, on_progress
+            )
             stop_aux.set()
             if ipc_task:
                 await ipc_task
@@ -462,23 +474,27 @@ class DbAgentRuntime:
             "error": state.error,
         }
 
-    def source_busy(self, source_id: str) -> bool:
-        """True while a chat on this source is running or a write/revert on it awaits confirmation."""
-        if any(s.running and s.data_session.source.id == source_id for s in self._sessions.values()):
+    def source_busy(self, key: str) -> bool:
+        """`key` is data.scope.source_key(source). True while a chat on this source is running or a write/revert on it awaits confirmation."""
+        if any(s.running and source_key(s.data_session.source) == key for s in self._sessions.values()):
             return True
         waits = (*self.writes._write_waits, *self.writes._revert_waits)
-        return any(key[0] == source_id for key in waits)
+        return any(wait[0] == key for wait in waits)
 
-    def source_stopping(self, source_id: str) -> bool:
+    def source_stopping(self, key: str) -> bool:
         """True when the source is busy only because a chat the user stopped is still finishing its last step."""
-        on_source = [s for s in self._sessions.values() if s.running and s.data_session.source.id == source_id]
+        on_source = [s for s in self._sessions.values() if s.running and source_key(s.data_session.source) == key]
         waits = (*self.writes._write_waits, *self.writes._revert_waits)
-        if not on_source or any(key[0] == source_id for key in waits):
+        if not on_source or any(wait[0] == key for wait in waits):
             return False
         return all(s.cancelled for s in on_source)
 
     def has_session(self, task_id: str) -> bool:
         return task_id in self._sessions
+
+    def owned_by(self, task_id: str, user: User) -> bool:
+        state = self._sessions.get(task_id)
+        return state is not None and state.user is not None and state.user.id == user.id
 
     def session_response(self, task_id: str) -> dict[str, Any]:
         return {"task_id": task_id, "mode": "dbagent", "state": self.public_state(task_id)}
@@ -561,12 +577,13 @@ class DbAgentRuntime:
         return "\n\n".join(parts)
 
     def _log_dir_for_task(self, task_id: str) -> Path:
-        path = LOGS_DIR / "dbagent_runs" / task_id
-        path.mkdir(parents=True, exist_ok=True)
-        return path
+        return self._task_dir("dbagent_runs", task_id)
 
     def _ipc_dir_for_task(self, task_id: str) -> Path:
-        path = LOGS_DIR / "dbagent_ipc" / task_id
+        return self._task_dir("dbagent_ipc", task_id)
+
+    def _task_dir(self, kind: str, task_id: str) -> Path:
+        path = source_dir(self._sessions[task_id].data_session.source, "logs", LOGS_DIR) / kind / task_id
         path.mkdir(parents=True, exist_ok=True)
         return path
 

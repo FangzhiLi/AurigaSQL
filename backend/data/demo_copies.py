@@ -21,6 +21,7 @@ from pathlib import Path
 from shared.config import RUNTIME_ROOT
 
 from .models import DataSource
+from .scope import source_dir, source_key
 
 BASE_DIR: Path | None = None
 
@@ -55,21 +56,22 @@ def _safe(source_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", source_id)
 
 
-def _base() -> Path:
-    return Path(BASE_DIR) if BASE_DIR is not None else RUNTIME_ROOT / "demo_copies"
+def _base(source: DataSource) -> Path:
+    default = Path(BASE_DIR) if BASE_DIR is not None else RUNTIME_ROOT / "demo_copies"
+    return source_dir(source, "demo_copies", default)
 
 
 def copy_path(source: DataSource) -> Path:
-    return _base() / f"{_safe(source.id)}.sqlite"
+    return _base(source) / f"{_safe(source.id)}.sqlite"
 
 
 def _fingerprint_path(source: DataSource) -> Path:
     return copy_path(source).with_suffix(".json")
 
 
-def _lock_for(source_id: str) -> threading.Lock:
+def _lock_for(source: DataSource) -> threading.Lock:
     with _locks_guard:
-        return _locks.setdefault(source_id, threading.Lock())
+        return _locks.setdefault(source_key(source), threading.Lock())
 
 
 def _sha256(path: Path) -> str:
@@ -156,7 +158,7 @@ def _has_copy(source: DataSource) -> bool:
 
 def original_changed(source: DataSource) -> bool:
     """Whether the bundled original differs from what the copy was made from. Never creates a copy."""
-    with _lock_for(source.id):
+    with _lock_for(source):
         if not _has_copy(source):
             return False
         recorded = _read_fingerprint(source)
@@ -166,7 +168,7 @@ def original_changed(source: DataSource) -> bool:
 def ensure_copy(source: DataSource) -> CopyState:
     """Return the copy, creating it on first use. Never overwrites an existing copy."""
     path = copy_path(source)
-    with _lock_for(source.id):
+    with _lock_for(source):
         recorded = _read_fingerprint(source)
         if _has_copy(source):
             changed = recorded is not None and _original_changed(source, recorded)
@@ -177,5 +179,5 @@ def ensure_copy(source: DataSource) -> CopyState:
 
 def overwrite_copy(source: DataSource) -> Path:
     """Replace the copy with a fresh copy of the original and record its fingerprint."""
-    with _lock_for(source.id):
+    with _lock_for(source):
         return _write_copy(source)

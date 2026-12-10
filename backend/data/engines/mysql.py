@@ -5,6 +5,7 @@ from urllib.parse import unquote, unquote_plus, urlparse
 
 from dbagent.agents.dbtools import DBType
 from data.models import DataSource
+from data.scope import source_dir
 from shared.config import LOGS_DIR
 
 from .models import AgentRunConfig, DataSourceSession
@@ -16,7 +17,7 @@ def create_session(source: DataSource, task_id: str, *, workspace_dir: Path | No
         raise ValueError(f"MySQL source must be a user connection: {source.id}")
     if not source.dsn:
         raise ValueError(f"MySQL user connection has no DSN: {source.id}")
-    workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
+    workspace_dir = workspace_dir or source_dir(source, "logs", LOGS_DIR) / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     return DataSourceSession(
         task_id=task_id,
