@@ -243,21 +243,22 @@ body {
   display: none;
 }
 
-/* The card a hovered follow-up continues from (or continues into). */
+/* The card a hovered follow-up continues from (or continues into). The ring sits
+   on the card's own box (marked .canvas-link-box), on top of its 1px border, so it
+   hugs the box rather than the whole node, which can also hold a question box's
+   toolbar band or a thread's "ended" line. A node with no marked box keeps a ring
+   around the node. */
 .react-flow__node.canvas-follow-up-link {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
   border-radius: 20px;
 }
 
-/* A question box's node also holds the empty band above it where its toolbar
-   appears, so ring the box itself rather than the whole node. The ring sits on
-   the box's 1px border, so it hugs the box and covers the connector's end. */
-.react-flow__node-floatingDraft.canvas-follow-up-link {
+.react-flow__node.canvas-follow-up-link:has(.canvas-link-box) {
   outline: none;
 }
 
-.react-flow__node-floatingDraft.canvas-follow-up-link .floating-draft-card {
+.react-flow__node.canvas-follow-up-link .canvas-link-box {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }

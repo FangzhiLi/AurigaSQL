@@ -38,7 +38,7 @@ import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { changedWrites, restoredWrites, withWriteAnswers } from "../../lib/writeAnswers";
-import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
+import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, LINK_BOX_CLASS, toolHandleId, toolIdFromHandle, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { DRAFT_CARD_TOP, FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import { FollowUpEdge } from "./FollowUpEdge";
 import type { BranchTarget } from "./CanvasComposer";
@@ -1210,6 +1210,7 @@ function CanvasInner(props: {
           },
           measured: byId.get(draft.id)?.measured,
           selected: byId.get(draft.id)?.selected,
+          className: byId.get(draft.id)?.className,
         });
       });
 
@@ -1236,6 +1237,7 @@ function CanvasInner(props: {
           },
           measured: byId.get(draft.id)?.measured,
           selected: byId.get(draft.id)?.selected ?? selectedBranchDraftId === draft.id,
+          className: byId.get(draft.id)?.className,
         });
       });
 
@@ -1516,16 +1518,33 @@ function CanvasInner(props: {
   // Hovering a thread lights up its follow-up connectors and the cards at their
   // other ends, so a follow-up's origin is clear however far away it sits.
   const [hoverThreadId, setHoverThreadId] = useState<string | null>(null);
-  const { edges, linkedCardIds } = useMemo(() => {
-    if (!hoverThreadId) return { edges: baseEdges, linkedCardIds: new Set<string>() };
+  const { edges, linkedCardIds, linkedToolRowCss } = useMemo(() => {
+    if (!hoverThreadId) return { edges: baseEdges, linkedCardIds: new Set<string>(), linkedToolRowCss: "" };
     const inThread = (id: string) => id.startsWith(`${hoverThreadId}:`);
     const linked = new Set<string>();
+    const linkedWhole = new Set<string>();
+    const toolRows: Array<{ nodeId: string; toolId: string }> = [];
     const out = baseEdges.map((edge) => {
       if (edge.type !== "followUp" || (!inThread(edge.source) && !inThread(edge.target))) return edge;
-      linked.add(inThread(edge.source) ? edge.target : edge.source);
+      const other = inThread(edge.source) ? edge.target : edge.source;
+      linked.add(other);
+      const toolId = other === edge.source ? toolIdFromHandle(edge.sourceHandle) : null;
+      if (toolId) toolRows.push({ nodeId: other, toolId });
+      else linkedWhole.add(other);
       return { ...edge, zIndex: 1, style: { ...edge.style, opacity: 1, strokeWidth: 2.25 } };
     });
-    return { edges: out, linkedCardIds: linked };
+    // A follow-up from one tool of an open tool group leaves from that tool's row,
+    // so the row gets the ring instead of the group button. The rows are only known
+    // by id here, hence a rule per row.
+    const linkedToolRowCss = toolRows
+      .map(({ nodeId, toolId }) => {
+        const node = `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`;
+        const row = `[data-tool-card-id="${CSS.escape(toolId)}"]`;
+        const ring = `${node} ${row} { outline: 2px solid var(--accent); outline-offset: -1px; }`;
+        return linkedWhole.has(nodeId) ? ring : `${ring}\n${node}:has(${row}) .${LINK_BOX_CLASS} { outline: none; }`;
+      })
+      .join("\n");
+    return { edges: out, linkedCardIds: linked, linkedToolRowCss };
   }, [baseEdges, hoverThreadId]);
   useEffect(() => {
     setNodes((current) => {
@@ -1899,6 +1918,7 @@ function CanvasInner(props: {
               </div>
             )}
 
+            {linkedToolRowCss && <style>{linkedToolRowCss}</style>}
             <ReactFlow
               nodes={nodes}
               edges={edges}
