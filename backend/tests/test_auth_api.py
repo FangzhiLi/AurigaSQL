@@ -114,6 +114,31 @@ class LoginRequiredTests(MultiUserServer, unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 1008)
 
 
+class FrontendTests(MultiUserServer, unittest.TestCase):
+    def frontend_dir(self):
+        dist = self.root / "dist"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<!doctype html><html><head><title>A</title></head></html>")
+        (dist / "assets" / "app.js").write_text("run()")
+        (self.root / "secret.txt").write_text("secret")
+        return dist
+
+    def test_the_page_loads_before_signing_in_and_nothing_else_does(self):
+        client = self.anonymous()
+        for path in ("/", "/index.html"):
+            page = client.get(path)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn('<meta name="aurigasql-server"', page.text)
+        self.assertEqual(client.get("/assets/app.js").text, "run()")
+        for path in ("/models", "/assets/other.js", "/assets/../../secret.txt", "/assets/..%2f..%2fsecret.txt", "/%2e%2e/secret.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(client.get(path).status_code, 401)
+        self.assertEqual(client.post("/").status_code, 401)
+        alex = self.client("Alex")
+        self.assertEqual(alex.get("/models").json()["models"], [])
+        self.assertEqual(alex.get("/assets/..%2f..%2fsecret.txt").status_code, 404)
+
+
 class SingleUserTests(unittest.TestCase):
     def test_nothing_needs_a_login(self):
         with mock.patch.dict(os.environ, {"AURIGASQL_MULTI_USER": ""}):

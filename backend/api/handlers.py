@@ -1401,8 +1401,15 @@ async def connections():
     return {"connections": await asyncio.to_thread(load)}
 
 
+def _check_host(host: Optional[str]) -> None:
+    """On a shared server, refuse a local socket: the server's own account could sign in without a password."""
+    if multi_user_enabled() and host is not None and not re.fullmatch(r"[A-Za-z0-9._:\[\]-]+", host.strip()):
+        raise HTTPException(400, "Enter the database server's name or address as the host.")
+
+
 async def test_connection(req: ConnectionTestRequest):
     if req.engine in {"postgres", "mysql"}:
+        _check_host(req.host)
         from data.connections.validation import (
             build_mysql_dsn,
             build_postgres_dsn,
@@ -1527,6 +1534,8 @@ async def import_connection_file(
 
 
 async def save_connection(req: ConnectionCreateRequest):
+    if req.engine in {"postgres", "mysql"}:
+        _check_host(req.host)
     user = current_user()
     try:
         connection = await asyncio.to_thread(
@@ -1549,6 +1558,7 @@ async def save_connection(req: ConnectionCreateRequest):
 
 async def patch_connection(connection_id: str, req: ConnectionUpdateRequest):
     user = current_user()
+    _check_host(req.host or None)  # the form sends "" for a file connection
     try:
         connection = await asyncio.to_thread(
             update_connection,

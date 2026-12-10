@@ -27,6 +27,7 @@ class MultiUserServer:
         for patcher in (
             mock.patch.dict(os.environ, {
                 "AURIGASQL_MULTI_USER": "true", "AURIGASQL_DESKTOP": "", "AURIGASQL_ADMIN_CODE": self.admin_code,
+                "AURIGASQL_FRONTEND_DIR": str(self.frontend_dir()),
             }),
             mock.patch.object(config, "RUNTIME_ROOT", self.root),
             mock.patch.object(handlers, "startup_defaults", _noop),
@@ -34,6 +35,9 @@ class MultiUserServer:
             patcher.start()
             self.addCleanup(patcher.stop)
         self.app = create_app()
+
+    def frontend_dir(self) -> Path:
+        return self.root / "no-frontend"
 
     def anonymous(self) -> TestClient:
         return TestClient(self.app)

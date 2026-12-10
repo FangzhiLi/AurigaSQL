@@ -116,6 +116,14 @@ class SeparateDataTests(MultiUserServer, unittest.TestCase):
                 self.assertEqual(self.priya.post("/connections", json={"name": "x", **body}).status_code, 400)
                 self.assertEqual(self.priya.patch(f"/connections/{mine['id']}", json={"path": path}).status_code, 400)
 
+    def test_the_servers_own_database_sockets_are_refused(self):
+        for engine in ("postgres", "mysql"):
+            for host in ("/var/run/postgresql", "", " ", "@abstract", "db.example,/var/run/postgresql", "%2Fvar%2Frun%2Fpostgresql", "x?host=y"):
+                body = {"engine": engine, "host": host, "database": "postgres", "username": "admin"}
+                with self.subTest(engine=engine, host=host):
+                    self.assertEqual(self.alex.post("/connections/test", json=body).status_code, 400)
+                    self.assertEqual(self.alex.post("/connections", json={"name": "x", **body}).status_code, 400)
+
     def test_test_write_sources_are_not_offered(self):
         db = self.root / "shared.sqlite"
         sqlite_file(db, "shared")
