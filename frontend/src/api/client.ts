@@ -1,3 +1,4 @@
+import { noteFailedResponse, userHeaders } from "./requestUser";
 import { withErrorCode } from "../lib/errorCode";
 import { SERVER_PROBLEM, TOO_SLOW, UNREACHABLE, connectionError, connectionMessage } from "./requestErrors";
 
@@ -9,9 +10,13 @@ function normalizeBaseUrl(value: string | undefined): string {
   return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
 }
 
-export const BFF_BASE = normalizeBaseUrl(
-  window.aurigaDesktop?.backendBase || import.meta.env.VITE_BFF_BASE_URL,
-);
+/** A shared server adds this tag to the page it serves; the API is then at the page's own address. */
+export const SHARED_SERVER = typeof document !== "undefined"
+  && document.querySelector('meta[name="aurigasql-server"]') !== null;
+
+export const BFF_BASE = SHARED_SERVER
+  ? window.location.origin
+  : normalizeBaseUrl(window.aurigaDesktop?.backendBase || import.meta.env.VITE_BFF_BASE_URL);
 
 type Validator<T> = (value: unknown) => T;
 type JsonFetchInit = RequestInit & { json?: unknown; timeoutMs?: number };
@@ -79,7 +84,7 @@ export async function jsonFetch<T>(
       : undefined;
   const opts: RequestInit = {
     ...requestInit,
-    headers: { "Content-Type": "application/json", ...(requestInit.headers ?? {}) },
+    headers: { "Content-Type": "application/json", ...userHeaders(), ...(requestInit.headers ?? {}) },
     signal: controller.signal,
   };
   if (json !== undefined) {
@@ -96,6 +101,7 @@ export async function jsonFetch<T>(
       throw error;
     }
     if (!r.ok) {
+      noteFailedResponse(r.status);
       const text = await r.text().catch(() => "");
       throw httpError(r, text);
     }

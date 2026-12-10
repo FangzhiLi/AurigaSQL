@@ -75,6 +75,19 @@ class LoginRequiredTests(MultiUserServer, unittest.TestCase):
         stale.cookies.set("aurigasql_login", old)
         self.assertEqual(stale.get("/models").status_code, 401)
 
+    def test_a_tab_opened_as_someone_else_is_signed_out(self):
+        client = self.client("Alex")
+        alex = client.get("/auth/me").json()["user"]["id"]
+        self.assertEqual(client.get("/models", headers={"x-aurigasql-user": alex}).status_code, 200)
+        with client.websocket_connect(f"/ws?user={alex}"):
+            pass
+        client.post("/auth/login", json={"name": "Priya"})
+        stale = client.put("/workspace/chats/a", json={"id": "a"}, headers={"x-aurigasql-user": alex})
+        self.assertEqual(stale.status_code, 401)
+        self.assertEqual(client.get("/workspace").json()["chats"], [])
+        with self.assertRaises(WebSocketDisconnect), client.websocket_connect(f"/ws?user={alex}"):
+            pass
+
     def test_rename(self):
         alex, _ = self.client("Alex"), self.client("Priya")
         self.assertEqual(alex.patch("/auth/me", json={"name": "PRIYA"}).status_code, 409)

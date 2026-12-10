@@ -19,9 +19,17 @@ type StoredEntry = StoredCanvasLayout & { touchedAt: number };
 export const CANVAS_LAYOUT_STORAGE_KEY = "aurigasql.canvas-layout.v1";
 const MAX_WORKS = 100;
 
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+export type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+let override: StorageLike | null = null;
+
+/** Keep layouts somewhere other than this browser (a signed-in user's are on the server); null goes back. */
+export function setCanvasLayoutStorage(storage: StorageLike | null) {
+  override = storage;
+}
 
 function defaultStorage(): StorageLike | null {
+  if (override) return override;
   try {
     return typeof window !== "undefined" ? window.localStorage : null;
   } catch {

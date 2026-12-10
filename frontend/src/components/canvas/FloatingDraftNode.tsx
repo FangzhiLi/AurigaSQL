@@ -1,3 +1,4 @@
+import { copyText } from "../../lib/copyText";
 import { useEffect, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { FOLLOW_UP_HANDLE_INSET, FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_TARGET_HANDLE, LINK_BOX_CLASS } from "./ThreadNodeCard";
@@ -90,7 +91,7 @@ export function FloatingDraftNode({ data, selected }: NodeProps<FloatingDraftNod
   async function copyContent() {
     const text = draft.trim() || "Workspace";
     try {
-      await navigator.clipboard?.writeText(text);
+      await copyText(text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1400);
     } catch {

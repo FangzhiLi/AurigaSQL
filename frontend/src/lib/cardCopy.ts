@@ -1,4 +1,5 @@
 import type { ThreadNode } from "./buildNodes";
+import { copyText } from "./copyText";
 import { parseResultTable, type ResultTable } from "./parseResultTable";
 import { stripSystemNote } from "./stripSystemNote";
 import { isSqlInputTool, isValidationTool } from "./toolLabels";
@@ -147,7 +148,7 @@ export function cardCopyPayload(card: CopyableCard): CopyPayload | null {
  *  where rich clipboard writes are unavailable or refused. */
 export async function writeCopyPayload(payload: CopyPayload): Promise<void> {
   const clipboard = navigator.clipboard;
-  if (!clipboard) throw new Error("Clipboard is unavailable");
+  if (!clipboard) return copyText(payload.text); // plain HTTP
   if (payload.html && typeof ClipboardItem !== "undefined" && typeof clipboard.write === "function") {
     try {
       await clipboard.write([

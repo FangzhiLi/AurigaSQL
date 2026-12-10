@@ -9,6 +9,7 @@ import {
   jsonFetch,
   httpError,
 } from "./client";
+import { noteFailedResponse, userHeaders } from "./requestUser";
 import type { OllamaModel } from "../components/settings/ollama";
 import type { RevertPlan, WriteRow, WriteSummary } from "../state/types";
 import { toBlockedRows } from "../lib/writeState";
@@ -700,10 +701,11 @@ export const bff = {
     const params = new URLSearchParams({ engine, filename: file.name });
     const response = await fetch(`${BFF_BASE}/connections/import-file?${params.toString()}`, {
       method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
+      headers: { "Content-Type": "application/octet-stream", ...userHeaders() },
       body: file,
     });
     if (!response.ok) {
+      noteFailedResponse(response.status);
       const text = await response.text().catch(() => "");
       throw httpError(response, text);
     }

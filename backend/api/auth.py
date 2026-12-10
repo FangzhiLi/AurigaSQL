@@ -24,6 +24,9 @@ from shared.accounts import Login
 from shared.users import bind_user, multi_user_enabled
 
 COOKIE_NAME = "aurigasql_login"
+# The user a browser tab was opened as. Tabs share one cookie, so after someone signs in as another
+# person in one tab, the others must not go on saving the first person's work into that account.
+EXPECTED_USER_HEADER = "x-aurigasql-user"
 SIGNED_OUT = "Sign in to continue."
 PUBLIC_ROUTES = frozenset({("GET", "/health"), ("GET", "/auth/me"), ("POST", "/auth/login")})
 
@@ -104,6 +107,9 @@ class LoginMiddleware:
             await self._refuse(scope, receive, send, 403, "This page can't use AurigaSQL.")
             return
         login = await asyncio.to_thread(accounts.store().resolve, login_token(conn))
+        expected = conn.headers.get(EXPECTED_USER_HEADER) or (conn.query_params.get("user") if scope["type"] == "websocket" else None)
+        if login is not None and expected and expected != login.user.id:
+            login = None
         if login is None and not self._is_public(scope):
             await self._refuse(scope, receive, send, 401, SIGNED_OUT)
             return
