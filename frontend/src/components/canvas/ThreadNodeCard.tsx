@@ -361,20 +361,20 @@ function CardCopyButton(props: { card: CopyableCard; compact?: boolean; classNam
   );
 }
 
-/** Trash button on a thread's first question card. The first click asks, the second deletes. */
-/** Who asked: the signed-in person on a shared server, else "You asked". */
-function QuestionAuthor({ followUp }: { followUp: boolean }) {
+/** "You asked" or "Follow-up", after the person's avatar when someone is signed in. */
+function QuestionLabel({ followUp }: { followUp: boolean }) {
   const account = useAccount();
-  if (!account) return <span className="text-[11px] font-medium text-accent">{followUp ? "Follow-up" : "You asked"}</span>;
+  const label = <span className="text-[11px] font-medium text-accent">{followUp ? "Follow-up" : "You asked"}</span>;
+  if (!account) return label;
   return (
-    <span className="order-first -my-0.5 mr-0.5 flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-ink">
+    <span className="order-first -my-0.5 mr-0.5 flex items-center gap-1.5">
       <UserAvatar user={account.user} size="xs" />
-      <span className="min-w-0 truncate">{account.user.name}</span>
-      {followUp && <span className="shrink-0 text-[11px] font-medium text-accent">Follow-up</span>}
+      {label}
     </span>
   );
 }
 
+/** Trash button on a thread's first question card. The first click asks, the second deletes. */
 function DeleteThreadButton(props: { onDelete: () => void; followUps?: number; compact?: boolean }) {
   const [armed, setArmed] = useState(false);
 
@@ -1019,7 +1019,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
               <div className="mb-1">
                 <div className="flex items-center gap-1">
                   <CardCopyButton card={tn} compact={compact} />
-                  <QuestionAuthor followUp={Boolean(branchOrigin)} />
+                  <QuestionLabel followUp={Boolean(branchOrigin)} />
                   {data.onDeleteThread && (
                     <DeleteThreadButton onDelete={data.onDeleteThread} followUps={data.deleteFollowUps} compact={compact} />
                   )}
