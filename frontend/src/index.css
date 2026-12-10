@@ -310,6 +310,13 @@ body {
   transition: none;
 }
 
+/* Dragging a card moves its whole thread and the thread's follow-ups. Only the
+   grabbed card gets .dragging, but React Flow draws every connector at the new
+   positions at once, so a card still easing in would trail its connectors. */
+.canvas-moving-thread .react-flow__node-card {
+  transition: none;
+}
+
 /* Toasts (sonner) follow the app theme instead of sonner's own light palette. */
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-description] {
   color: var(--muted);
