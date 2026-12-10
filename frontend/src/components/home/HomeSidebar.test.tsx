@@ -5,7 +5,7 @@ import { initialState, type ConversationStatus } from "../../state/types";
 import { HomeSidebar } from "./HomeSidebar";
 import { CanvasRail } from "../canvas/CanvasRail";
 import type { DataEngine, DataSource } from "../../api/bff";
-import { dataSectionCollapsed, resetSidebarLayoutForTests } from "../../lib/sidebarLayout";
+import { dataSectionCollapsed, resetSidebarLayoutForTests, setDataSplit, setHeldDataSplit } from "../../lib/sidebarLayout";
 
 const query = "Compare average credit utilization across customer segments.";
 
@@ -195,6 +195,28 @@ describe("Split sidebar", () => {
     expect(data).not.toContain("flex-none");
   });
 
+  it("fits the data section to its rows by default", () => {
+    // Auto + one folded group should not leave blank space under it.
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    const data = html.match(/<section aria-label="Data source"[^>]*>/)?.[0] ?? "";
+    expect(data).toContain('style="max-height:45%"');
+  });
+
+  it("caps the data section at the dragged split, still fitting its rows", () => {
+    setDataSplit(0.6);
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    const data = html.match(/<section aria-label="Data source"[^>]*>/)?.[0] ?? "";
+    expect(data).toContain('style="max-height:60%"');
+  });
+
+  it("keeps the height the divider was dragged to, even over a short list", () => {
+    setDataSplit(0.6);
+    setHeldDataSplit(0.6);
+    const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={sources} />);
+    const data = html.match(/<section aria-label="Data source"[^>]*>/)?.[0] ?? "";
+    expect(data).toContain('style="height:60%"');
+  });
+
   it("gives the no-data guide its full height, with no divider", () => {
     const html = renderToStaticMarkup(<HomeSidebar {...callbacks} conversations={chats} dataSources={[]} />);
     const data = html.match(/<section aria-label="Data source"[^>]*>/)?.[0] ?? "";
@@ -251,7 +273,8 @@ describe("Split sidebar", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("test mysql");
     expect(html).not.toContain("PG superhero");
-    expect(html).not.toContain('aria-label="Resize data source section"');
+    // Still draggable: pulling the divider up opens the section.
+    expect(html).toContain('aria-label="Resize data source section"');
   });
 
   it("shows Auto as the pick when collapsed without a selection", () => {
