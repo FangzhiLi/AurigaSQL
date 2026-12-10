@@ -130,11 +130,14 @@ class TurnStop:
 class RegistryLiteLLMConnector(LLMConnector):
     """LiteLLM connector backed by the BFF's frontend model registry."""
 
-    def __init__(self, model_id: Optional[str], *, temporary: bool = False, stop: Optional[TurnStop] = None) -> None:
+    def __init__(
+        self, model_id: Optional[str], *, temporary: bool = False, stop: Optional[TurnStop] = None,
+        user: Optional[User] = None,
+    ) -> None:
         import litellm
 
         self._litellm = litellm
-        self.spec = get_spec(model_id)
+        self.spec = get_spec(model_id, user) if user else get_spec(model_id)
         self.provider_name = self.spec.provider
         self.model_name = self.spec.litellm_model
         self.temporary = temporary
@@ -164,7 +167,10 @@ class RegistryLiteLLMConnector(LLMConnector):
                     return LLMResponse(STOPPED_TEXT, "stop", {"role": "assistant", "content": STOPPED_TEXT})
         except Exception as exc:
             raise UserFacingLLMError(
-                friendly_llm_error(exc, provider=self.spec.provider, model=self.spec.litellm_model, api_base=self.spec.api_base)
+                friendly_llm_error(
+                    exc, provider=self.spec.provider, model=self.spec.litellm_model, api_base=self.spec.api_base,
+                    shared=self.spec.shared,
+                )
             ) from exc
         warn_if_near_context_limit(self.spec.litellm_model, self.spec.api_base, response)
         message = response.choices[0].message
@@ -522,7 +528,7 @@ class DbAgentRuntime:
         on_trajectory_item: Callable[[dict[str, Any]], None] | None = None,
         on_progress: Callable[[str, str | None], None] | None = None,
     ):
-        connector = RegistryLiteLLMConnector(state.model, temporary=state.temporary, stop=state.stop)
+        connector = RegistryLiteLLMConnector(state.model, temporary=state.temporary, stop=state.stop, user=state.user)
         agent = SQLAgent(
             connector,
             AgentConfig(max_steps=30),

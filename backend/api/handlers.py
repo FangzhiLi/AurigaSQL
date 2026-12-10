@@ -46,6 +46,8 @@ from shared.llm import call_llm
 from shared.llm_compat import UserFacingLLMError, completion_text, friendly_llm_error, llm_call_kwargs
 from shared.llm_profile_store import (
     MASK_SENTINELS,
+    PERSONAL_PREFIX,
+    StoredProfile,
     create_profile,
     default_model_id_from_store,
     delete_profile,
@@ -56,7 +58,7 @@ from shared.llm_profile_store import (
     update_profile,
 )
 from shared.ollama import is_local_ollama_model, is_ollama_cloud, probe_ollama
-from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
+from shared.model_registry import NO_KEY, all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
 from data.connections.user import (
     IMPORTED_DATABASES_DIR,
     connection_public_dict,
@@ -673,8 +675,9 @@ def _call_llm_for_selected_model(
             kwargs["caching"] = False
         return kwargs
 
-    if model or all_specs():
-        spec = get_spec(model)
+    user = current_user()
+    if model or all_specs(user):
+        spec = get_spec(model, user) if user else get_spec(model)
         kwargs = dict(
             model=spec.litellm_model,
             messages=messages,
@@ -689,7 +692,9 @@ def _call_llm_for_selected_model(
             resp = litellm.completion(**_private(kwargs))
         except Exception as exc:
             raise UserFacingLLMError(
-                friendly_llm_error(exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base)
+                friendly_llm_error(
+                    exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base, shared=spec.shared
+                )
             ) from exc
         return completion_text(resp, strip_orphan_think=is_local_ollama_model(spec.litellm_model, spec.api_base))
 
@@ -864,23 +869,58 @@ def _read_demo_questions() -> list[dict[str, Any]]:
 
 
 def _serialize_llm_configs() -> dict:
+    user = current_user()
+    admin = auth.is_admin()
     profiles = []
-    for spec in all_specs():
+    for spec in all_specs(user):
+        private = spec.shared and not admin  # the admin's address and key are not for everyone
         profiles.append(
             {
                 "id": spec.id,
                 "label": spec.label,
                 "provider": spec.provider,
                 "model": spec.litellm_model,
-                "api_base": spec.api_base,
+                "api_base": "" if private else spec.api_base,
                 "enabled": spec.enabled,
                 "available": spec.available,
                 "source": spec.source,
-                "read_only": spec.read_only,
-                "api_key_masked": "set" if spec.api_key else "",
+                "read_only": spec.read_only or private,
+                "shared": spec.shared,
+                "api_key_masked": "set" if spec.api_key and not private else "",
             }
         )
-    return {"default_model_id": default_model_id(), "profiles": profiles}
+    return {
+        "default_model_id": default_model_id(user),
+        "shared_default_id": default_model_id_from_store() if user else "",
+        "profiles": profiles,
+    }
+
+
+# LiteLLM routes a person may use for their own model on a shared server. Each sends only the key
+# it is given. Others (bedrock, vertex_ai, azure, ...) can sign in with the server's own cloud account.
+_PERSONAL_ROUTES = {
+    "openai", "anthropic", "gemini", "groq", "mistral", "deepseek", "openrouter", "together_ai",
+    "fireworks_ai", "xai", "minimax", "moonshot", "zai", "ollama_chat",
+}
+
+
+def _check_personal_model(model: str) -> None:
+    route = model.strip().split("/", 1)[0].lower() if "/" in model else ""
+    if route not in _PERSONAL_ROUTES and not model.strip().startswith("claude-"):
+        raise HTTPException(
+            400, "Start the model with its provider, for example openai/your-model. This one can't be used on a shared server."
+        )
+
+
+def _profile_to_change(profile_id: str) -> tuple[Optional[StoredProfile], Optional[User]]:
+    """A saved model this person may change or test, and whose it is (None: the app's own or shared file)."""
+    user = current_user()
+    if user is None:
+        return get_user_profile(profile_id), None
+    if profile_id.startswith(PERSONAL_PREFIX):
+        return get_user_profile(profile_id, user), user
+    auth.require_admin()
+    return get_user_profile(profile_id), None
 
 
 def _validate_profile_payload(
@@ -955,8 +995,8 @@ def _test_profile_connection(
         kwargs["api_base"] = ollama_mod.ollama_transport_base(api_base) if is_ollama_chat else api_base
     if api_key:
         kwargs["api_key"] = api_key
-    elif api_base and model.startswith("openai/"):
-        kwargs["api_key"] = "not-needed"
+    elif multi_user_enabled() or (api_base and model.startswith("openai/")):
+        kwargs["api_key"] = NO_KEY  # see NO_KEY: LiteLLM would otherwise send the server's own key
     if local_ollama:
         # One 120 s budget covers preload and the call, so the timeout fires before the browser gives up.
         started = time.monotonic()
@@ -1016,7 +1056,7 @@ async def health():
 
 async def models():
     """Selectable LLM models for the UI picker (id, label, provider, availability)."""
-    return catalog_payload()
+    return catalog_payload(current_user())
 
 
 async def llm_configs():
@@ -1029,6 +1069,12 @@ async def create_llm_config(req: LlmConfigCreateRequest):
     if not label:
         raise HTTPException(400, "label is required")
     _validate_profile_payload(req.provider, req.model, req.api_key, req.api_base)
+    owner = current_user()
+    if owner is not None and req.shared:
+        auth.require_admin()
+        owner = None
+    if owner is not None:
+        _check_personal_model(req.model)
     profile = create_profile(
         label=label,
         provider=req.provider,
@@ -1036,14 +1082,15 @@ async def create_llm_config(req: LlmConfigCreateRequest):
         api_key=req.api_key,
         api_base=req.api_base,
         enabled=req.enabled,
+        owner=owner,
     )
     if req.set_default:
-        set_default_profile(profile.id)
+        set_default_profile(profile.id, owner)
     return {**_serialize_llm_configs(), "created_id": profile.id}
 
 
 async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
-    existing = get_user_profile(profile_id)
+    existing, owner = _profile_to_change(profile_id)
     if not existing:
         raise HTTPException(404, "Profile not found or is read-only")
 
@@ -1058,6 +1105,8 @@ async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
     else:
         api_key = req.api_key
     _validate_profile_payload(existing.provider, model, api_key, api_base)
+    if owner is not None:
+        _check_personal_model(model)
     try:
         update_profile(
             profile_id,
@@ -1066,19 +1115,21 @@ async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
             api_key=store_key,
             api_base=req.api_base,
             enabled=req.enabled,
+            owner=owner,
         )
     except KeyError:
         raise HTTPException(404, "Profile not found") from None
     if req.set_default:
-        set_default_profile(profile_id)
+        set_default_profile(profile_id, owner)
     return _serialize_llm_configs()
 
 
 async def delete_llm_config(profile_id: str):
-    if not get_user_profile(profile_id):
+    existing, owner = _profile_to_change(profile_id)
+    if not existing:
         raise HTTPException(404, "Profile not found or is read-only")
     try:
-        delete_profile(profile_id)
+        delete_profile(profile_id, owner)
     except KeyError:
         raise HTTPException(404, "Profile not found") from None
     return _serialize_llm_configs()
@@ -1087,12 +1138,14 @@ async def delete_llm_config(profile_id: str):
 async def set_llm_default(req: SetDefaultRequest):
     # Allow env fallback ids to remain readable via /models, but only stored user
     # profiles can become the JSON-backed shared default.
-    if not get_user_profile(req.model_id):
-        raise HTTPException(404, "Default profile must be a user-configured model")
+    owner = current_user()
+    if owner is not None and req.shared:
+        auth.require_admin()
+        owner = None
     try:
-        set_default_profile(req.model_id)
+        set_default_profile(req.model_id, owner)
     except KeyError:
-        raise HTTPException(404, "Profile not found") from None
+        raise HTTPException(404, "Default profile must be a user-configured model") from None
     return _serialize_llm_configs()
 
 
@@ -1100,13 +1153,13 @@ async def ollama_models(req: OllamaModelsRequest) -> dict:
     if req.api_key and req.api_key not in MASK_SENTINELS:
         api_key = req.api_key
     else:
-        profile = get_user_profile(req.profile_id) if req.profile_id else None
+        profile = _profile_to_change(req.profile_id)[0] if req.profile_id else None
         api_key = reusable_saved_key(profile, "ollama", req.api_base)
     return await asyncio.to_thread(probe_ollama, req.api_base, api_key)
 
 
 async def test_llm_config(profile_id: str):
-    user_profile = get_user_profile(profile_id)
+    user_profile, _ = _profile_to_change(profile_id)
     if user_profile:
         ok, message, detail, timed_out = await asyncio.to_thread(
             _test_profile_connection,
@@ -1117,7 +1170,7 @@ async def test_llm_config(profile_id: str):
         )
         return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
-    spec = next((item for item in all_specs() if item.id == profile_id), None)
+    spec = next((item for item in all_specs(current_user()) if item.id == profile_id), None)
     if not spec:
         raise HTTPException(404, "Profile not found")
     ok, message, detail, timed_out = await asyncio.to_thread(
@@ -1131,7 +1184,10 @@ async def test_llm_config(profile_id: str):
 
 
 async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
-    profile = get_user_profile(req.profile_id) if req.profile_id else None
+    profile, owner = _profile_to_change(req.profile_id) if req.profile_id else (None, current_user())
+    if owner is not None and req.shared:
+        auth.require_admin()
+        owner = None
     model = req.model if req.model is not None else (profile.model if profile else "")
     api_base = req.api_base if req.api_base is not None else (profile.api_base if profile else "")
     if req.api_key not in (None, "", *MASK_SENTINELS):
@@ -1139,6 +1195,8 @@ async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     else:
         api_key = reusable_saved_key(profile, req.provider, api_base, model=model)
     _validate_profile_payload(req.provider, model, api_key, api_base)
+    if owner is not None:
+        _check_personal_model(model)
     ok, message, detail, timed_out = await asyncio.to_thread(
         _test_profile_connection,
         req.provider,
@@ -1154,6 +1212,7 @@ async def local_model_status():
 
 
 async def setup_local_model():
+    auth.require_admin()
     status = _local_model_status()
     if not status["downloaded"]:
         _start_local_model_download()
@@ -1211,8 +1270,9 @@ def _resolve_timeout_seconds(model_id: Optional[str]) -> float:
     """A local Ollama model may need to reload into memory, which takes far longer than a hosted call."""
     from shared import ollama as ollama_mod
 
+    user = current_user()
     try:
-        spec = get_spec(model_id)
+        spec = get_spec(model_id, user) if user else get_spec(model_id)
     except ValueError:
         return 20.0
     if ollama_mod.is_local_ollama_model(spec.litellm_model, spec.api_base):
@@ -1566,7 +1626,8 @@ async def freechat_start(req: FreechatStartRequest):
     if not source.ready:
         raise HTTPException(409, source.reason or f"Data source is not ready: {source.id}")
     if task_id in _STARTING_FREECHAT_IDS or AGENT_RUNTIME.has_session(task_id):
-        if _STARTING_FREECHAT_IDS.get(task_id, user) == user and _can_use_task(task_id) or user is None:
+        starting = task_id in _STARTING_FREECHAT_IDS
+        if user is None or (_STARTING_FREECHAT_IDS[task_id] == user if starting else _can_use_task(task_id)):
             raise HTTPException(409, "A chat with this ID already exists.")
         task_id = str(uuid.uuid4())  # another user's id: don't reveal that it is in use
     _STARTING_FREECHAT_IDS[task_id] = user
@@ -1783,7 +1844,7 @@ async def analyze(req: AnalyzeRequest):
         )
     except Exception as exc:
         if req.model:
-            fallback_model = default_model_id()
+            fallback_model = default_model_id(current_user())
             if fallback_model and fallback_model != req.model:
                 logger.warning(
                     "result analysis failed with selected model %s, retrying default %s: %s",

@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from typing import List, Literal, Optional
 
 from shared.ollama import is_ollama_cloud, ollama_transport_base
-from shared.llm_profile_store import default_model_id_from_store, list_user_profiles
+from shared.llm_profile_store import StoredProfile, default_model_id_from_store, list_user_profiles
+from shared.users import User, require_user
 
 ProviderName = Literal["openai", "gemini", "zai", "anthropic", "minimax", "xai", "kimi", "ollama", "other"]
 
@@ -80,14 +81,18 @@ class ModelSpec:
     source: str = "user"
     available: bool = True
     read_only: bool = False
+    # On a shared server: whether this is the person's own model, or the admin's, whose address and
+    # errors stay with the admin.
+    personal: bool = False
+    shared: bool = False
 
 
 def display_label_for_model(model_name: str, fallback: str) -> str:
     return MODEL_DISPLAY_NAMES.get(model_name, fallback)
 
-def _build_user_specs() -> List[ModelSpec]:
+def _build_specs(profiles: List[StoredProfile], *, personal: bool = False, shared: bool = False) -> List[ModelSpec]:
     specs: List[ModelSpec] = []
-    for profile in list_user_profiles():
+    for profile in profiles:
         api_key = profile.api_key.strip()
         api_base = profile.api_base.strip()
         if profile.provider == "ollama":
@@ -107,42 +112,51 @@ def _build_user_specs() -> List[ModelSpec]:
                 enabled=profile.enabled,
                 source=profile.source,
                 available=available,
+                personal=personal,
+                shared=shared,
             )
         )
     return specs
-def all_specs() -> List[ModelSpec]:
-    return _build_user_specs()
 
 
-def _active_specs() -> List[ModelSpec]:
-    return [spec for spec in all_specs() if spec.enabled and spec.available]
+def all_specs(user: Optional[User] = None) -> List[ModelSpec]:
+    """The models this person can use: on a shared server, the admin's and then their own."""
+    user = require_user(user)
+    if user is None:
+        return _build_specs(list_user_profiles())
+    return _build_specs(list_user_profiles(), shared=True) + _build_specs(list_user_profiles(user), personal=True)
 
 
-def default_model_id() -> str:
-    stored = default_model_id_from_store()
-    specs = all_specs()
+def default_model_id(user: Optional[User] = None) -> str:
+    user = require_user(user)
+    specs = all_specs(user)
     by_id = {spec.id: spec for spec in specs}
-    if stored:
+    for stored in ([default_model_id_from_store(user)] if user else []) + [default_model_id_from_store()]:
         spec = by_id.get(stored)
         if spec and spec.enabled and spec.available:
             return spec.id
-    active = _active_specs()
+    active = [spec for spec in specs if spec.enabled and spec.available]
     if active:
         return active[0].id
     return specs[0].id if specs else ""
 
 
-def get_spec(model_id: Optional[str]) -> ModelSpec:
-    specs = all_specs()
+def get_spec(model_id: Optional[str], user: Optional[User] = None) -> ModelSpec:
+    specs = all_specs(user)
     by_id = {spec.id: spec for spec in specs}
     if model_id and model_id in by_id:
         return by_id[model_id]
-    default_id = default_model_id()
+    default_id = default_model_id(user)
     if default_id and default_id in by_id:
         return by_id[default_id]
     if specs:
         return specs[0]
     raise ValueError("No configured models. Open LLM Configure and add a model first.")
+
+
+# Sent when a model has no key. For a person's own model on a shared server it must always be sent:
+# without a key LiteLLM takes one from the server's environment and sends it to their address.
+NO_KEY = "not-needed"
 
 
 def resolve_credentials(spec: ModelSpec) -> dict:
@@ -153,12 +167,14 @@ def resolve_credentials(spec: ModelSpec) -> dict:
         out["api_base"] = ollama_transport_base(spec.api_base) if is_ollama_chat else spec.api_base
     if spec.api_key:
         out["api_key"] = spec.api_key
+    elif spec.personal:
+        out["api_key"] = NO_KEY
     elif spec.provider == "other" and spec.api_base and spec.litellm_model.startswith("openai/"):
-        out["api_key"] = "not-needed"
+        out["api_key"] = NO_KEY
     return out
 
 
-def catalog_payload() -> dict:
+def catalog_payload(user: Optional[User] = None) -> dict:
     return {
         "models": [
             {
@@ -168,7 +184,7 @@ def catalog_payload() -> dict:
                 "provider": spec.provider,
                 "available": bool(spec.enabled and spec.available),
             }
-            for spec in all_specs()
+            for spec in all_specs(user)
         ],
-        "default": default_model_id(),
+        "default": default_model_id(user),
     }

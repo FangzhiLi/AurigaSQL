@@ -13,12 +13,15 @@ from typing import Iterator, List, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError
 
 from shared.config import CONFIG_DIR
+from shared.users import User
 from shared.ollama import is_ollama_cloud, normalize_ollama_base
 
 logger = logging.getLogger(__name__)
 
 PROFILE_PATH = CONFIG_DIR / "llm_profiles.json"
 LOCK_PATH = CONFIG_DIR / "llm_profiles.lock"
+# Ids of models a person added for themselves on a shared server, so they never match a shared one.
+PERSONAL_PREFIX = "my-"
 MASK_SENTINELS = {"****", "set", "__MASKED__", "Key already saved"}
 
 
@@ -112,8 +115,15 @@ class ProfileView(BaseModel):
     updated_at: str = ""
 
 
-def ensure_config_dir() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+def _config_dir(owner: Optional[User]) -> Path:
+    """`owner` is whose models these are: None for the app's own file (the shared one on a server)."""
+    path = CONFIG_DIR if owner is None else owner.root / "config"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _profile_path(owner: Optional[User]) -> Path:
+    return PROFILE_PATH if owner is None else _config_dir(owner) / PROFILE_PATH.name
 
 
 def mask_api_key(key: str) -> str:
@@ -130,9 +140,8 @@ def _normalize_id(label: str, provider: str) -> str:
 
 
 @contextmanager
-def _locked_file() -> Iterator[None]:
-    ensure_config_dir()
-    with open(LOCK_PATH, "a+", encoding="utf-8") as lock_file:
+def _locked_file(owner: Optional[User]) -> Iterator[None]:
+    with open(_config_dir(owner) / LOCK_PATH.name, "a+", encoding="utf-8") as lock_file:
         try:
             import fcntl
 
@@ -148,7 +157,6 @@ def _locked_file() -> Iterator[None]:
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    ensure_config_dir()
     fd, tmp_path = tempfile.mkstemp(prefix=f"{path.name}.", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp:
@@ -164,12 +172,13 @@ def _atomic_write_text(path: Path, text: str) -> None:
             pass
 
 
-def load_profile_file() -> ProfileFile:
-    ensure_config_dir()
-    if not PROFILE_PATH.exists():
+def load_profile_file(owner: Optional[User] = None) -> ProfileFile:
+    _config_dir(owner)
+    path = _profile_path(owner)
+    if not path.exists():
         return ProfileFile()
     try:
-        raw = PROFILE_PATH.read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8")
         payload = json.loads(raw)
         return ProfileFile.model_validate(payload)
     except (OSError, json.JSONDecodeError, ValidationError) as exc:
@@ -177,13 +186,13 @@ def load_profile_file() -> ProfileFile:
         return ProfileFile()
 
 
-def save_profile_file(data: ProfileFile) -> None:
-    with _locked_file():
-        _atomic_write_text(PROFILE_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+def save_profile_file(data: ProfileFile, owner: Optional[User] = None) -> None:
+    with _locked_file(owner):
+        _atomic_write_text(_profile_path(owner), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
 
 
-def list_user_profiles() -> List[StoredProfile]:
-    return load_profile_file().profiles
+def list_user_profiles(owner: Optional[User] = None) -> List[StoredProfile]:
+    return load_profile_file(owner).profiles
 
 
 def _default_available(profile: StoredProfile) -> bool:
@@ -213,8 +222,8 @@ def list_user_profile_views(availability_by_id: Optional[dict[str, bool]] = None
     ]
 
 
-def get_user_profile(profile_id: str) -> Optional[StoredProfile]:
-    for profile in load_profile_file().profiles:
+def get_user_profile(profile_id: str, owner: Optional[User] = None) -> Optional[StoredProfile]:
+    for profile in load_profile_file(owner).profiles:
         if profile.id == profile_id:
             return profile
     return None
@@ -228,14 +237,16 @@ def create_profile(
     api_key: str,
     api_base: str,
     enabled: bool,
+    owner: Optional[User] = None,
 ) -> StoredProfile:
-    with _locked_file():
-        data = load_profile_file()
+    base_id = _normalize_id(label, provider) if owner is None else PERSONAL_PREFIX + _normalize_id(label, provider)
+    with _locked_file(owner):
+        data = load_profile_file(owner)
         existing_ids = {profile.id for profile in data.profiles}
-        profile_id = _normalize_id(label, provider)
+        profile_id = base_id
         suffix = 2
         while profile_id in existing_ids:
-            profile_id = f"{_normalize_id(label, provider)}-{suffix}"
+            profile_id = f"{base_id}-{suffix}"
             suffix += 1
         now = utc_now_iso()
         profile = StoredProfile(
@@ -251,9 +262,9 @@ def create_profile(
             updated_at=now,
         )
         data.profiles.append(profile)
-        if not data.default_model_id:
+        if not data.default_model_id and owner is None:  # a person without a choice uses the shared default
             data.default_model_id = profile.id
-        _atomic_write_text(PROFILE_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+        _atomic_write_text(_profile_path(owner), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
         return profile
 
 
@@ -265,9 +276,10 @@ def update_profile(
     api_key: Optional[str] = None,
     api_base: Optional[str] = None,
     enabled: Optional[bool] = None,
+    owner: Optional[User] = None,
 ) -> StoredProfile:
-    with _locked_file():
-        data = load_profile_file()
+    with _locked_file(owner):
+        data = load_profile_file(owner)
         for idx, current in enumerate(data.profiles):
             if current.id != profile_id:
                 continue
@@ -284,32 +296,34 @@ def update_profile(
                 updated.enabled = enabled
             updated.updated_at = utc_now_iso()
             data.profiles[idx] = updated
-            _atomic_write_text(PROFILE_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+            _atomic_write_text(_profile_path(owner), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
             return updated
     raise KeyError(profile_id)
 
 
-def set_default_profile(profile_id: str) -> None:
-    with _locked_file():
-        data = load_profile_file()
-        if profile_id and any(profile.id == profile_id for profile in data.profiles):
+def set_default_profile(profile_id: str, owner: Optional[User] = None) -> None:
+    """Set the default; a person can choose one of their own models or a shared one."""
+    with _locked_file(owner):
+        data = load_profile_file(owner)
+        choices = data.profiles if owner is None else data.profiles + load_profile_file().profiles
+        if profile_id and any(profile.id == profile_id for profile in choices):
             data.default_model_id = profile_id
-            _atomic_write_text(PROFILE_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+            _atomic_write_text(_profile_path(owner), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
             return
     raise KeyError(profile_id)
 
 
-def delete_profile(profile_id: str) -> None:
-    with _locked_file():
-        data = load_profile_file()
+def delete_profile(profile_id: str, owner: Optional[User] = None) -> None:
+    with _locked_file(owner):
+        data = load_profile_file(owner)
         profiles = [profile for profile in data.profiles if profile.id != profile_id]
         if len(profiles) == len(data.profiles):
             raise KeyError(profile_id)
         data.profiles = profiles
         if data.default_model_id == profile_id:
-            data.default_model_id = profiles[0].id if profiles else ""
-        _atomic_write_text(PROFILE_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+            data.default_model_id = profiles[0].id if profiles and owner is None else ""
+        _atomic_write_text(_profile_path(owner), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
 
 
-def default_model_id_from_store() -> str:
-    return load_profile_file().default_model_id
+def default_model_id_from_store(owner: Optional[User] = None) -> str:
+    return load_profile_file(owner).default_model_id
