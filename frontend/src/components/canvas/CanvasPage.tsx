@@ -38,10 +38,11 @@ import type { Conversation } from "../../state/types";
 import { shouldTriggerRevertShortcut } from "./revertShortcut";
 import { declinedTurn, isTurnReverted, quietTurn, revertStateForTurn, roundChange } from "../../lib/writeState";
 import { changedWrites, restoredWrites, withWriteAnswers } from "../../lib/writeAnswers";
-import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, LINK_BOX_CLASS, toolHandleId, toolIdFromHandle, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
+import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_SOURCE_HANDLE, FOLLOW_UP_TARGET_HANDLE, ThreadNodeCard, toolHandleId, type CardContent, type CardData, type CardNode } from "./ThreadNodeCard";
 import { DRAFT_CARD_TOP, FloatingDraftNode, type FloatingDraftNodeT } from "./FloatingDraftNode";
 import { FollowUpEdge } from "./FollowUpEdge";
 import type { BranchTarget } from "./CanvasComposer";
+import { LINK_BOX_CLASS, toolIdFromHandle } from "./ThreadNodeCard";
 import type { CanvasToneId } from "../../lib/canvasTones";
 import { conversationWorkId } from "../../lib/conversationHistory";
 import {
