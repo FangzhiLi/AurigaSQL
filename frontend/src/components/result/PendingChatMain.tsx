@@ -3,7 +3,7 @@ import type { QueryMode } from "../../state/types";
 import { cn } from "../../lib/cn";
 import { ChatHeader } from "../ChatHeader";
 import { TemporaryChatControl } from "../TemporaryChatControl";
-import { QuestionBubble, ReplyAvatar, RunningState, useTranscriptWidth } from "./AgentResultPage";
+import { QuestionBubble, RunningState, useTranscriptWidth } from "./AgentResultPage";
 
 // Reserve the same space as the open Steps rail in the chat.
 const STEPS_RAIL_SPACE = "hidden w-[356px] shrink-0 xl:block";

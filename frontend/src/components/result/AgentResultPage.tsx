@@ -27,7 +27,6 @@ import type { Conversation } from "../../state/types";
 import { extractAgentResult } from "../../lib/extractAgentResult";
 import { buildRounds, type RoundClarification } from "../../lib/buildRounds";
 import { splitQuestions } from "../../lib/splitQuestions";
-import { AurigaMascotIcon } from "../home/AurigaMascotIcon";
 import { DialectIcon } from "../home/DialectIcon";
 import { HomeSidebar } from "../home/HomeSidebar";
 import { DataSourcePill } from "../home/DataSourcePill";
@@ -227,22 +226,12 @@ export function QuestionBubble({ text, database }: { text: string; database?: st
   );
 }
 
-/** The width of the transcript. With avatars, it leaves room on both sides for them to hang in. */
+/** The width of the transcript. With someone signed in it leaves room at the right for their avatar,
+ *  and as much at the left where there is room to spare, so that the text stays centered. */
 export function useTranscriptWidth(): string {
-  return useAccount() ? "max-w-3xl md:max-w-[calc(48rem+5.5rem)] md:px-11" : "max-w-3xl";
-}
-
-/** AurigaSQL's picture beside its reply. Takes no height, so the reply stays where it was; goes
- *  right after the question, in a column with gap-3. */
-export function ReplyAvatar() {
-  if (!useAccount()) return null;
-  return (
-    <div aria-hidden="true" className="relative -mb-3 hidden md:block">
-      <span className="absolute right-full top-1.5 mr-[var(--avatar-gap,12px)] flex h-8 w-8 items-center justify-center rounded-full border border-line bg-card">
-        <AurigaMascotIcon className="h-[22px] w-[22px]" />
-      </span>
-    </div>
-  );
+  return useAccount()
+    ? "max-w-3xl md:max-w-[calc(48rem+5.5rem)] md:pl-[clamp(0px,100%-50.75rem,2.75rem)] md:pr-11"
+    : "max-w-3xl";
 }
 
 export function RunningState({ currentStep, title = "Working on your answer" }: { currentStep: string | null; title?: string }) {
@@ -712,7 +701,6 @@ export function AgentResultPage(props: {
                         text={round.question}
                         database={i === 0 ? conv.database : undefined}
                       />
-                      <ReplyAvatar />
 
                       {isLast && isWaiting && clarItems.length > 0 && (
                         <ClarificationThread
@@ -861,7 +849,6 @@ export function AgentResultPage(props: {
                 {showOptimistic && pendingFollowUp && (
                   <section className="flex flex-col gap-3 border-t border-line/70 pt-5">
                     <QuestionBubble text={pendingFollowUp} />
-                    <ReplyAvatar />
                     <RunningState currentStep={result.currentStep} />
                   </section>
                 )}

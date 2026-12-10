@@ -31,7 +31,7 @@ export function RoundTag({ change, className }: { change: RoundChange | null | u
   );
 }
 
-// The frame's padding and border push the round in; avatars beside it keep their distance from the frame.
+// The frame's padding and border push the round in; the avatar beside it keeps its distance from the frame.
 const FRAME_AVATAR_GAP = "[--avatar-gap:25px]";
 
 /** A chat round that changed data sits in a tinted frame; once reverted the frame turns grey and
