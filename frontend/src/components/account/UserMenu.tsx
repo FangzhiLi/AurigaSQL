@@ -1,17 +1,19 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ArrowLeftRight, ChevronsUpDown, LogOut, Pencil } from "lucide-react";
+import { ArrowLeftRight, ChevronsUpDown, LogOut, Pencil, Settings2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { useAccount } from "../../state/accountContext";
+import { useOpenSettings } from "../../state/settingsContext";
 import { UserAvatar } from "./UserAvatar";
 
 const ITEM = "flex h-9 w-full items-center gap-2.5 rounded-[9px] px-2.5 text-left text-[14px] text-ink transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50";
 
 type View = "menu" | "name" | "unsaved";
 
-/** The signed-in person, opening a menu to edit the name, switch user or sign out. "row" shows the
- *  name and opens upward (sidebar); "avatar" is the avatar alone and opens to the right. */
+/** The signed-in person, opening a menu with the name, settings, switching user and signing out. "row"
+ *  shows the name and opens upward (sidebar); "avatar" is the avatar alone and opens to the right. */
 export function UserMenu({ variant, className }: { variant: "row" | "avatar"; className?: string }) {
   const account = useAccount();
+  const openSettings = useOpenSettings();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("menu");
   /** The view the menu was just reached from: focus goes to the item that led there. */
@@ -165,6 +167,21 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
                 <Pencil className="h-4 w-4 text-muted" />
                 Edit name
               </button>
+              {openSettings && (
+                <button
+                  type="button"
+                  className={ITEM}
+                  disabled={busy}
+                  onClick={() => {
+                    setOpen(false);
+                    buttonRef.current?.focus();
+                    openSettings();
+                  }}
+                >
+                  <Settings2 className="h-4 w-4 text-muted" />
+                  Settings
+                </button>
+              )}
               <button type="button" className={ITEM} disabled={busy} onClick={() => signOut(false)}>
                 <ArrowLeftRight className="h-4 w-4 text-muted" />
                 Switch user

@@ -21,11 +21,11 @@ const render = (node: ReactNode, account: Account | null) =>
 const sidebar = <HomeSidebar conversations={[]} onNewFlow={() => {}} onOpen={() => {}} />;
 
 describe("with someone signed in", () => {
-  it("puts their name where Settings was, with Settings as a button beside it", () => {
+  it("puts their name where Settings was; Settings is in the menu it opens", () => {
     const html = render(sidebar, signedIn);
     expect(html).toContain("Alex Chen");
     expect(html).toContain(">AC<");
-    expect(html).toContain('aria-label="Settings"');
+    expect(html).not.toContain('aria-label="Settings"');
     expect(html).not.toContain(">Settings<");
   });
 

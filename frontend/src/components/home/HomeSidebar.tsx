@@ -252,15 +252,18 @@ export function HomeSidebar(props: {
             <Database className="h-4 w-4" />
           </button>
         )}
-        <button
-          onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
-          title="Settings"
-          aria-label="Settings"
-          className={cn(RAIL_BUTTON, account && "mt-auto")}
-        >
-          <Settings2 className="h-4 w-4" />
-        </button>
-        {account && <UserMenu variant="avatar" className="h-9 w-9" />}
+        {account ? (
+          <UserMenu variant="avatar" className="mt-auto h-9 w-9" />
+        ) : (
+          <button
+            onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
+            title="Settings"
+            aria-label="Settings"
+            className={RAIL_BUTTON}
+          >
+            <Settings2 className="h-4 w-4" />
+          </button>
+        )}
       </aside>
     );
   }
@@ -457,17 +460,8 @@ export function HomeSidebar(props: {
       </div>
 
       {account ? (
-        <div className="relative mt-3 flex items-center gap-1 border-t border-line px-1 pt-2">
-          <UserMenu variant="row" className="flex-1" />
-          <button
-            type="button"
-            onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
-            title="Settings"
-            aria-label="Settings"
-            className={cn(RAIL_BUTTON, "shrink-0")}
-          >
-            <Settings2 className="h-4 w-4" />
-          </button>
+        <div className="mt-3 border-t border-line px-1 pt-2">
+          <UserMenu variant="row" />
         </div>
       ) : (
         <div className="mt-3 border-t border-line px-2 pt-2">
