@@ -2,9 +2,8 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { account } from "../../api/account";
 
 const PRIMARY = "flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-4 py-2 text-[15px] font-semibold text-accent-ink transition hover:opacity-90 disabled:opacity-50";
-const SECONDARY = "flex min-h-11 w-full items-center justify-center rounded-xl border border-line bg-card px-4 py-2 text-[15px] font-medium text-ink transition hover:bg-hover disabled:opacity-50";
 
-/** Reads the new question out, and keeps a second press of Enter from answering it. */
+/** Reads the greeting out, and keeps a second press of Enter from continuing as that person. */
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
 }
@@ -93,20 +92,20 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
       ) : (
         <div className="flex flex-col gap-5">
           <div className="flex flex-col gap-1.5">
-            <h1 ref={focusHeading} tabIndex={-1} className="text-[24px] font-semibold tracking-tight outline-none">Is this you?</h1>
-            <p className="text-[14px] leading-normal text-muted [overflow-wrap:anywhere]">
-              There&apos;s already an account named <span className="font-medium text-ink">{knownName}</span>.
+            <h1 ref={focusHeading} tabIndex={-1} className="text-[24px] font-semibold leading-tight tracking-tight outline-none [overflow-wrap:anywhere]">
+              Welcome back, {knownName}
+            </h1>
+            <p className="text-[14px] leading-normal text-muted">
+              Not you?{" "}
+              <button type="button" disabled={busy} onClick={() => { setKnownName(null); setError(""); }} className="font-medium text-accent underline-offset-2 hover:underline focus-visible:underline disabled:opacity-50">
+                Use another name
+              </button>.
             </p>
           </div>
           {error && <p role="alert" className="text-[13px] leading-snug text-danger">{error}</p>}
-          <div className="flex flex-col gap-2.5">
-            <button type="button" disabled={busy} onClick={() => void signIn(knownName, true)} className={PRIMARY}>
-              <span className="min-w-0 truncate">Continue as {knownName}</span>
-            </button>
-            <button type="button" disabled={busy} onClick={() => { setKnownName(null); setError(""); }} className={SECONDARY}>
-              Use another name
-            </button>
-          </div>
+          <button type="button" disabled={busy} onClick={() => void signIn(knownName, true)} className={PRIMARY}>
+            <span className="min-w-0 truncate">Continue as {knownName}</span>
+          </button>
         </div>
       )}
     </LoginShell>
