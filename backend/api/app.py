@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api import handlers
 from api.auth import LoginMiddleware
-from api.frontend import frontend_files, mount_frontend
+from api.frontend import has_frontend, is_frontend_file, mount_frontend
 from api.redact import PublicJSONResponse
 from api.routers import accounts, data_sources, insights, models, sessions, system, workspace
 from shared.users import multi_user_enabled
@@ -29,8 +29,8 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="AurigaSQL BFF", version="0.1.0", lifespan=lifespan, default_response_class=PublicJSONResponse)
     app.add_exception_handler(HTTPException, _http_error)
-    public_files = frontend_files() if multi_user_enabled() else frozenset()
-    app.add_middleware(LoginMiddleware, public_files=public_files)
+    serves_frontend = multi_user_enabled() and has_frontend()
+    app.add_middleware(LoginMiddleware, is_public_file=is_frontend_file if serves_frontend else None)
     if not multi_user_enabled():
         # In multi-user mode the page and the API share one address, so no other origin is allowed.
         app.add_middleware(
@@ -47,7 +47,7 @@ def create_app() -> FastAPI:
     app.include_router(sessions.router)
     app.include_router(insights.router)
     app.include_router(workspace.router)
-    if public_files:
+    if serves_frontend:
         mount_frontend(app)  # last: it answers every path the API does not
     return app
 

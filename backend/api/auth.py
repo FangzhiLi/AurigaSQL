@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections import defaultdict
+from collections.abc import Callable
 from contextvars import ContextVar
 from urllib.parse import urlsplit
 
@@ -94,9 +95,9 @@ async def close_sockets(token_hash: str) -> None:
 
 
 class LoginMiddleware:
-    def __init__(self, app: ASGIApp, public_files: frozenset[str] = frozenset()) -> None:
+    def __init__(self, app: ASGIApp, is_public_file: Callable[[str], bool] | None = None) -> None:
         self.app = app
-        self.public_files = public_files
+        self.is_public_file = is_public_file
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in {"http", "websocket"} or not multi_user_enabled():
@@ -124,7 +125,9 @@ class LoginMiddleware:
         if scope["type"] != "http":
             return False
         method, path = scope["method"], scope["path"]
-        return (method, path) in PUBLIC_ROUTES or (method in {"GET", "HEAD"} and path in self.public_files)
+        if (method, path) in PUBLIC_ROUTES:
+            return True
+        return method in {"GET", "HEAD"} and self.is_public_file is not None and self.is_public_file(path)
 
     @staticmethod
     async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, detail: str) -> None:

@@ -147,6 +147,9 @@ class FrontendTests(MultiUserServer, unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(client.get(path).status_code, 401)
         self.assertEqual(client.post("/").status_code, 401)
+        # A new build has new file names, and works without a restart.
+        (self.root / "dist" / "assets" / "app-2.js").write_text("run(2)")
+        self.assertEqual(client.get("/assets/app-2.js").text, "run(2)")
         alex = self.client("Alex")
         self.assertEqual(alex.get("/models").json()["models"], [])
         self.assertEqual(alex.get("/assets/..%2f..%2fsecret.txt").status_code, 404)

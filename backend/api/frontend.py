@@ -20,16 +20,28 @@ SERVER_TAG = '<meta name="aurigasql-server" content="true">'
 
 def frontend_dir() -> Path:
     configured = os.getenv("AURIGASQL_FRONTEND_DIR", "").strip()
-    return Path(configured).expanduser().resolve() if configured else config.REPO_ROOT / "frontend" / "dist"
+    return (Path(configured).expanduser() if configured else config.REPO_ROOT / "frontend" / "dist").resolve()
 
 
-def frontend_files() -> frozenset[str]:
-    """The URL paths of the built frontend; they hold no data, so they need no login."""
+def has_frontend() -> bool:
     root = frontend_dir()
-    if not (root / "index.html").is_file():
-        logger.warning("No built frontend at %s. Run `npm run build` in frontend/ and restart.", root)
-        return frozenset()
-    return frozenset({"/"} | {f"/{path.relative_to(root).as_posix()}" for path in root.rglob("*") if path.is_file()})
+    if (root / "index.html").is_file():
+        return True
+    logger.warning("No built frontend at %s. Run `npm run build` in frontend/ and restart.", root)
+    return False
+
+
+def is_frontend_file(url_path: str) -> bool:
+    """Whether this URL is part of the built frontend; it holds no data, so it needs no login.
+    Looked up each time, because a new build changes the file names."""
+    if url_path == "/":
+        return True
+    root = frontend_dir()
+    try:
+        path = (root / url_path.lstrip("/")).resolve()
+        return path.is_relative_to(root) and path.is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def mount_frontend(app: FastAPI) -> None:
