@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ArrowLeftRight, ChevronsUpDown, LogOut, Pencil, Settings2 } from "lucide-react";
+import { ChevronsUpDown, LogOut, Pencil, Settings2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { useAccount } from "../../state/accountContext";
 import { useOpenSettings } from "../../state/settingsContext";
@@ -9,7 +9,7 @@ const ITEM = "flex h-9 w-full items-center gap-2.5 rounded-[9px] px-2.5 text-lef
 
 type View = "menu" | "name" | "unsaved";
 
-/** The signed-in person, opening a menu with the name, settings, switching user and signing out. "row"
+/** The signed-in person, opening a menu with the name, settings and signing out. "row"
  *  shows the name and opens upward (sidebar); "avatar" is the avatar alone and opens to the right. */
 export function UserMenu({ variant, className }: { variant: "row" | "avatar"; className?: string }) {
   const account = useAccount();
@@ -182,10 +182,6 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
                   Settings
                 </button>
               )}
-              <button type="button" className={ITEM} disabled={busy} onClick={() => signOut(false)}>
-                <ArrowLeftRight className="h-4 w-4 text-muted" />
-                Switch user
-              </button>
               <button type="button" className={ITEM} disabled={busy} autoFocus={backFrom === "unsaved"} onClick={() => signOut(false)}>
                 <LogOut className="h-4 w-4 text-muted" />
                 Sign out
