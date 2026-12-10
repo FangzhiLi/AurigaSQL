@@ -1,6 +1,7 @@
 """Preview, apply and discard agent writes; the apply is checked against what the user approved."""
 
 import json
+import logging
 import os
 import threading
 import time
@@ -9,8 +10,13 @@ from typing import Literal
 
 from data.models import DataSource
 from data.writes.adapters import RowChange, RowTxn, WriteAdapter, decode_value
+from data.writes.errors import EngineConflict, WriteConflict  # WriteConflict is re-exported here
 from data.writes.guard import WriteRejected, WriteStatement, parse_write_statement
 from data.writes.log import WriteLog, WriteRecord
+
+logger = logging.getLogger(__name__)
+
+_CONCURRENT_CHANGE = "Another change to these rows was made at the same time"
 
 MAX_WRITE_ROWS = 1000  # default; AURIGASQL_TEST_WRITE_MAX_ROWS overrides it
 
@@ -24,8 +30,11 @@ def max_write_rows() -> int:
     return value if value > 0 else MAX_WRITE_ROWS
 
 
-class WriteConflict(Exception):
-    """The applied effect differs from the previewed one; the user must confirm again."""
+def _conflict(exc: EngineConflict, what: str, message: str) -> WriteConflict:
+    """The user-facing WriteConflict for an engine conflict; the engine's error is logged and kept as
+    __cause__."""
+    logger.info("%s: %s, reported as a write conflict: %r", what, exc, exc.__cause__)
+    return WriteConflict(message)
 
 
 def _pk_key(change: RowChange, pk: list[str]) -> str:
@@ -207,7 +216,13 @@ class WriteService:
             pk = self.adapter.primary_key(stmt.table)
             if not pk:
                 raise WriteRejected(f"Table {stmt.table} has no primary key, so its changes cannot be previewed or reverted.", "unsafe_table")
-            changes = self.adapter.run_captured(stmt, commit=False)
+            try:
+                changes = self.adapter.run_captured(stmt, commit=False)
+            except EngineConflict as exc:
+                raise _conflict(
+                    exc, "write preview",
+                    f"{_CONCURRENT_CHANGE}, so no preview was made. Ask for the change again.",
+                ) from exc
             if not changes:
                 raise WriteRejected("The statement would not change any rows.", "no_rows")
             if stmt.kind == "update" and all(c.before == c.after for c in changes):
@@ -246,10 +261,16 @@ class WriteService:
 
             try:
                 changes = self.adapter.run_captured(stmt, commit=True, verify=verify)
-            except BaseException:
+            except BaseException as exc:
                 # The adapter rolled back; a failed apply must never stay pending.
                 rec.status = "discarded"
                 self.log.update(rec)
+                if isinstance(exc, EngineConflict):
+                    raise _conflict(
+                        exc, f"write {write_id} apply",
+                        f"{_CONCURRENT_CHANGE}, so the write was not applied. "
+                        "Ask for the change again and confirm the new preview.",
+                    ) from exc
                 raise
             # Risk: if the log save below fails after the commit, the data changed but the record is not applied.
             rec.changes = changes
@@ -345,14 +366,20 @@ class WriteService:
                 )
             for table in dict.fromkeys(r.table for r in writes):
                 self.adapter.check_table(table)
-            with self.adapter.transaction() as tx:
-                if _changed_rows(tx, writes):
-                    raise WriteConflict(
-                        "The data changed since the revert was planned, so nothing was reverted. "
-                        "Ask for the revert again."
-                    )
-                for rec in writes:
-                    _compensate(tx, rec)
+            try:
+                with self.adapter.transaction() as tx:
+                    if _changed_rows(tx, writes):
+                        raise WriteConflict(
+                            "The data changed since the revert was planned, so nothing was reverted. "
+                            "Ask for the revert again."
+                        )
+                    for rec in writes:
+                        _compensate(tx, rec)
+            except EngineConflict as exc:
+                raise _conflict(
+                    exc, f"revert {plan_id}",
+                    f"{_CONCURRENT_CHANGE}, so nothing was reverted. Ask for the revert again.",
+                ) from exc
             # Risk: if a log save below fails after the commit, the data is reverted but the log disagrees.
             for rec in writes:
                 rec.status = "reverted"
