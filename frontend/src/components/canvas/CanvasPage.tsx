@@ -1290,8 +1290,9 @@ function CanvasInner(props: {
                             : "manual",
                       })
                   : undefined,
+              // Every card with Follow Up also shows its turn's Revert pill, greyed when there is nothing to revert.
               revert:
-                !conv.provisional && (tn.kind === "tool" || tn.kind === "answer" || tn.kind === "agent_question" || tn.kind === "question")
+                canFollowUpFrom(conv, tn, isLast)
                   ? {
                       status: revertStateForTurn(conv, turn).status,
                       sourceName: conv.source?.display_name,
