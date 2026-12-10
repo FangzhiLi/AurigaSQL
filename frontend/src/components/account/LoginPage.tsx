@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { account } from "../../api/account";
 
 const PRIMARY = "flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-4 py-2 text-[15px] font-semibold text-accent-ink transition hover:opacity-90 disabled:opacity-50";
@@ -8,54 +8,36 @@ function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
 }
 
-/** One card in the middle of the screen with the brand above it, for signing in and for when the
- *  server can't be reached. The brand doesn't push the card off center; the padding keeps room for it. */
-export function LoginShell({ children }: { children: ReactNode }) {
+export function ServerProblem({ message, busy, onRetry }: { message: string; busy: boolean; onRetry: () => void }) {
   return (
-    <main className="login-page flex min-h-full flex-col items-center justify-center px-5 py-24 text-ink">
-      <div className="relative w-full max-w-[400px]">
-        <p className="absolute inset-x-0 bottom-full mb-7 text-center text-[28px] font-semibold leading-tight tracking-tight">
-          <span className="text-accent">Auriga</span>SQL
-        </p>
-        <div className="rounded-[20px] border border-line bg-card px-8 py-9 shadow-[0_12px_32px_rgba(0,0,0,0.06)]">
-          {children}
-        </div>
-      </div>
-    </main>
-  );
-}
-
-export function ServerProblem({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <LoginShell>
+    <div className="text-center">
       <p role="alert" className="mb-5 text-[14px] leading-normal text-muted">{message}</p>
-      <button type="button" onClick={onRetry} className={PRIMARY}>Try again</button>
-    </LoginShell>
+      <button type="button" disabled={busy} onClick={onRetry} className={PRIMARY}>Try again</button>
+    </div>
   );
 }
 
-export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
+/** `opening`: they are signed in, and their chats are loading. */
+export function LoginPage({ opening, onSignedIn }: { opening: boolean; onSignedIn: () => void }) {
   const [name, setName] = useState("");
   /** The saved spelling of a name someone already uses, once the server has said so. */
   const [knownName, setKnownName] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const busy = sending || opening;
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   async function signIn(value: string, existingOk: boolean) {
-    setBusy(true);
+    setSending(true);
     setError("");
     try {
       const taken = await account.login(value, existingOk);
-      if (taken === null) {
-        onSignedIn(); // stays busy: the page is about to change
-        return;
-      }
-      setKnownName(taken);
+      if (taken === null) onSignedIn();
+      else setKnownName(taken);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-    setBusy(false);
+    setSending(false);
   }
 
   function submit(event: FormEvent) {
@@ -66,11 +48,13 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
   }
 
   return (
-    <LoginShell>
+    <>
       {knownName === null ? (
         <form onSubmit={submit} className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1.5">
-            <h1 className="text-[24px] font-semibold tracking-tight">Welcome</h1>
+          <div className="flex flex-col gap-1.5 text-center">
+            <h1 className="text-[25px] font-semibold leading-tight tracking-tight">
+              Welcome to <span className="text-accent">Auriga</span>SQL
+            </h1>
             <p className="text-[14px] leading-normal text-muted">Tell us your name to get started.</p>
           </div>
           <div className="flex flex-col gap-2">
@@ -86,7 +70,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? "login-error" : undefined}
               onChange={(event) => setName(event.target.value)}
-              className="h-11 w-full rounded-xl border border-line bg-card px-3.5 text-[15px] text-ink placeholder:text-faint focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent-soft"
+              className="h-11 w-full rounded-xl border border-line bg-[var(--login-field)] px-3.5 text-[15px] text-ink placeholder:text-faint focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent-soft"
             />
             {error && <p id="login-error" role="alert" className="text-[13px] leading-snug text-danger">{error}</p>}
           </div>
@@ -94,8 +78,8 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
         </form>
       ) : (
         <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1.5">
-            <h1 ref={focusHeading} tabIndex={-1} className="text-[24px] font-semibold leading-tight tracking-tight outline-none [overflow-wrap:anywhere]">
+          <div className="flex flex-col gap-1.5 text-center">
+            <h1 ref={focusHeading} tabIndex={-1} className="text-[25px] font-semibold leading-tight tracking-tight outline-none [overflow-wrap:anywhere]">
               Welcome back, {knownName}
             </h1>
             <p className="text-[14px] leading-normal text-muted">
@@ -111,6 +95,6 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
           </button>
         </div>
       )}
-    </LoginShell>
+    </>
   );
 }

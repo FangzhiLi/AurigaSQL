@@ -4,6 +4,7 @@ import App from "./App";
 import { account } from "./api/account";
 import { SHARED_SERVER } from "./api/client";
 import { LoginPage, ServerProblem } from "./components/account/LoginPage";
+import { LoginScene } from "./components/account/LoginScene";
 import { AccountContext, type Account } from "./state/accountContext";
 import { openSession, type Session } from "./state/session";
 import type { SyncTrouble } from "./state/workspaceSync";
@@ -15,12 +16,6 @@ function showTrouble(trouble: SyncTrouble | null) {
   else if (trouble.kind === "refused") toast.error(trouble.message);
   else toast.warning("Changes aren't saved yet. Retrying…", { id: SYNC_TOAST, duration: Infinity });
 }
-
-type Stage =
-  | { name: "loading" }
-  | { name: "signed_out" }
-  | { name: "failed"; message: string }
-  | { name: "ready"; session: Session };
 
 function SignedInApp({ session }: { session: Session }) {
   const [user, setUser] = useState(session.user);
@@ -44,13 +39,28 @@ function SignedInApp({ session }: { session: Session }) {
 }
 
 function SharedApp() {
-  const [stage, setStage] = useState<Stage>({ name: "loading" });
+  const [session, setSession] = useState<Session | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  /** The login page is up. Someone already signed in never sees it; for anyone else it stays until
+   *  its glass has opened over their chats. */
+  const [atLogin, setAtLogin] = useState(false);
   const open = useCallback(() => {
-    setStage({ name: "loading" });
+    setOpening(true);
     openSession(showTrouble).then(
-      (session) => setStage(session ? { name: "ready", session } : { name: "signed_out" }),
-      (error: unknown) => setStage({ name: "failed", message: error instanceof Error ? error.message : String(error) }),
-    );
+      (session) => {
+        if (session) {
+          setSession(session);
+          return;
+        }
+        setProblem(null);
+        setAtLogin(true);
+      },
+      (error: unknown) => {
+        setProblem(error instanceof Error ? error.message : String(error));
+        setAtLogin(true);
+      },
+    ).finally(() => setOpening(false));
   }, []);
   // Once per page, also in StrictMode: a second session would save alongside the first.
   const opened = useRef(false);
@@ -60,10 +70,18 @@ function SharedApp() {
     open();
   }, [open]);
 
-  if (stage.name === "ready") return <SignedInApp session={stage.session} />;
-  if (stage.name === "signed_out") return <LoginPage onSignedIn={open} />;
-  if (stage.name === "failed") return <ServerProblem message={stage.message} onRetry={open} />;
-  return null;
+  return (
+    <>
+      {session && <SignedInApp session={session} />}
+      {atLogin && (
+        <LoginScene leaving={session !== null} onGone={() => setAtLogin(false)}>
+          {problem === null
+            ? <LoginPage opening={opening} onSignedIn={open} />
+            : <ServerProblem message={problem} busy={opening} onRetry={open} />}
+        </LoginScene>
+      )}
+    </>
+  );
 }
 
 /** On a shared server people sign in and their chats live there. Otherwise the app runs as it always has. */
