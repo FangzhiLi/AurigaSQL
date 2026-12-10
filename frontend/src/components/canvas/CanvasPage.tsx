@@ -1004,8 +1004,13 @@ function CanvasInner(props: {
     [setNodes],
   );
 
+  // While a thread is dragged, every card that moves with it snaps along like the grabbed one;
+  // see .canvas-moving-thread in index.css.
+  const [movingThread, setMovingThread] = useState(false);
+
   const onNodeDragStart: OnNodeDrag<CanvasNode> = (_, node) => {
     if (node.type !== "card") return;
+    setMovingThread(true);
     const threadId = node.id.split(":")[0];
     const threads = threadWithDescendants(threadId);
     const cardIds = new Set(
@@ -1019,6 +1024,7 @@ function CanvasInner(props: {
   const onNodeDragStop: OnNodeDrag<CanvasNode> = (_, node) => {
     const drag = dragRef.current;
     dragRef.current = null;
+    setMovingThread(false);
     if (!drag || node.id !== drag.draggedId) return;
     const dx = node.position.x - drag.start.x;
     const dy = node.position.y - drag.start.y;
@@ -1983,7 +1989,7 @@ function CanvasInner(props: {
               preventScrolling
               deleteKeyCode={null}
               proOptions={{ hideAttribution: true }}
-              className="canvas-dot-background"
+              className={cn("canvas-dot-background", movingThread && "canvas-moving-thread")}
             >
             <Background gap={24} size={1} color="rgba(95, 109, 102, 0.16)" />
             {canvasHint && (
