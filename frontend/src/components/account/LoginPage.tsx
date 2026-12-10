@@ -8,15 +8,18 @@ function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
 }
 
-/** The brand over one centered card, for signing in and for when the server can't be reached. */
+/** One card in the middle of the screen with the brand above it, for signing in and for when the
+ *  server can't be reached. The brand doesn't push the card off center; the padding keeps room for it. */
 export function LoginShell({ children }: { children: ReactNode }) {
   return (
-    <main className="login-page flex min-h-full flex-col items-center justify-center gap-7 px-5 py-12 text-ink">
-      <p className="text-[28px] font-semibold tracking-tight">
-        <span className="text-accent">Auriga</span>SQL
-      </p>
-      <div className="w-full max-w-[400px] rounded-[20px] border border-line bg-card px-8 py-9 shadow-[0_12px_32px_rgba(0,0,0,0.06)]">
-        {children}
+    <main className="login-page flex min-h-full flex-col items-center justify-center px-5 py-24 text-ink">
+      <div className="relative w-full max-w-[400px]">
+        <p className="absolute inset-x-0 bottom-full mb-7 text-center text-[28px] font-semibold leading-tight tracking-tight">
+          <span className="text-accent">Auriga</span>SQL
+        </p>
+        <div className="rounded-[20px] border border-line bg-card px-8 py-9 shadow-[0_12px_32px_rgba(0,0,0,0.06)]">
+          {children}
+        </div>
       </div>
     </main>
   );
