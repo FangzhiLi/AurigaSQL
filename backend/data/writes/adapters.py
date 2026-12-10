@@ -591,14 +591,19 @@ def _duckdb_statement_body(sql: str) -> str:
     return sql[: tokens[-1].end + 1] if tokens else _strip_sql(sql)
 
 
-def _is_duckdb_conflict(exc: BaseException) -> bool:
+def _is_duckdb_conflict(exc: BaseException, *, duplicate_key_is_conflict: bool) -> bool:
     """Whether DuckDB raised *exc* because a concurrent transaction changed the same rows.
 
     DuckDB 2.0.1 reports these as TransactionException "Conflict on update!" / "Conflict on tuple
-    deletion!" at the statement, TransactionException "Failed to commit: PRIMARY KEY or UNIQUE
-    constraint violation" at COMMIT when the other transaction inserted the same key first, and
-    ConstraintException "Duplicate key" when that insert was already committed. Any other error is
-    not a conflict and is raised unchanged.
+    deletion!" at the statement, and TransactionException "Failed to commit: PRIMARY KEY or UNIQUE
+    constraint violation" at COMMIT when the other transaction inserted the same key first.
+
+    When that insert was already committed, DuckDB raises ConstraintException "Duplicate key ...
+    violates primary key constraint" at the statement, the same error as an ordinary INSERT of an
+    existing key. It counts as a conflict only with *duplicate_key_is_conflict*, which a revert sets:
+    the revert has just checked, in the same transaction, that the rows it re-inserts are absent.
+    A duplicate on another UNIQUE column is never counted, because that check covers only the primary
+    key. Any other error is not a conflict and is raised unchanged.
     """
     import duckdb
 
@@ -606,7 +611,7 @@ def _is_duckdb_conflict(exc: BaseException) -> bool:
     if isinstance(exc, duckdb.TransactionException):
         return "conflict" in text or ("failed to commit" in text and "constraint violation" in text)
     if isinstance(exc, duckdb.ConstraintException):
-        return "duplicate key" in text
+        return duplicate_key_is_conflict and "duplicate key" in text and "primary key constraint" in text
     return False
 
 
@@ -720,7 +725,7 @@ class DuckdbWriteAdapter:
                 conn.close()
 
     @contextmanager
-    def _transaction(self) -> Iterator[Any]:
+    def _transaction(self, *, duplicate_key_is_conflict: bool = False) -> Iterator[Any]:
         """A connection in an open transaction, interrupted after WRITE_TIMEOUT_SECS; the caller
         commits, and anything left open is rolled back.
 
@@ -739,7 +744,7 @@ class DuckdbWriteAdapter:
                 except BaseException as exc:
                     with suppress(Exception):
                         conn.execute("ROLLBACK")
-                    if _is_duckdb_conflict(exc):
+                    if _is_duckdb_conflict(exc, duplicate_key_is_conflict=duplicate_key_is_conflict):
                         raise EngineConflict(f"DuckDB aborted the transaction: {exc}") from exc
                     raise
             finally:
@@ -881,7 +886,8 @@ class DuckdbWriteAdapter:
 
     @contextmanager
     def transaction(self):
-        with self._transaction() as conn:
+        # Used for reverts, which check the rows they re-insert are absent before inserting them.
+        with self._transaction(duplicate_key_is_conflict=True) as conn:
             yield _DuckdbTxn(conn)
             conn.execute("COMMIT")
 

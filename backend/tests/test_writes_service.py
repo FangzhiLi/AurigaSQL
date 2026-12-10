@@ -419,6 +419,31 @@ class DuckdbServiceTests(ServiceCases, unittest.TestCase):
         self.assertIn("no preview was made", str(caught.exception))
         ext.execute("ROLLBACK")
 
+    def test_duplicate_key_insert_is_not_reported_as_a_conflict(self):
+        # An ordinary INSERT of an existing key raises the same "Duplicate key" as a concurrent
+        # insert; outside a revert the agent must see the constraint error to fix its SQL.
+        with self.assertRaises(self.duckdb.ConstraintException):
+            self.service.preview(task_id="t", turn=1, sql="INSERT INTO items (id, status) VALUES (1, 'dup')")
+        rec = self.service.preview(task_id="t", turn=2, sql="INSERT INTO items (id, status) VALUES (9, 'new')")
+        self.run_sql("INSERT INTO items (id, status) VALUES (9, 'other')")  # lands between preview and apply
+        with self.assertRaises(self.duckdb.ConstraintException):
+            self.service.apply(rec.id)
+        self.assertEqual(self.log.get(rec.id).status, "discarded")
+
+    def test_duplicate_on_a_unique_column_during_revert_is_not_a_conflict(self):
+        # The revert checks only the primary key, so a duplicate on another UNIQUE column may come
+        # from an old committed change; asking again would fail the same way, so it is not a conflict.
+        self.run_sql("CREATE TABLE coded (id INTEGER PRIMARY KEY, code VARCHAR UNIQUE)")
+        self.run_sql("INSERT INTO coded VALUES (1, 'x')")
+        rec = self.service.preview(task_id="t", turn=1, sql="DELETE FROM coded WHERE id = 1")
+        self.service.apply(rec.id)
+        self.run_sql("INSERT INTO coded VALUES (2, 'x')")
+        plan = self.service.plan_revert([rec.id])
+        with self.assertRaises(self.duckdb.ConstraintException) as caught:
+            self.service.execute_revert(plan.id)
+        self.assertNotIsInstance(caught.exception, WriteConflict)
+        self.assertEqual(self.log.get(rec.id).status, "applied")
+
     def test_other_engine_transaction_errors_are_not_conflicts(self):
         from data.writes import adapters
 
