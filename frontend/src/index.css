@@ -250,6 +250,17 @@ body {
   border-radius: 20px;
 }
 
+/* A question box's node also holds the empty band above it where its toolbar
+   appears, so ring the box itself rather than the whole node. */
+.react-flow__node-floatingDraft.canvas-follow-up-link {
+  outline: none;
+}
+
+.react-flow__node-floatingDraft.canvas-follow-up-link .floating-draft-card {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
 .canvas-dot-background {
   background-color: var(--canvas);
   background-image: radial-gradient(circle, var(--dot) 1px, transparent 1px);

@@ -146,7 +146,7 @@ export function FloatingDraftNode({ data, selected }: NodeProps<FloatingDraftNod
       </div>
 
       <div
-        className="rounded-[24px] border bg-card px-5 pb-4 pt-4 shadow-[0_14px_32px_rgba(15,23,42,0.10)] transition-[border-color,box-shadow,background-color]"
+        className="floating-draft-card rounded-[24px] border bg-card px-5 pb-4 pt-4 shadow-[0_14px_32px_rgba(15,23,42,0.10)] transition-[border-color,box-shadow,background-color]"
         style={{
           borderColor: selected ? tone.border : "var(--line)",
           boxShadow: selected
