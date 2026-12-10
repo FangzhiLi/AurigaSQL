@@ -9,7 +9,7 @@ const ITEM = "flex h-9 w-full items-center gap-2.5 rounded-[9px] px-2.5 text-lef
 
 type View = "menu" | "name" | "unsaved";
 
-/** The signed-in person, opening a menu with the name, settings and signing out. "row"
+/** The signed-in person, opening a menu with settings, the name and signing out. "row"
  *  shows the name and opens upward (sidebar); "avatar" is the avatar alone and opens to the right. */
 export function UserMenu({ variant, className }: { variant: "row" | "avatar"; className?: string }) {
   const account = useAccount();
@@ -163,10 +163,6 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
             </div>
           ) : (
             <>
-              <button type="button" className={ITEM} disabled={busy} autoFocus={backFrom === "name"} onClick={() => { setName(user.name); setView("name"); }}>
-                <Pencil className="h-4 w-4 text-muted" />
-                Edit name
-              </button>
               {openSettings && (
                 <button
                   type="button"
@@ -182,6 +178,10 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
                   Settings
                 </button>
               )}
+              <button type="button" className={ITEM} disabled={busy} autoFocus={backFrom === "name"} onClick={() => { setName(user.name); setView("name"); }}>
+                <Pencil className="h-4 w-4 text-muted" />
+                Edit name
+              </button>
               <button type="button" className={ITEM} disabled={busy} autoFocus={backFrom === "unsaved"} onClick={() => signOut(false)}>
                 <LogOut className="h-4 w-4 text-muted" />
                 Sign out

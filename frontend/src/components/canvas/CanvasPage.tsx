@@ -18,6 +18,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
+import { useAccount } from "../../state/accountContext";
 import { UserMenu } from "../account/UserMenu";
 import { CanvasRail } from "./CanvasRail";
 import { CanvasZoomControl } from "./CanvasZoomControl";
@@ -480,6 +481,7 @@ function CanvasInner(props: {
   const rf = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const { zoom } = useViewport();
+  const account = useAccount();
   const [leftPanel, setLeftPanel] = useState<LeftPanel>(null);
   const [leftPanelLeft, setLeftPanelLeft] = useState(LEFT_PANEL_BASE_X);
   const [leftPanelWidth, setLeftPanelWidth] = useState(DEFAULT_LEFT_PANEL_W);
@@ -1811,17 +1813,20 @@ function CanvasInner(props: {
             >
               <Clock3 className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
             </button>
-            <button
-              onClick={props.onOpenLlmConfig}
-              title="Model settings"
-              aria-label="Model settings"
-              className={cn(
-                "flex items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink",
-                props.embedded ? "mt-2.5 h-9 w-9 rounded-[16px]" : "mt-3 h-11 w-11 rounded-[20px]",
-              )}
-            >
-              <Settings2 className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
-            </button>
+            {/* Signed in, Settings is in the user menu. */}
+            {!account && (
+              <button
+                onClick={props.onOpenLlmConfig}
+                title="Model settings"
+                aria-label="Model settings"
+                className={cn(
+                  "flex items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink",
+                  props.embedded ? "mt-2.5 h-9 w-9 rounded-[16px]" : "mt-3 h-11 w-11 rounded-[20px]",
+                )}
+              >
+                <Settings2 className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
+              </button>
+            )}
             <div className={cn("h-px bg-line/70", props.embedded ? "my-3 w-6" : "my-4 w-7")} />
             <button
               onClick={props.onNewFlow}
