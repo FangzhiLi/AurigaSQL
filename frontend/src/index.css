@@ -64,12 +64,14 @@
 
 
 /* Accent colors. Light shades pass contrast on white; dark shades on #161616. */
-:root[data-accent="teal"] { --accent: #0f766e; --accent-soft: #e7f5f2; }
+/* The login page is always teal: nobody has chosen a color yet. */
+:root[data-accent="teal"], .login-page { --accent: #0f766e; --accent-soft: #e7f5f2; }
 :root[data-accent="indigo"] { --accent: #4f46e5; --accent-soft: #eef2ff; }
 :root[data-accent="violet"] { --accent: #7c3aed; --accent-soft: #f5f3ff; }
 :root[data-accent="amber"] { --accent: #b45309; --accent-soft: #fef3c7; }
 :root[data-accent="yellow"] { --accent: #a16207; --accent-soft: #fef9c3; }
-:root[data-theme="dark"][data-accent="teal"] { --accent: #2dd4bf; }
+:root[data-theme="dark"][data-accent="teal"], :root[data-theme="dark"] .login-page { --accent: #2dd4bf; }
+:root[data-theme="dark"] .login-page { --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent); }
 :root[data-theme="dark"][data-accent="indigo"] { --accent: #818cf8; }
 :root[data-theme="dark"][data-accent="violet"] { --accent: #a78bfa; }
 :root[data-theme="dark"][data-accent="amber"] { --accent: #fbbf24; }

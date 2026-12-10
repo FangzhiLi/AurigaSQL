@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { account } from "../../api/account";
 
 const PRIMARY = "flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-4 py-2 text-[15px] font-semibold text-accent-ink transition hover:opacity-90 disabled:opacity-50";
@@ -16,7 +16,7 @@ export function LoginShell({ children }: { children: ReactNode }) {
       <p className="text-[28px] font-semibold tracking-tight">
         <span className="text-accent">Auriga</span>SQL
       </p>
-      <div className="w-full max-w-[400px] rounded-[20px] border border-line bg-card px-8 pb-7 pt-9 shadow-[0_12px_32px_rgba(0,0,0,0.06)]">
+      <div className="w-full max-w-[400px] rounded-[20px] border border-line bg-card px-8 py-9 shadow-[0_12px_32px_rgba(0,0,0,0.06)]">
         {children}
       </div>
     </main>
@@ -38,6 +38,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
   const [knownName, setKnownName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   async function signIn(value: string, existingOk: boolean) {
     setBusy(true);
@@ -57,7 +58,9 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (name.trim() && !busy) void signIn(name, false);
+    if (busy) return;
+    if (name.trim()) void signIn(name, false);
+    else inputRef.current?.focus();
   }
 
   return (
@@ -66,11 +69,12 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
         <form onSubmit={submit} className="flex flex-col gap-5">
           <div className="flex flex-col gap-1.5">
             <h1 className="text-[24px] font-semibold tracking-tight">Welcome</h1>
-            <p className="text-[14px] leading-normal text-muted">Tell us your name to get started. No password needed.</p>
+            <p className="text-[14px] leading-normal text-muted">Tell us your name to get started.</p>
           </div>
           <div className="flex flex-col gap-2">
             <label htmlFor="login-name" className="text-[13px] font-medium">Your name</label>
             <input
+              ref={inputRef}
               id="login-name"
               autoFocus
               value={name}
@@ -84,8 +88,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
             />
             {error && <p id="login-error" role="alert" className="text-[13px] leading-snug text-danger">{error}</p>}
           </div>
-          <button type="submit" disabled={busy || !name.trim()} className={PRIMARY}>Continue</button>
-          <p className="text-center text-[12px] leading-normal text-muted">You can change your name any time.</p>
+          <button type="submit" disabled={busy} className={PRIMARY}>Continue</button>
         </form>
       ) : (
         <div className="flex flex-col gap-5">
