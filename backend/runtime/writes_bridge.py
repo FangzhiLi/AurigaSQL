@@ -14,11 +14,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from data.models import DataSource
+from data.scope import source_key
 from data.writes.adapters import RowChange
 from data.writes.guard import WriteRejected
 from data.writes.log import WriteRecord
 from data.writes.registry import service_for
 from data.writes.service import RevertPlan, WriteConflict, WriteService
+from shared.threads import in_thread
 
 if TYPE_CHECKING:
     from runtime.runtime import DbAgentRuntime, SessionState
@@ -85,8 +87,8 @@ class _Wait:
 class WriteBridge:
     def __init__(self, runtime: DbAgentRuntime) -> None:
         self._rt = runtime
-        self._write_waits: dict[tuple[str, str], _Wait] = {}  # (source id, write id)
-        self._revert_waits: dict[tuple[str, str], _Wait] = {}  # (source id, revert id)
+        self._write_waits: dict[tuple[str, str], _Wait] = {}  # (source key, write id)
+        self._revert_waits: dict[tuple[str, str], _Wait] = {}  # (source key, revert id)
         self._busy: set[str] = set()  # sessions with a write or revert being previewed or confirmed
         self._reverting: set[tuple[str, str]] = set()
 
@@ -113,7 +115,7 @@ class WriteBridge:
         source = state.data_session.source
         try:
             service = service_for(source)
-            rec = await asyncio.to_thread(
+            rec = await in_thread(
                 service.preview, task_id=state.task_id, turn=state.turn, sql=sql,
                 thread_label=state.user_query[:_THREAD_LABEL_CHARS],
             )
@@ -130,7 +132,7 @@ class WriteBridge:
         if state.cancelled or (stop is not None and stop.is_set()):
             wait.decision.set_result("cancelled")
         else:
-            self._write_waits[(source.id, rec.id)] = wait
+            self._write_waits[(source_key(source), rec.id)] = wait
             state.pending_write_id = rec.id
             self._rt._publish_event(state, {
                 "type": "write_confirmation_request", "write_id": rec.id, "turn": rec.turn, "table": rec.table,
@@ -141,7 +143,7 @@ class WriteBridge:
             decision = await self._await_decision(wait, req_path)
             return await self._settle_write(state, service, rec, wait, decision)
         finally:
-            self._write_waits.pop((source.id, rec.id), None)
+            self._write_waits.pop((source_key(source), rec.id), None)
             state.pending_write_id = None
             if not wait.outcome.done():
                 wait.outcome.set_result({"status": "discarded", "reason": "cancelled"})
@@ -153,7 +155,7 @@ class WriteBridge:
     ) -> str:
         if decision == "apply":
             try:
-                applied = await asyncio.to_thread(service.apply, rec.id)
+                applied = await in_thread(service.apply, rec.id)
             except Exception as exc:  # the service discarded the record and rolled back
                 if not isinstance(exc, WriteConflict):
                     logger.warning("write apply failed task_id=%s write_id=%s: %s", state.task_id, rec.id, exc)
@@ -176,7 +178,7 @@ class WriteBridge:
             )
         reason = "declined" if decision == "discard" else decision
         try:
-            rec = await asyncio.to_thread(service.discard, rec.id)
+            rec = await in_thread(service.discard, rec.id)
         except Exception:
             logger.exception("write discard failed task_id=%s write_id=%s", state.task_id, rec.id)
         self._rt._publish_event(state, {"type": "write_discarded", "write_id": rec.id, "reason": reason})
@@ -206,7 +208,7 @@ class WriteBridge:
         source = state.data_session.source
         service = service_for(source)
         try:
-            plan = await asyncio.to_thread(service.plan_revert, [write_id])
+            plan = await in_thread(service.plan_revert, [write_id])
         except KeyError:
             return f"Not reverted (unknown write {write_id})."
         except Exception as exc:
@@ -223,7 +225,7 @@ class WriteBridge:
             return "Not reverted (cancelled)."
         loop = asyncio.get_running_loop()
         wait = _Wait(state.task_id, loop.create_future(), loop.create_future())
-        key = (source.id, plan.id)
+        key = (source_key(source), plan.id)
         self._revert_waits[key] = wait
         state.pending_revert_id = plan.id
         self._rt._publish_event(state, {
@@ -278,7 +280,7 @@ class WriteBridge:
         if state is None:
             raise KeyError(f"no session for task {task_id}")
         source = state.data_session.source
-        wait = self._write_waits.get((source.id, write_id))
+        wait = self._write_waits.get((source_key(source), write_id))
         if wait is None or wait.task_id != task_id:
             if state.data_session.writable:
                 try:
@@ -300,7 +302,7 @@ class WriteBridge:
         """KeyError: unknown (or cancelled) plan. ValueError: already reverted or being reverted.
         WriteConflict: blocked, or the data changed since the plan (nothing reverted)."""
         service = service_for(source)
-        key = (source.id, revert_id)
+        key = (source_key(source), revert_id)
         if key in self._reverting:
             raise ValueError(f"Revert {revert_id} is already running.")
         if any(r["id"] == revert_id for r in service.log.reverts()):
@@ -322,7 +324,7 @@ class WriteBridge:
             wait.decision.set_result("revert")
         outcome: dict[str, Any] = {"status": "conflict", "message": "The revert did not finish."}
         try:
-            records = await asyncio.to_thread(service.execute_revert, revert_id)
+            records = await in_thread(service.execute_revert, revert_id)
             outcome = {"status": "reverted", "revert_id": revert_id, "writes": [write_summary(r) for r in records]}
         except Exception as exc:
             outcome = {"status": "conflict", "message": str(exc)}

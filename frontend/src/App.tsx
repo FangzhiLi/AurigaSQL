@@ -12,7 +12,8 @@ import { useChat } from "./state/useChat";
 import { useCompletionNotifications } from "./state/useCompletionNotifications";
 import { bff, type DemoGroupId, type DataSource, type ModelInfo } from "./api/bff";
 import { ModelContext } from "./state/modelContext";
-import { loadAppState, saveAppState } from "./state/persistence";
+import { browserStorage, type AppStorage } from "./state/persistence";
+import { newId } from "./lib/newId";
 import { conversationWorkId } from "./lib/conversationHistory";
 import { buildBranchParentContext } from "./lib/branchContext";
 import type { Conversation } from "./state/types";
@@ -38,10 +39,7 @@ type CanvasSourceMismatch = {
 };
 
 function createCanvasWorkId() {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return `canvas_${crypto.randomUUID()}`;
-  }
-  return `canvas_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return `canvas_${newId()}`;
 }
 
 function createTemporarySession(): TemporarySession {
@@ -60,8 +58,8 @@ function canvasWorkIdForStart(
   return currentCanvasWorkId ?? createCanvasWorkId();
 }
 
-export default function App() {
-  const [state, dispatch] = useReducer(reducer, initialState, loadAppState);
+export default function App({ storage = browserStorage }: { storage?: AppStorage }) {
+  const [state, dispatch] = useReducer(reducer, initialState, storage.load);
   const stateRef = useRef(state);
   stateRef.current = state;
   const getConversation = useCallback((id: string) => stateRef.current.conversations.find((c) => c.id === id), []);
@@ -135,8 +133,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    saveAppState(state, temporaryChat);
-  }, [state, temporaryChat]);
+    storage.save(state, temporaryChat);
+  }, [state, storage, temporaryChat]);
 
   useEffect(() => {
     state.conversations
@@ -222,7 +220,7 @@ export default function App() {
   }
 
   async function submitHomeChat(query: string, selectedSource: DataSource | null) {
-    const id = crypto.randomUUID();
+    const id = newId();
     const controller = new AbortController();
     const startup: ChatStartup = { controller };
     startingChats.current.set(id, startup);

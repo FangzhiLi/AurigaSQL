@@ -1,3 +1,4 @@
+import { copyText } from "../../lib/copyText";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -582,12 +583,8 @@ export function DatabaseConnectionPanel(props: {
 
   async function copyTestError(text: string) {
     setCopyErrorMsg(null);
-    if (!navigator.clipboard?.writeText) {
-      setCopyErrorMsg("Clipboard unavailable");
-      return;
-    }
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       setCopiedError(true);
     } catch {
       setCopyErrorMsg("Copy failed");

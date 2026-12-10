@@ -59,7 +59,7 @@ class DemoResetApiTests(unittest.TestCase):
         )
         self.sources = {s.id: s for s in (self.src, self.other, self.tw)}
 
-        def resolve(source_id):
+        def resolve(source_id, user=None):
             if source_id not in self.sources:
                 raise KeyError(source_id)
             return self.sources[source_id]
@@ -207,7 +207,7 @@ class DemoResetApiTests(unittest.TestCase):
 class SourceBusyTests(unittest.TestCase):
     def _runtime(self, running, source_id="demo:one", cancelled=False):
         rt = DbAgentRuntime()
-        session = SimpleNamespace(source=SimpleNamespace(id=source_id))
+        session = SimpleNamespace(source=SimpleNamespace(id=source_id, owner_root=None))
         state = SessionState(task_id="t", data_session=session, user_query="q", model=None)
         state.running = running
         state.cancelled = cancelled

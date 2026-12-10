@@ -1,3 +1,4 @@
+import { copyText } from "../../lib/copyText";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen,
@@ -101,7 +102,7 @@ export function SqlCodeBlock({ sql, showCopy = false }: { sql: string; showCopy?
   const tokens = useMemo(() => tokenizeSql(displaySql), [displaySql]);
 
   function copySql() {
-    navigator.clipboard.writeText(displaySql).then(() => {
+    copyText(displaySql).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1200);
     });

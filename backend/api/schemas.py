@@ -131,6 +131,7 @@ class LlmConfigCreateRequest(BaseModel):
     api_base: str = ""
     enabled: bool = True
     set_default: bool = False
+    shared: bool = False  # for everyone on a shared server; admin only
 
 
 class LlmConfigUpdateRequest(BaseModel):
@@ -144,6 +145,7 @@ class LlmConfigUpdateRequest(BaseModel):
 
 class LlmConfigDraftTestRequest(BaseModel):
     profile_id: Optional[str] = None
+    shared: bool = False  # testing a model for everyone; admin only
     provider: ProviderInput
     model: Optional[str] = None
     api_key: Optional[str] = None
@@ -152,6 +154,7 @@ class LlmConfigDraftTestRequest(BaseModel):
 
 class SetDefaultRequest(BaseModel):
     model_id: str
+    shared: bool = False  # the default for everyone without a choice of their own; admin only
 
 
 class OllamaModelsRequest(BaseModel):

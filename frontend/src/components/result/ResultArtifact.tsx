@@ -1,3 +1,4 @@
+import { copyText } from "../../lib/copyText";
 import { useState } from "react";
 import { Check, Code2, Copy, Table2 } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -63,7 +64,7 @@ export function ResultArtifact({ result, sql, question = "" }: ResultArtifactPro
 
   function copySql() {
     if (!sql) return;
-    navigator.clipboard.writeText(formatSql(sql) || sql.trim()).then(() => {
+    copyText(formatSql(sql) || sql.trim()).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
     });

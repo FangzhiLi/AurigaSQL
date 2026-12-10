@@ -143,6 +143,54 @@ least-privilege database account for network databases.
 The bundled demo catalog is defined by `datasets/demo/manifest.json`. Its source
 and license notices are in `datasets/demo/README.md`.
 
+## Share One Server
+
+By default AurigaSQL is for one person, with no login. To let several people use
+one server at the same time, turn on multi-user mode. Each person enters a name
+and gets their own chats, demo databases, connections, uploaded files, and
+models. Models and keys set up by an admin can be used by everyone; nobody else
+can see those keys.
+
+1. Build the frontend. In multi-user mode the backend serves it, so Vite is not
+   needed.
+
+   ```bash
+   cd frontend && npm run build && cd ..
+   ```
+
+2. Add these to `.env` in the repository root:
+
+   ```bash
+   AURIGASQL_MULTI_USER=true
+   AURIGASQL_ADMIN_CODE=choose-a-long-code
+   ```
+
+3. Start the backend on an address other computers can reach:
+
+   ```bash
+   SERVICE_HOST=0.0.0.0 bash backend/scripts/start_services.sh
+   ```
+
+4. Open `http://<server address>:6003` (not port 5173).
+
+Before you share it:
+
+- **There are no passwords.** Anyone who can open the page can enter someone
+  else's name and see their data. People do not get in each other's way, but the
+  login does not protect them from someone who means to look. Use it only on a
+  network or VPN where you trust everyone, never on the public internet.
+- The admin code lets a person manage the shared models. Without
+  `AURIGASQL_ADMIN_CODE`, shared models can be changed only on the server.
+- Run one backend process. Several workers would not see each other's chats.
+- Behind a reverse proxy, pass WebSockets through and set `AURIGASQL_PUBLIC_URL`
+  to the address people open, for example `https://auriga.example.com`.
+- Two people who connect to the same PostgreSQL or MySQL server work on the same
+  real data. Only the demo databases and uploaded files are copied per person.
+
+Each person's data is in `backend/users/`, or `users/` inside
+`AURIGASQL_USER_DATA_DIR`. Data from before multi-user mode was turned on stays
+where it is and comes back when you turn it off.
+
 ## Development Commands
 
 Backend health check:

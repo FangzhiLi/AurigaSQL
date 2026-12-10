@@ -26,11 +26,19 @@ class DataSource:
     connection_id: str | None = None
     description: str = ""
     reason: str = ""
+    # The signed-in user's data folder in multi-user mode; None otherwise. Never public. See data/scope.py.
+    owner_root: Path | None = None
 
     def to_public_dict(self) -> dict:
         payload = asdict(self)
         payload.pop("dsn", None)
         payload.pop("agent_dsn", None)
+        payload.pop("owner_root", None)
+        if self.owner_root is not None:
+            # On a shared server the browser has no use for the server's file paths.
+            for key in ("db_path", "schema_path", "column_meanings_path", "knowledge_path"):
+                payload[key] = None
+            return payload
         if isinstance(self.db_path, Path):
             payload["db_path"] = str(self.db_path)
         elif self.source_type == "user_connection" and self.engine in {"postgres", "mysql"}:

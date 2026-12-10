@@ -5,6 +5,7 @@ import { isLivePlan, revertStateForTurn } from "../lib/writeState";
 import { buildRounds } from "../lib/buildRounds";
 import { revertPlacement } from "../lib/confirmNodes";
 import { openTaskStream } from "../api/eventSocket";
+import { newId } from "../lib/newId";
 import { isConnectionError } from "../api/requestErrors";
 import type { Action, CanvasScope, Conversation, QueryMode, RevertOutcome, RevertPlan } from "./types";
 import type { DataSource } from "../api/bff";
@@ -251,10 +252,7 @@ export function useChat(
       canvasTone?: CanvasToneId,
       canvasWorkId?: string | null,
     ) => {
-      const id =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? `local_${crypto.randomUUID()}`
-          : `local_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const id = `local_${newId()}`;
       dispatch({
         type: "LOCAL_BRANCH_STARTED",
         id,

@@ -4,6 +4,7 @@ from pathlib import Path
 from dbagent.agents.dbtools import DBType, single_statement_error
 from data.connections.validation import postgres_read_only_dsn
 from data.models import DataSource
+from data.scope import source_dir
 from data.sources_test_write import WRITABLE_PROMPT_RULES, is_writable
 from shared.config import LOGS_DIR
 
@@ -30,7 +31,7 @@ def _create_user_connection_session(source: DataSource, task_id: str, workspace_
         raise ValueError(f"Postgres user connection has no DSN: {source.id}")
     # A temporary session (given a workspace_dir) is never writable.
     writable = is_writable(source) and workspace_dir is None
-    workspace_dir = workspace_dir or LOGS_DIR / "data_source_sessions" / task_id
+    workspace_dir = workspace_dir or source_dir(source, "logs", LOGS_DIR) / "data_source_sessions" / task_id
     workspace_dir.mkdir(parents=True, exist_ok=True)
     if writable:
         prefix = (

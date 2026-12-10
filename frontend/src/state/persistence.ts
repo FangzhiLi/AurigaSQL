@@ -17,6 +17,17 @@ type PersistedState = Omit<AppState, "conversations"> & {
   conversations: PersistedConversation[];
 };
 
+/** Where App keeps its state: this browser, or the server when someone is signed in. */
+export type AppStorage = {
+  load: () => AppState;
+  save: (state: AppState, temporaryMode: boolean) => void;
+};
+
+export const browserStorage: AppStorage = {
+  load: () => loadAppState(),
+  save: (state, temporaryMode) => saveAppState(state, temporaryMode),
+};
+
 function isQueryMode(value: unknown): value is QueryMode {
   return value === "agent" || value === "workspace";
 }
@@ -155,7 +166,7 @@ function readConversation(value: unknown): Conversation | null {
   };
 }
 
-function normalizeState(value: unknown): AppState {
+export function normalizeState(value: unknown): AppState {
   if (!value || typeof value !== "object") return initialState;
   const record = value as Partial<PersistedState>;
   const conversations = Array.isArray(record.conversations)
@@ -192,26 +203,34 @@ export function loadAppState(): AppState {
   }
 }
 
+/** What is worth keeping: temporary and unfinished chats, and any view of them, are left out. */
+export function savedState(state: AppState, temporaryMode = false): AppState {
+  const transientIds = new Set(
+    state.conversations.filter((conversation) => conversation.temporary || conversation.provisional)
+      .map((conversation) => conversation.id),
+  );
+  const transientIsActive = state.activeId !== null && transientIds.has(state.activeId);
+  return {
+    ...state,
+    view: temporaryMode || transientIsActive ? "home" : state.view,
+    entryMode: temporaryMode ? "agent" : state.entryMode,
+    activeId: transientIsActive ? null : state.activeId,
+    answerTarget: state.answerTarget !== null && transientIds.has(state.answerTarget) ? null : state.answerTarget,
+    currentCanvasWorkId: state.currentCanvasWorkId !== null && transientIds.has(state.currentCanvasWorkId)
+      ? null
+      : state.currentCanvasWorkId,
+    conversations: state.conversations
+      .filter((conversation) => !transientIds.has(conversation.id)),
+  };
+}
+
 export function saveAppState(state: AppState, temporaryMode = false) {
   if (typeof window === "undefined") return;
   try {
-    const transientIds = new Set(
-      state.conversations.filter((conversation) => conversation.temporary || conversation.provisional)
-        .map((conversation) => conversation.id),
-    );
-    const transientIsActive = state.activeId !== null && transientIds.has(state.activeId);
+    const saved = savedState(state, temporaryMode);
     const payload: PersistedState = {
-      ...state,
-      view: temporaryMode || transientIsActive ? "home" : state.view,
-      entryMode: temporaryMode ? "agent" : state.entryMode,
-      activeId: transientIsActive ? null : state.activeId,
-      answerTarget: state.answerTarget !== null && transientIds.has(state.answerTarget) ? null : state.answerTarget,
-      currentCanvasWorkId: state.currentCanvasWorkId !== null && transientIds.has(state.currentCanvasWorkId)
-        ? null
-        : state.currentCanvasWorkId,
-      conversations: state.conversations
-        .filter((conversation) => !transientIds.has(conversation.id))
-        .map((conversation) => ({ ...conversation, sseConnected: false })),
+      ...saved,
+      conversations: saved.conversations.map((conversation) => ({ ...conversation, sseConnected: false })),
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     window.localStorage.removeItem(LEGACY_STORAGE_KEY);

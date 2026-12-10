@@ -146,7 +146,12 @@ def friendly_llm_error(
     provider: Optional[str] = None,
     model: str = "",
     api_base: str = "",
+    shared: bool = False,
 ) -> str:
+    """`shared` is for a model the admin of a shared server set up: the person reading the message
+    can't fix its settings, and must not learn its address or the provider's own text."""
+    if shared:
+        api_base = ""
     who = _provider_label(provider, model, api_base)
     name = _model_name(model)
     reason = _provider_message(exc)
@@ -157,6 +162,8 @@ def friendly_llm_error(
         return f'The conversation is too long for "{name}". Start a new chat or pick a model with a larger context window.'
     if isinstance(exc, litellm.UnsupportedParamsError):
         return f'"{name}" does not accept one of the settings AurigaSQL sends. Try a different model.'
+    if shared and not isinstance(exc, (litellm.RateLimitError, litellm.Timeout)):
+        return f'The shared model "{name}" isn\'t working right now. Try another model, or ask your AurigaSQL admin to check it.'
     if isinstance(exc, litellm.AuthenticationError) or (isinstance(exc, litellm.BadRequestError) and _BAD_KEY.search(reason)):
         return f"{who} rejected the API key. Check that it is copied in full and still active."
     if isinstance(exc, litellm.PermissionDeniedError):

@@ -13,7 +13,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -27,6 +27,7 @@ from runtime.writes_bridge import plan_payload, write_summary
 from data.models import DataSource
 from data.registry import list_data_sources, list_demo_data_sources, resolve_data_source
 from data.sources_test_write import is_writable
+from data.scope import source_key
 from data.writes.registry import service_for
 from data.writes.demo import demo_write_state, open_demo_copy, reset_demo_source
 from data.demo_copies import is_demo_writable
@@ -45,6 +46,8 @@ from shared.llm import call_llm
 from shared.llm_compat import UserFacingLLMError, completion_text, friendly_llm_error, llm_call_kwargs
 from shared.llm_profile_store import (
     MASK_SENTINELS,
+    PERSONAL_PREFIX,
+    StoredProfile,
     create_profile,
     default_model_id_from_store,
     delete_profile,
@@ -55,17 +58,31 @@ from shared.llm_profile_store import (
     update_profile,
 )
 from shared.ollama import is_local_ollama_model, is_ollama_cloud, probe_ollama
-from shared.model_registry import all_specs, catalog_payload, default_model_id, get_spec, resolve_credentials
+from shared.model_registry import (
+    NO_KEY,
+    all_specs,
+    catalog_payload,
+    default_model_id,
+    get_spec,
+    personal_call_kwargs,
+    resolve_credentials,
+)
+from shared.threads import in_thread
 from data.connections.user import (
     IMPORTED_DATABASES_DIR,
     connection_public_dict,
     create_connection,
     delete_connection,
+    imported_databases_dir,
     list_connections,
     update_connection,
+    usable_path,
 )
 from data.connections.validation import ConnectionEngine, validate_local_database
 from data.schema_text import duckdb_schema_text, mysql_schema_text, postgres_schema_text
+from shared.users import User, current_user, multi_user_enabled
+from api import auth
+from api.redact import hide_server_paths
 from api.schemas import (
     AnalyzeRequest,
     AnswerUserRequest,
@@ -93,7 +110,18 @@ from api.schemas import (
 
 logger = logging.getLogger(__name__)
 AGENT_RUNTIME = DbAgentRuntime()
-_STARTING_FREECHAT_IDS: set[str] = set()
+_STARTING_FREECHAT_IDS: dict[str, Optional[User]] = {}  # task id -> who is starting it
+
+
+def _can_use_task(task_id: str) -> bool:
+    """False for another user's chat. Callers then answer exactly as they do for an unknown one."""
+    user = current_user()
+    return user is None or AGENT_RUNTIME.owned_by(task_id, user)
+
+
+def _need_task(task_id: str) -> None:
+    if not _can_use_task(task_id):
+        raise KeyError(f"no session for task {task_id}")
 
 
 LOCAL_FILE_IMPORT_DIR = IMPORTED_DATABASES_DIR
@@ -521,7 +549,9 @@ def _safe_import_filename(filename: str) -> str:
     return stem or "database"
 
 
-def _write_imported_database_file(engine: ConnectionEngine, filename: str, content: bytes) -> tuple[bool, str, str]:
+def _write_imported_database_file(
+    engine: ConnectionEngine, filename: str, content: bytes, user: Optional[User] = None
+) -> tuple[bool, str, str]:
     if engine not in {"sqlite", "duckdb"}:
         raise ValueError("Only SQLite and DuckDB files can be imported")
     if not content:
@@ -536,9 +566,10 @@ def _write_imported_database_file(engine: ConnectionEngine, filename: str, conte
         expected = ", ".join(sorted(allowed_suffixes))
         raise ValueError(f"{engine} files must use one of: {expected}")
 
-    LOCAL_FILE_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
+    folder = LOCAL_FILE_IMPORT_DIR if user is None else imported_databases_dir(user)
+    folder.mkdir(parents=True, exist_ok=True)
     safe_name = _safe_import_filename(filename)
-    target = LOCAL_FILE_IMPORT_DIR / f"{uuid.uuid4().hex[:10]}-{safe_name}"
+    target = folder / f"{uuid.uuid4().hex[:10]}-{safe_name}"
     target.write_bytes(content)
     ok, message, db_path = validate_local_database(engine, str(target))
     if not ok:
@@ -586,14 +617,14 @@ def _source_schema_text(source: DataSource) -> str:
     raise HTTPException(404, f"Schema not found for data source: {source.id}")
 
 
-def _source_for_display_name(name: str) -> DataSource:
+def _source_for_display_name(name: str, user: Optional[User] = None) -> DataSource:
     """Find a source by id, or by display/database name when that name is unique.
 
     Callers normally pass the source id. Older restored conversations only know a
     name, and a user connection can share it with a demo database; guessing would
     show another database's schema, so an ambiguous name is reported instead.
     """
-    sources = list_data_sources(include_not_ready=False)
+    sources = list_data_sources(user=user, include_not_ready=False)
     for source in sources:
         if source.id == name:
             return source
@@ -606,9 +637,9 @@ def _source_for_display_name(name: str) -> DataSource:
     raise HTTPException(404, f"Unknown data source: {name}")
 
 
-def _demo_connection_payload(source_group: DemoGroupId) -> dict:
-    connected = source_group in list_connected_demo_groups()
-    sources = [source for source in list_demo_data_sources() if source.source_group == source_group]
+def _demo_connection_payload(source_group: DemoGroupId, user: Optional[User]) -> dict:
+    connected = source_group in list_connected_demo_groups(user)
+    sources = [source for source in list_demo_data_sources(user=user) if source.source_group == source_group]
     ready_count = sum(1 for source in sources if source.ready)
     first_not_ready = next((source for source in sources if not source.ready), None)
     preset = DEMO_PRESETS[source_group]
@@ -623,10 +654,10 @@ def _demo_connection_payload(source_group: DemoGroupId) -> dict:
     }
 
 
-def _demo_connections_payload() -> dict:
+def _demo_connections_payload(user: Optional[User]) -> dict:
     return {
         "connections": [
-            _demo_connection_payload(source_group)
+            _demo_connection_payload(source_group, user)
             for source_group in DEMO_PRESETS
         ]
     }
@@ -654,15 +685,17 @@ def _call_llm_for_selected_model(
             kwargs["caching"] = False
         return kwargs
 
-    if model or all_specs():
-        spec = get_spec(model)
+    user = current_user()
+    if model or all_specs(user):
+        spec = get_spec(model, user) if user else get_spec(model)
         kwargs = dict(
             model=spec.litellm_model,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,
-            num_retries=5,
-            timeout=1500,
+            # On a shared server a model that never answers must not hold a person's threads for hours.
+            num_retries=2 if user else 5,
+            timeout=120 if user else 1500,
             **llm_call_kwargs(spec.litellm_model, side_call=True, api_base=spec.api_base),
         )
         kwargs.update(resolve_credentials(spec))
@@ -670,7 +703,9 @@ def _call_llm_for_selected_model(
             resp = litellm.completion(**_private(kwargs))
         except Exception as exc:
             raise UserFacingLLMError(
-                friendly_llm_error(exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base)
+                friendly_llm_error(
+                    exc, provider=spec.provider, model=spec.litellm_model, api_base=spec.api_base, shared=spec.shared
+                )
             ) from exc
         return completion_text(resp, strip_orphan_think=is_local_ollama_model(spec.litellm_model, spec.api_base))
 
@@ -845,23 +880,58 @@ def _read_demo_questions() -> list[dict[str, Any]]:
 
 
 def _serialize_llm_configs() -> dict:
+    user = current_user()
+    admin = auth.is_admin()
     profiles = []
-    for spec in all_specs():
+    for spec in all_specs(user):
+        private = spec.shared and not admin  # the admin's address and key are not for everyone
         profiles.append(
             {
                 "id": spec.id,
                 "label": spec.label,
                 "provider": spec.provider,
                 "model": spec.litellm_model,
-                "api_base": spec.api_base,
+                "api_base": "" if private else spec.api_base,
                 "enabled": spec.enabled,
                 "available": spec.available,
                 "source": spec.source,
-                "read_only": spec.read_only,
-                "api_key_masked": "set" if spec.api_key else "",
+                "read_only": spec.read_only or private,
+                "shared": spec.shared,
+                "api_key_masked": "set" if spec.api_key and not private else "",
             }
         )
-    return {"default_model_id": default_model_id(), "profiles": profiles}
+    return {
+        "default_model_id": default_model_id(user),
+        "shared_default_id": default_model_id_from_store() if user else "",
+        "profiles": profiles,
+    }
+
+
+# LiteLLM routes a person may use for their own model on a shared server. Each sends only the key
+# it is given. Others (bedrock, vertex_ai, azure, ...) can sign in with the server's own cloud account.
+_PERSONAL_ROUTES = {
+    "openai", "anthropic", "gemini", "groq", "mistral", "deepseek", "openrouter", "together_ai",
+    "fireworks_ai", "xai", "minimax", "moonshot", "zai", "ollama_chat",
+}
+
+
+def _check_personal_model(model: str) -> None:
+    route = model.strip().split("/", 1)[0].lower() if "/" in model else ""
+    if route not in _PERSONAL_ROUTES and not model.strip().startswith("claude-"):
+        raise HTTPException(
+            400, "Start the model with its provider, for example openai/your-model. This one can't be used on a shared server."
+        )
+
+
+def _profile_to_change(profile_id: str) -> tuple[Optional[StoredProfile], Optional[User]]:
+    """A saved model this person may change or test, and whose it is (None: the app's own or shared file)."""
+    user = current_user()
+    if user is None:
+        return get_user_profile(profile_id), None
+    if profile_id.startswith(PERSONAL_PREFIX):
+        return get_user_profile(profile_id, user), user
+    auth.require_admin()
+    return get_user_profile(profile_id), None
 
 
 def _validate_profile_payload(
@@ -902,7 +972,7 @@ def _validate_profile_payload(
 
 
 def _test_profile_connection(
-    provider: str, model: Optional[str], api_key: Optional[str], api_base: Optional[str]
+    provider: str, model: Optional[str], api_key: Optional[str], api_base: Optional[str], *, personal: bool = False
 ) -> tuple[bool, str, str, bool]:
     """Return (ok, message for the user, raw provider error or "", timed_out)."""
     import litellm
@@ -936,8 +1006,10 @@ def _test_profile_connection(
         kwargs["api_base"] = ollama_mod.ollama_transport_base(api_base) if is_ollama_chat else api_base
     if api_key:
         kwargs["api_key"] = api_key
-    elif api_base and model.startswith("openai/"):
-        kwargs["api_key"] = "not-needed"
+    elif multi_user_enabled() or (api_base and model.startswith("openai/")):
+        kwargs["api_key"] = NO_KEY  # see NO_KEY: LiteLLM would otherwise send the server's own key
+    if personal:
+        kwargs.update(personal_call_kwargs(model))
     if local_ollama:
         # One 120 s budget covers preload and the call, so the timeout fires before the browser gives up.
         started = time.monotonic()
@@ -997,7 +1069,7 @@ async def health():
 
 async def models():
     """Selectable LLM models for the UI picker (id, label, provider, availability)."""
-    return catalog_payload()
+    return catalog_payload(current_user())
 
 
 async def llm_configs():
@@ -1010,6 +1082,12 @@ async def create_llm_config(req: LlmConfigCreateRequest):
     if not label:
         raise HTTPException(400, "label is required")
     _validate_profile_payload(req.provider, req.model, req.api_key, req.api_base)
+    owner = current_user()
+    if owner is not None and req.shared:
+        auth.require_admin()
+        owner = None
+    if owner is not None:
+        _check_personal_model(req.model)
     profile = create_profile(
         label=label,
         provider=req.provider,
@@ -1017,14 +1095,15 @@ async def create_llm_config(req: LlmConfigCreateRequest):
         api_key=req.api_key,
         api_base=req.api_base,
         enabled=req.enabled,
+        owner=owner,
     )
     if req.set_default:
-        set_default_profile(profile.id)
+        set_default_profile(profile.id, owner)
     return {**_serialize_llm_configs(), "created_id": profile.id}
 
 
 async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
-    existing = get_user_profile(profile_id)
+    existing, owner = _profile_to_change(profile_id)
     if not existing:
         raise HTTPException(404, "Profile not found or is read-only")
 
@@ -1039,6 +1118,8 @@ async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
     else:
         api_key = req.api_key
     _validate_profile_payload(existing.provider, model, api_key, api_base)
+    if owner is not None:
+        _check_personal_model(model)
     try:
         update_profile(
             profile_id,
@@ -1047,19 +1128,21 @@ async def update_llm_config(profile_id: str, req: LlmConfigUpdateRequest):
             api_key=store_key,
             api_base=req.api_base,
             enabled=req.enabled,
+            owner=owner,
         )
     except KeyError:
         raise HTTPException(404, "Profile not found") from None
     if req.set_default:
-        set_default_profile(profile_id)
+        set_default_profile(profile_id, owner)
     return _serialize_llm_configs()
 
 
 async def delete_llm_config(profile_id: str):
-    if not get_user_profile(profile_id):
+    existing, owner = _profile_to_change(profile_id)
+    if not existing:
         raise HTTPException(404, "Profile not found or is read-only")
     try:
-        delete_profile(profile_id)
+        delete_profile(profile_id, owner)
     except KeyError:
         raise HTTPException(404, "Profile not found") from None
     return _serialize_llm_configs()
@@ -1068,12 +1151,14 @@ async def delete_llm_config(profile_id: str):
 async def set_llm_default(req: SetDefaultRequest):
     # Allow env fallback ids to remain readable via /models, but only stored user
     # profiles can become the JSON-backed shared default.
-    if not get_user_profile(req.model_id):
-        raise HTTPException(404, "Default profile must be a user-configured model")
+    owner = current_user()
+    if owner is not None and req.shared:
+        auth.require_admin()
+        owner = None
     try:
-        set_default_profile(req.model_id)
+        set_default_profile(req.model_id, owner)
     except KeyError:
-        raise HTTPException(404, "Profile not found") from None
+        raise HTTPException(404, "Default profile must be a user-configured model") from None
     return _serialize_llm_configs()
 
 
@@ -1081,38 +1166,43 @@ async def ollama_models(req: OllamaModelsRequest) -> dict:
     if req.api_key and req.api_key not in MASK_SENTINELS:
         api_key = req.api_key
     else:
-        profile = get_user_profile(req.profile_id) if req.profile_id else None
+        profile = _profile_to_change(req.profile_id)[0] if req.profile_id else None
         api_key = reusable_saved_key(profile, "ollama", req.api_base)
-    return await asyncio.to_thread(probe_ollama, req.api_base, api_key)
+    return await in_thread(probe_ollama, req.api_base, api_key)
 
 
 async def test_llm_config(profile_id: str):
-    user_profile = get_user_profile(profile_id)
+    user_profile, owner = _profile_to_change(profile_id)
     if user_profile:
-        ok, message, detail, timed_out = await asyncio.to_thread(
+        ok, message, detail, timed_out = await in_thread(
             _test_profile_connection,
             user_profile.provider,
             user_profile.model,
             user_profile.api_key,
             user_profile.api_base,
+            personal=owner is not None,
         )
         return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
-    spec = next((item for item in all_specs() if item.id == profile_id), None)
+    spec = next((item for item in all_specs(current_user()) if item.id == profile_id), None)
     if not spec:
         raise HTTPException(404, "Profile not found")
-    ok, message, detail, timed_out = await asyncio.to_thread(
+    ok, message, detail, timed_out = await in_thread(
         _test_profile_connection,
         spec.provider,
         spec.litellm_model,
         spec.api_key,
         spec.api_base,
+        personal=spec.personal,
     )
     return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
 
 async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
-    profile = get_user_profile(req.profile_id) if req.profile_id else None
+    profile, owner = _profile_to_change(req.profile_id) if req.profile_id else (None, current_user())
+    if owner is not None and req.shared:
+        auth.require_admin()
+        owner = None
     model = req.model if req.model is not None else (profile.model if profile else "")
     api_base = req.api_base if req.api_base is not None else (profile.api_base if profile else "")
     if req.api_key not in (None, "", *MASK_SENTINELS):
@@ -1120,21 +1210,28 @@ async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
     else:
         api_key = reusable_saved_key(profile, req.provider, api_base, model=model)
     _validate_profile_payload(req.provider, model, api_key, api_base)
-    ok, message, detail, timed_out = await asyncio.to_thread(
+    if owner is not None:
+        _check_personal_model(model)
+    ok, message, detail, timed_out = await in_thread(
         _test_profile_connection,
         req.provider,
         model,
         api_key,
         api_base,
+        personal=owner is not None,
     )
     return {"ok": ok, "message": message, "detail": detail, "timed_out": timed_out}
 
 
 async def local_model_status():
-    return _local_model_status()
+    status = _local_model_status()
+    if not auth.is_admin():
+        status["api_base"] = ""
+    return status
 
 
 async def setup_local_model():
+    auth.require_admin()
     status = _local_model_status()
     if not status["downloaded"]:
         _start_local_model_download()
@@ -1146,8 +1243,8 @@ async def setup_local_model():
             "profile_id": "",
         }
     try:
-        await asyncio.to_thread(_ensure_llama_server_running)
-        profile = await asyncio.to_thread(_ensure_local_model_profile)
+        await in_thread(_ensure_llama_server_running)
+        profile = await in_thread(_ensure_local_model_profile)
     except (FileNotFoundError, RuntimeError, TimeoutError, OSError) as exc:
         raise HTTPException(503, str(exc)) from exc
     return {
@@ -1170,22 +1267,31 @@ def _public_with_write_state(source: DataSource) -> dict:
 
 async def data_sources():
     """Product-facing demo and user connection data source catalog for the chat UI."""
-    sources = [_public_with_write_state(source) for source in list_data_sources()]
-    return {"sources": sources}
+    user = current_user()
+
+    def load() -> list[dict]:  # off the event loop: it connects to each saved Postgres and MySQL
+        return [_public_with_write_state(source) for source in list_data_sources(user=user)]
+
+    return {"sources": await in_thread(load)}
 
 
 async def demo_data_sources():
     """Full demo source catalog, independent of one-click connection state."""
-    sources = [_public_with_write_state(source) for source in list_demo_data_sources(include_not_ready=False)]
-    return {"sources": sources}
+    user = current_user()
+
+    def load() -> list[dict]:
+        return [_public_with_write_state(source) for source in list_demo_data_sources(user=user, include_not_ready=False)]
+
+    return {"sources": await in_thread(load)}
 
 
 def _resolve_timeout_seconds(model_id: Optional[str]) -> float:
     """A local Ollama model may need to reload into memory, which takes far longer than a hosted call."""
     from shared import ollama as ollama_mod
 
+    user = current_user()
     try:
-        spec = get_spec(model_id)
+        spec = get_spec(model_id, user) if user else get_spec(model_id)
     except ValueError:
         return 20.0
     if ollama_mod.is_local_ollama_model(spec.litellm_model, spec.api_base):
@@ -1201,7 +1307,7 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
     if not query:
         raise HTTPException(400, "query is required")
 
-    sources = list_data_sources(include_not_ready=False)
+    sources = await in_thread(list_data_sources, user=current_user(), include_not_ready=False)
     if not sources:
         raise HTTPException(409, "Connect data before asking a question")
 
@@ -1229,7 +1335,7 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
 
     try:
         raw = await asyncio.wait_for(
-            asyncio.to_thread(
+            in_thread(
                 _call_llm_for_selected_model,
                 [{"role": "system", "content": system_msg}, {"role": "user", "content": user_msg}],
                 req.model,
@@ -1288,26 +1394,40 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
 
 async def demo_connections():
     """Demo dataset groups available for one-click data-source setup."""
-    return _demo_connections_payload()
+    return _demo_connections_payload(current_user())
 
 
 async def save_demo_connection(req: DemoConnectionRequest):
-    await asyncio.to_thread(connect_demo_group, req.source_group)
-    return _demo_connection_payload(req.source_group)
+    user = current_user()
+    await in_thread(connect_demo_group, req.source_group, user)
+    return _demo_connection_payload(req.source_group, user)
 
 
 async def remove_demo_connection(req: DemoConnectionRequest):
-    await asyncio.to_thread(disconnect_demo_group, req.source_group)
-    return _demo_connection_payload(req.source_group)
+    user = current_user()
+    await in_thread(disconnect_demo_group, req.source_group, user)
+    return _demo_connection_payload(req.source_group, user)
 
 
 async def connections():
     """Saved user database connections."""
-    return {"connections": [connection_public_dict(connection) for connection in list_connections()]}
+    user = current_user()
+
+    def load() -> list[dict]:  # off the event loop: it connects to each saved database
+        return [connection_public_dict(connection, user) for connection in list_connections(user)]
+
+    return {"connections": await in_thread(load)}
+
+
+def _check_host(host: Optional[str]) -> None:
+    """On a shared server, refuse a local socket: the server's own account could sign in without a password."""
+    if multi_user_enabled() and host is not None and not re.fullmatch(r"[A-Za-z0-9._:\[\]-]+", host.strip()):
+        raise HTTPException(400, "Enter the database server's name or address as the host.")
 
 
 async def test_connection(req: ConnectionTestRequest):
     if req.engine in {"postgres", "mysql"}:
+        _check_host(req.host)
         from data.connections.validation import (
             build_mysql_dsn,
             build_postgres_dsn,
@@ -1316,7 +1436,7 @@ async def test_connection(req: ConnectionTestRequest):
         )
 
         if req.engine == "postgres":
-            ok, message = await asyncio.to_thread(
+            ok, message = await in_thread(
                 validate_postgres_connection,
                 host=req.host,
                 port=req.port,
@@ -1326,7 +1446,7 @@ async def test_connection(req: ConnectionTestRequest):
                 sslmode=req.sslmode,
             )
         else:
-            ok, message = await asyncio.to_thread(
+            ok, message = await in_thread(
                 validate_mysql_connection,
                 host=req.host,
                 port=req.port,
@@ -1366,7 +1486,7 @@ async def test_connection(req: ConnectionTestRequest):
                     dsn=dsn,
                     connection_id="draft",
                 )
-                schema_preview = await asyncio.to_thread(_source_schema_text, schema_source)
+                schema_preview = await in_thread(_source_schema_text, schema_source)
             except Exception as exc:
                 ok = False
                 message = f"Could not read schema: {exc}"
@@ -1377,7 +1497,12 @@ async def test_connection(req: ConnectionTestRequest):
             "path": "",
         }
 
-    ok, message, db_path = await asyncio.to_thread(validate_local_database, req.engine, req.path)
+    user = current_user()
+    try:
+        path = usable_path(req.path, user)
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc), "schema_preview": "", "path": ""}
+    ok, message, db_path = await in_thread(validate_local_database, req.engine, path)
     source = None
     if ok and db_path is not None:
         source = DataSource(
@@ -1395,7 +1520,7 @@ async def test_connection(req: ConnectionTestRequest):
     schema_preview = ""
     if source is not None:
         try:
-            schema_preview = await asyncio.to_thread(_source_schema_text, source)
+            schema_preview = await in_thread(_source_schema_text, source)
         except Exception as exc:
             ok = False
             message = f"Could not read schema: {exc}"
@@ -1403,7 +1528,7 @@ async def test_connection(req: ConnectionTestRequest):
         "ok": ok,
         "message": message,
         "schema_preview": schema_preview[:4000],
-        "path": str(db_path) if db_path is not None else "",
+        "path": "" if db_path is None else db_path.name if user is not None else str(db_path),
     }
 
 
@@ -1412,21 +1537,26 @@ async def import_connection_file(
     engine: ConnectionEngine = Query(...),
     filename: str = Query(...),
 ):
+    user = current_user()
     try:
-        ok, message, path = await asyncio.to_thread(
+        ok, message, path = await in_thread(
             _write_imported_database_file,
             engine,
             filename,
             await request.body(),
+            user,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    return {"ok": ok, "message": message, "path": path}
+    return {"ok": ok, "message": message, "path": Path(path).name if user is not None else path}
 
 
 async def save_connection(req: ConnectionCreateRequest):
+    if req.engine in {"postgres", "mysql"}:
+        _check_host(req.host)
+    user = current_user()
     try:
-        connection = await asyncio.to_thread(
+        connection = await in_thread(
             create_connection,
             name=req.name,
             engine=req.engine,
@@ -1437,15 +1567,18 @@ async def save_connection(req: ConnectionCreateRequest):
             username=req.username,
             password=req.password,
             sslmode=req.sslmode,
+            user=user,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    return {"connection": connection_public_dict(connection)}
+    return {"connection": await in_thread(connection_public_dict, connection, user)}
 
 
 async def patch_connection(connection_id: str, req: ConnectionUpdateRequest):
+    user = current_user()
+    _check_host(req.host or None)  # the form sends "" for a file connection
     try:
-        connection = await asyncio.to_thread(
+        connection = await in_thread(
             update_connection,
             connection_id,
             name=req.name,
@@ -1456,17 +1589,18 @@ async def patch_connection(connection_id: str, req: ConnectionUpdateRequest):
             username=req.username,
             password=req.password,
             sslmode=req.sslmode,
+            user=user,
         )
     except KeyError:
         raise HTTPException(404, "Connection not found") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    return {"connection": connection_public_dict(connection)}
+    return {"connection": await in_thread(connection_public_dict, connection, user)}
 
 
 async def remove_connection(connection_id: str):
     try:
-        await asyncio.to_thread(delete_connection, connection_id)
+        await in_thread(delete_connection, connection_id, current_user())
     except KeyError:
         raise HTTPException(404, "Connection not found") from None
     return {"status": "ok"}
@@ -1474,9 +1608,9 @@ async def remove_connection(connection_id: str):
 
 async def database_schema(database: str):
     """Return schema text for the data source currently identified by display name."""
-    source = _source_for_display_name(database)
+    source = await in_thread(_source_for_display_name, database, current_user())
     # Off the event loop: a DuckDB read waits on DuckdbFileLock while a write is open.
-    schema = await asyncio.to_thread(_source_schema_text, source)
+    schema = await in_thread(_source_schema_text, source)
     return {
         "database": source.display_name,
         "schema": schema,
@@ -1486,11 +1620,12 @@ async def database_schema(database: str):
 
 async def tasks(limit: int = 200):
     """Return safe, optional example prompts for the bundled demo data sources."""
+    user = current_user()
     out = []
     for index, item in enumerate(_read_demo_questions()):
         source_id = str(item.get("source_id") or "")
         try:
-            source = resolve_data_source(source_id)
+            source = resolve_data_source(source_id, user)
         except KeyError:
             continue
         out.append({
@@ -1511,19 +1646,23 @@ async def freechat_start(req: FreechatStartRequest):
     """Create a product chat session over a selected demo data source."""
     if req.temporary and not settings.temporary_chat_enabled:
         raise HTTPException(403, "Temporary Chat is disabled.")
+    user = current_user()
     task_id = str(req.task_id) if req.task_id else f"freechat_{uuid.uuid4().hex[:12]}"
     try:
-        source = resolve_data_source(req.source_id)
+        source = await in_thread(resolve_data_source, req.source_id, user)
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {req.source_id}") from None
     if not source.ready:
         raise HTTPException(409, source.reason or f"Data source is not ready: {source.id}")
     if task_id in _STARTING_FREECHAT_IDS or AGENT_RUNTIME.has_session(task_id):
-        raise HTTPException(409, "A chat with this ID already exists.")
-    _STARTING_FREECHAT_IDS.add(task_id)
+        starting = task_id in _STARTING_FREECHAT_IDS
+        if user is None or (_STARTING_FREECHAT_IDS[task_id] == user if starting else _can_use_task(task_id)):
+            raise HTTPException(409, "A chat with this ID already exists.")
+        task_id = str(uuid.uuid4())  # another user's id: don't reveal that it is in use
+    _STARTING_FREECHAT_IDS[task_id] = user
     try:
         try:
-            data_session = await asyncio.to_thread(create_data_session, source, task_id, temporary=req.temporary)
+            data_session = await in_thread(create_data_session, source, task_id, temporary=req.temporary)
         except Exception as exc:
             raise HTTPException(500, f"Failed to initialize data source session: {exc}") from exc
 
@@ -1535,12 +1674,13 @@ async def freechat_start(req: FreechatStartRequest):
                 model=req.model,
                 parent_context=req.parent_context,
                 temporary=req.temporary,
+                user=user,
             )
         except Exception:
-            await asyncio.to_thread(cleanup_data_session, data_session)
+            await in_thread(cleanup_data_session, data_session)
             raise
     finally:
-        _STARTING_FREECHAT_IDS.remove(task_id)
+        del _STARTING_FREECHAT_IDS[task_id]
 
     return {
         "task_id": task_id,
@@ -1553,6 +1693,7 @@ async def freechat_start(req: FreechatStartRequest):
 async def turn(req: TurnRequest):
     """Run one SQL agent turn and wait for it to finish."""
     try:
+        _need_task(req.task_id)
         return await AGENT_RUNTIME.run_turn(
             task_id=req.task_id,
             message=req.message,
@@ -1566,6 +1707,7 @@ async def turn(req: TurnRequest):
 
 async def answer_user(req: AnswerUserRequest):
     try:
+        _need_task(req.task_id)
         answered = await AGENT_RUNTIME.answer_user(req.task_id, req.answer)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from None
@@ -1576,13 +1718,14 @@ async def answer_user(req: AnswerUserRequest):
 
 async def cancel_turn(req: CancelRequest):
     """Stop the in-flight dbagent turn best-effort."""
-    hit = AGENT_RUNTIME.request_cancel(req.task_id)
+    hit = _can_use_task(req.task_id) and AGENT_RUNTIME.request_cancel(req.task_id)
     return {"status": "ok" if hit else "no_active_turn", "task_id": req.task_id}
 
 
 async def confirm_write(req: ConfirmWriteRequest):
     """The user's answer to a write the session is waiting on; accepted once."""
     try:
+        _need_task(req.task_id)
         return await AGENT_RUNTIME.confirm_write(req.task_id, req.write_id, req.decision)
     except KeyError as exc:
         raise HTTPException(404, exc.args[0] if exc.args else "Not found") from None
@@ -1590,9 +1733,9 @@ async def confirm_write(req: ConfirmWriteRequest):
         raise HTTPException(409, str(exc)) from None
 
 
-def _writable_source(source_id: str) -> DataSource:
+def _writable_source(source_id: str, user: Optional[User]) -> DataSource:
     try:
-        source = resolve_data_source(source_id)
+        source = resolve_data_source(source_id, user)
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {source_id}") from None
     if not is_writable(source):
@@ -1603,29 +1746,29 @@ def _writable_source(source_id: str) -> DataSource:
 async def reset_data_source(source_id: str):
     """Restore a demo database to its original data; refused while a chat on it is busy."""
     try:
-        source = resolve_data_source(source_id)
+        source = await in_thread(resolve_data_source, source_id, current_user())
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {source_id}") from None
     if source.source_type == "test_write":
         raise HTTPException(409, f"Reset is only available for demo databases: {source_id}")
     if not is_demo_writable(source):
         raise HTTPException(409, f"Data source is read-only: {source_id}")
-    if AGENT_RUNTIME.source_busy(source.id):
-        if AGENT_RUNTIME.source_stopping(source.id):
+    if AGENT_RUNTIME.source_busy(source_key(source)):
+        if AGENT_RUNTIME.source_stopping(source_key(source)):
             raise HTTPException(409, "The stopped chat is still finishing; try again in a few seconds.")
         raise HTTPException(409, f"Finish or stop the chat using {source.display_name} first.")
-    ids = await asyncio.to_thread(reset_demo_source, source)
+    ids = await in_thread(reset_demo_source, source)
     return {"source_id": source.id, "reset_write_ids": ids}
 
 
 async def revert_writes(req: RevertRequest):
     """Plan reverting these writes (changes no data); works without a live session."""
-    source = _writable_source(req.source_id)
+    source = await in_thread(_writable_source, req.source_id, current_user())
     if is_demo_writable(source):
-        await asyncio.to_thread(open_demo_copy, source)  # recovers a vanished copy and marks its writes reset
+        await in_thread(open_demo_copy, source)  # recovers a vanished copy and marks its writes reset
     service = service_for(source)
     try:
-        plan = await asyncio.to_thread(service.plan_revert, req.write_ids)
+        plan = await in_thread(service.plan_revert, req.write_ids)
     except KeyError as exc:
         raise HTTPException(404, f"Unknown write: {exc.args[0] if exc.args else ''}") from None
     except (ValueError, WriteRejected) as exc:
@@ -1636,9 +1779,9 @@ async def revert_writes(req: RevertRequest):
 
 
 async def confirm_revert(req: ConfirmRevertRequest):
-    source = _writable_source(req.source_id)
+    source = await in_thread(_writable_source, req.source_id, current_user())
     if is_demo_writable(source):
-        await asyncio.to_thread(open_demo_copy, source)
+        await in_thread(open_demo_copy, source)
     try:
         return await AGENT_RUNTIME.confirm_revert(source, req.revert_id, req.decision)
     except KeyError:
@@ -1650,7 +1793,7 @@ async def confirm_revert(req: ConfirmRevertRequest):
 async def list_writes(task_id: str, source_id: str):
     """This task's writes and their status, so a reloaded client can rebuild (and answer) its cards."""
     try:
-        source = resolve_data_source(source_id)
+        source = await in_thread(resolve_data_source, source_id, current_user())
     except KeyError:
         raise HTTPException(404, f"Unknown data source: {source_id}") from None
     if not is_writable(source):
@@ -1678,7 +1821,7 @@ async def title(req: TitleRequest):
     if not text:
         return {"title": ""}
     try:
-        out = await asyncio.to_thread(
+        out = await in_thread(
             _call_llm_for_selected_model,
             [
                 {
@@ -1711,7 +1854,7 @@ async def analyze(req: AnalyzeRequest):
         user_parts.append(f"\nSQL that produced the result:\n{req.sql.strip()[:4000]}")
     user_parts.append(f"\nQuery result:\n{req.result[:6000]}")
     try:
-        out = await asyncio.to_thread(
+        out = await in_thread(
             _call_llm_for_selected_model,
             [
                 {
@@ -1730,7 +1873,7 @@ async def analyze(req: AnalyzeRequest):
         )
     except Exception as exc:
         if req.model:
-            fallback_model = default_model_id()
+            fallback_model = default_model_id(current_user())
             if fallback_model and fallback_model != req.model:
                 logger.warning(
                     "result analysis failed with selected model %s, retrying default %s: %s",
@@ -1739,7 +1882,7 @@ async def analyze(req: AnalyzeRequest):
                     exc,
                 )
                 try:
-                    out = await asyncio.to_thread(
+                    out = await in_thread(
                         _call_llm_for_selected_model,
                         [
                             {
@@ -1790,7 +1933,7 @@ async def branch_answer(req: BranchAnswerRequest):
     )
 
     try:
-        answer = await asyncio.to_thread(
+        answer = await in_thread(
             _call_llm_for_selected_model,
             [{"role": "system", "content": system_msg}, {"role": "user", "content": user_msg}],
             req.model,
@@ -1799,7 +1942,9 @@ async def branch_answer(req: BranchAnswerRequest):
         )
     except Exception as exc:
         logger.warning("branch_answer LLM call failed: %s", exc)
-        raise HTTPException(502, _llm_error_detail(exc, f"branch answer failed: {exc}"))
+        # The raw error can name the shared model's address.
+        raw = "branch answer failed" if multi_user_enabled() else f"branch answer failed: {exc}"
+        raise HTTPException(502, _llm_error_detail(exc, raw))
 
     return {"answer": answer}
 
@@ -1814,7 +1959,7 @@ async def visualize(req: VisualizationRequest):
     user_parts.append(f"\nQuery result table text:\n{req.result[:6000]}")
     user_parts.append(f"\nRequested visualization:\n{req.prompt[:1000]}")
     try:
-        raw = await asyncio.to_thread(
+        raw = await in_thread(
             _call_llm_for_selected_model,
             [
                 {
@@ -1853,13 +1998,14 @@ def _parse_last_event_id(value: str | None) -> int:
 
 
 def _sse_event(index: int, event: dict[str, Any]) -> bytes:
-    return f"id: {index}\ndata: {json.dumps(event, default=str)}\n\n".encode()
+    return f"id: {index}\ndata: {hide_server_paths(json.dumps(event, default=str))}\n\n".encode()
 
 
 async def events_proxy(task_id: str, request: Request):
     """Stream dbagent runtime events to the browser."""
 
     try:
+        _need_task(task_id)
         AGENT_RUNTIME.public_state(task_id)
     except KeyError:
         # An open-forever stream for a dead task holds one of the browser's
@@ -1883,7 +2029,7 @@ async def events_proxy(task_id: str, request: Request):
                 yield _sse_event(index, evt)
                 high_water = index
 
-            while True:
+            while await asyncio.to_thread(auth.still_signed_in):
                 try:
                     item = await asyncio.wait_for(q.get(), timeout=20.0)
                     if item.index <= high_water:
@@ -1925,11 +2071,24 @@ async def events_socket(websocket: WebSocket):
     connections per host, so many running chats starved every other request.
     """
     origin = websocket.headers.get("origin")
-    if origin is not None and origin not in _WS_ALLOWED_ORIGINS:
+    # In multi-user mode LoginMiddleware has already checked the login and the origin.
+    if not multi_user_enabled() and origin is not None and origin not in _WS_ALLOWED_ORIGINS:
         await websocket.close(code=1008)
         return
     await websocket.accept()
+    auth.track_socket(websocket)
+    try:
+        # Signing out closes the sockets it can see; one that was still opening has to notice by itself.
+        if not multi_user_enabled() or await asyncio.to_thread(auth.still_signed_in):
+            await _serve_events(websocket)
+        else:
+            with suppress(RuntimeError):  # already closed by the sign-out
+                await websocket.close(code=1008)
+    finally:
+        auth.untrack_socket(websocket)
 
+
+async def _serve_events(websocket: WebSocket) -> None:
     outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     forwarders: dict[str, asyncio.Task] = {}
 
@@ -1938,6 +2097,7 @@ async def events_socket(websocket: WebSocket):
         q = await bus.subscribe(task_id)  # subscribe before replay so nothing slips between
         try:
             try:
+                _need_task(task_id)
                 replay = list(AGENT_RUNTIME.public_state(task_id).get("agent_events") or [])
             except KeyError:
                 await outbox.put({"task_id": task_id, "type": "not_found"})
@@ -1966,7 +2126,7 @@ async def events_socket(websocket: WebSocket):
                 msg = await asyncio.wait_for(outbox.get(), timeout=_WS_PING_SECONDS)
             except asyncio.TimeoutError:
                 msg = {"type": "ping"}
-            await websocket.send_text(json.dumps(msg, default=str))
+            await websocket.send_text(hide_server_paths(json.dumps(msg, default=str)))
 
     writer_task = asyncio.create_task(writer())
     try:
@@ -1999,11 +2159,13 @@ async def events_socket(websocket: WebSocket):
 async def session_snapshot(task_id: str, response: Response):
     try:
         response.headers["Cache-Control"] = "no-store"
+        _need_task(task_id)
         return AGENT_RUNTIME.session_response(task_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from None
 
 
 async def cleanup(task_id: str):
-    AGENT_RUNTIME.cleanup(task_id)
+    if _can_use_task(task_id):
+        AGENT_RUNTIME.cleanup(task_id)
     return {"status": "ok", "task_id": task_id}

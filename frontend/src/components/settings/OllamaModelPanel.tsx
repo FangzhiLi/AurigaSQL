@@ -1,3 +1,4 @@
+import { copyText } from "../../lib/copyText";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowUpRight,
@@ -862,7 +863,7 @@ function RecommendedModels(props: { heading: string }) {
 
   async function copy(name: string) {
     try {
-      await navigator.clipboard.writeText(`ollama pull ${name}`);
+      await copyText(`ollama pull ${name}`);
     } catch {
       return; // Clipboard blocked: the command stays on screen to copy by hand.
     }

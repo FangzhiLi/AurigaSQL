@@ -1,4 +1,5 @@
 import { BFF_BASE } from "./client";
+import { requestUser } from "./requestUser";
 import { isStreamEvent, type EventStreamHandle, type StreamEvent } from "./eventStream";
 
 /**
@@ -32,8 +33,9 @@ type ServerMessage =
 const MAX_RETRY_MS = 10_000;
 const OPEN = 1; // WebSocket.OPEN
 
-export function eventSocketUrl(base = BFF_BASE): string {
-  return `${base.replace(/^http/, "ws")}/ws`;
+export function eventSocketUrl(base = BFF_BASE, userId = requestUser()): string {
+  const user = userId ? `?user=${encodeURIComponent(userId)}` : "";
+  return `${base.replace(/^http/, "ws")}/ws${user}`;
 }
 
 export class EventSocket {
@@ -43,7 +45,7 @@ export class EventSocket {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
-    private readonly url: string,
+    private readonly url: string | (() => string),
     private readonly createSocket: (url: string) => WebSocket = (u) => new WebSocket(u),
   ) {}
 
@@ -68,7 +70,7 @@ export class EventSocket {
 
   private connect() {
     if (this.ws || this.retryTimer) return;
-    const ws = this.createSocket(this.url);
+    const ws = this.createSocket(typeof this.url === "string" ? this.url : this.url());
     this.ws = ws;
     ws.onopen = () => {
       if (this.ws !== ws) return;
@@ -140,6 +142,6 @@ let shared: EventSocket | null = null;
 
 /** Subscribe to one task's events over the tab's shared socket. */
 export function openTaskStream(taskId: string, callbacks: TaskStreamCallbacks, after = -1): EventStreamHandle {
-  shared ??= new EventSocket(eventSocketUrl());
+  shared ??= new EventSocket(() => eventSocketUrl());
   return shared.subscribe(taskId, callbacks, after);
 }

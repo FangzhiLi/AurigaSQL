@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from data.models import DataSource
+from data.scope import source_key
 from data.writes.adapters import RowChange, RowTxn, WriteAdapter, decode_value
 from data.writes.errors import EngineConflict, WriteConflict  # WriteConflict is re-exported here
 from data.writes.guard import WriteRejected, WriteStatement, parse_write_statement
@@ -64,10 +65,10 @@ _source_locks: dict[str, threading.Lock] = {}
 _source_locks_guard = threading.Lock()
 
 
-def source_lock(source_id: str) -> threading.Lock:
-    """One lock per data source, shared by every WriteService (and revert) instance for it."""
+def source_lock(key: str) -> threading.Lock:
+    """One lock per data source and owner (see data.scope.source_key), shared by every WriteService (and revert) instance for it."""
     with _source_locks_guard:
-        return _source_locks.setdefault(source_id, threading.Lock())
+        return _source_locks.setdefault(key, threading.Lock())
 
 
 @dataclass
@@ -207,7 +208,7 @@ class WriteService:
         self.source = source
         self.adapter = adapter
         self.log = log
-        self._lock = source_lock(source.id)
+        self._lock = source_lock(source_key(source))
         self._plans: dict[str, RevertPlan] = {}
 
     def preview(self, *, task_id: str, turn: int, sql: str, thread_label: str = "") -> WriteRecord:

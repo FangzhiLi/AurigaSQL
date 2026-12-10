@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from data.models import DataSource
 from shared.config import CONFIG_DIR
+from shared.users import User, require_user
 from data.connections.validation import (
     ConnectionEngine,
     PostgresSslMode,
@@ -62,14 +63,41 @@ class ConnectionFile(BaseModel):
     connections: list[StoredConnection] = Field(default_factory=list)
 
 
-def ensure_config_dir() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+def _config_dir(user: Optional[User]) -> Path:
+    user = require_user(user)
+    path = CONFIG_DIR if user is None else user.root / "config"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _connections_path(user: Optional[User]) -> Path:
+    return CONNECTIONS_PATH if require_user(user) is None else _config_dir(user) / CONNECTIONS_PATH.name
+
+
+def imported_databases_dir(user: Optional[User] = None) -> Path:
+    return IMPORTED_DATABASES_DIR if require_user(user) is None else _config_dir(user) / IMPORTED_DATABASES_DIR.name
+
+
+def usable_path(path: str, user: Optional[User] = None) -> str:
+    """The file a connection may open for this path.
+
+    With several users, only files the person uploaded themselves, given by bare name: any other
+    path could be someone else's database. Otherwise the path is the user's own and used as it is.
+    """
+    if require_user(user) is None:
+        return path
+    name = path.strip()
+    folder = imported_databases_dir(user)
+    if not name:
+        raise ValueError("Choose a database file to upload.")
+    if name in {".", ".."} or "/" in name or "\\" in name or not (folder / name).is_file() or (folder / name).is_symlink():
+        raise ValueError("Upload the database file. Paths on the server can't be used.")
+    return str(folder / name)
 
 
 @contextmanager
-def _locked_file() -> Iterator[None]:
-    ensure_config_dir()
-    with open(LOCK_PATH, "a+", encoding="utf-8") as lock_file:
+def _locked_file(user: Optional[User]) -> Iterator[None]:
+    with open(_config_dir(user) / LOCK_PATH.name, "a+", encoding="utf-8") as lock_file:
         try:
             import fcntl
 
@@ -85,7 +113,6 @@ def _locked_file() -> Iterator[None]:
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    ensure_config_dir()
     fd, tmp_path = tempfile.mkstemp(prefix=f"{path.name}.", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp:
@@ -101,21 +128,22 @@ def _atomic_write_text(path: Path, text: str) -> None:
             pass
 
 
-def load_connection_file() -> ConnectionFile:
-    ensure_config_dir()
-    if not CONNECTIONS_PATH.exists():
+def load_connection_file(user: Optional[User] = None) -> ConnectionFile:
+    _config_dir(user)
+    path = _connections_path(user)
+    if not path.exists():
         return ConnectionFile()
     try:
-        payload = json.loads(CONNECTIONS_PATH.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"))
         return ConnectionFile.model_validate(payload)
     except (OSError, json.JSONDecodeError, ValidationError) as exc:
         logger.warning("Invalid user_connections.json, falling back to empty config: %s", exc)
         return ConnectionFile()
 
 
-def save_connection_file(data: ConnectionFile) -> None:
-    with _locked_file():
-        _atomic_write_text(CONNECTIONS_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+def save_connection_file(data: ConnectionFile, user: Optional[User] = None) -> None:
+    with _locked_file(user):
+        _atomic_write_text(_connections_path(user), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
 
 
 def _normalize_id(name: str, engine: str) -> str:
@@ -123,12 +151,12 @@ def _normalize_id(name: str, engine: str) -> str:
     return base or f"{engine}-connection"
 
 
-def list_connections() -> list[StoredConnection]:
-    return load_connection_file().connections
+def list_connections(user: Optional[User] = None) -> list[StoredConnection]:
+    return load_connection_file(user).connections
 
 
-def get_connection(connection_id: str) -> Optional[StoredConnection]:
-    for connection in list_connections():
+def get_connection(connection_id: str, user: Optional[User] = None) -> Optional[StoredConnection]:
+    for connection in list_connections(user):
         if connection.id == connection_id:
             return connection
     return None
@@ -145,6 +173,7 @@ def create_connection(
     username: str = "",
     password: str = "",
     sslmode: PostgresSslMode = "prefer",
+    user: Optional[User] = None,
 ) -> StoredConnection:
     label = name.strip()
     if not label:
@@ -172,12 +201,12 @@ def create_connection(
         if not ok:
             raise ValueError(message)
     else:
-        ok, message, normalized_path = validate_local_database(engine, path)
+        ok, message, normalized_path = validate_local_database(engine, usable_path(path, user))
         if not ok or normalized_path is None:
             raise ValueError(message)
 
-    with _locked_file():
-        data = load_connection_file()
+    with _locked_file(user):
+        data = load_connection_file(user)
         existing_ids = {connection.id for connection in data.connections}
         connection_id = _normalize_id(label, engine)
         suffix = 2
@@ -201,7 +230,7 @@ def create_connection(
             updated_at=now,
         )
         data.connections.append(connection)
-        _atomic_write_text(CONNECTIONS_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+        _atomic_write_text(_connections_path(user), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
         return connection
 
 
@@ -216,9 +245,10 @@ def update_connection(
     username: Optional[str] = None,
     password: Optional[str] = None,
     sslmode: Optional[PostgresSslMode] = None,
+    user: Optional[User] = None,
 ) -> StoredConnection:
-    with _locked_file():
-        data = load_connection_file()
+    with _locked_file(user):
+        data = load_connection_file(user)
         for idx, current in enumerate(data.connections):
             if current.id != connection_id:
                 continue
@@ -261,42 +291,42 @@ def update_connection(
                 updated.password = next_password
                 updated.sslmode = next_sslmode
             elif path is not None:
-                ok, message, normalized_path = validate_local_database(current.engine, path)
+                ok, message, normalized_path = validate_local_database(current.engine, usable_path(path, user))
                 if not ok or normalized_path is None:
                     raise ValueError(message)
                 updated.path = str(normalized_path)
             updated.updated_at = utc_now_iso()
             data.connections[idx] = updated
-            _atomic_write_text(CONNECTIONS_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+            _atomic_write_text(_connections_path(user), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
             if current.path and current.path != updated.path:
-                _remove_unused_import(current.path, data.connections)
+                _remove_unused_import(current.path, data.connections, user)
             return updated
     raise KeyError(connection_id)
 
 
-def delete_connection(connection_id: str) -> None:
-    with _locked_file():
-        data = load_connection_file()
+def delete_connection(connection_id: str, user: Optional[User] = None) -> None:
+    with _locked_file(user):
+        data = load_connection_file(user)
         removed = [connection for connection in data.connections if connection.id == connection_id]
         connections = [connection for connection in data.connections if connection.id != connection_id]
         if not removed:
             raise KeyError(connection_id)
         data.connections = connections
-        _atomic_write_text(CONNECTIONS_PATH, json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
+        _atomic_write_text(_connections_path(user), json.dumps(data.model_dump(), indent=2, ensure_ascii=True) + "\n")
         for connection in removed:
             if connection.path:
-                _remove_unused_import(connection.path, connections)
+                _remove_unused_import(connection.path, connections, user)
 
 
-def _remove_unused_import(path: str, remaining: list[StoredConnection]) -> None:
+def _remove_unused_import(path: str, remaining: list[StoredConnection], user: Optional[User]) -> None:
     """Delete an uploaded database copy once no connection points at it.
 
-    Only files inside IMPORTED_DATABASES_DIR are touched; a path the user typed in
+    Only files inside the uploads folder are touched; a path the user typed in
     refers to their own file and is never deleted.
     """
     try:
         target = Path(path).resolve()
-        imports = IMPORTED_DATABASES_DIR.resolve()
+        imports = imported_databases_dir(user).resolve()
     except OSError:
         return
     if not target.is_relative_to(imports) or target == imports:
@@ -309,7 +339,8 @@ def _remove_unused_import(path: str, remaining: list[StoredConnection]) -> None:
         logger.warning("Could not remove unused imported database %s: %s", target, exc)
 
 
-def connection_to_source(connection: StoredConnection) -> DataSource:
+def connection_to_source(connection: StoredConnection, user: Optional[User] = None) -> DataSource:
+    user = require_user(user)
     dsn = None
     if connection.engine in {"postgres", "mysql"}:
         if connection.engine == "postgres":
@@ -369,6 +400,7 @@ def connection_to_source(connection: StoredConnection) -> DataSource:
         connection_id=connection.id,
         description=_connection_description(connection),
         reason="" if ok else message,
+        owner_root=user.root if user else None,
     )
 
 
@@ -382,28 +414,30 @@ def _connection_description(connection: StoredConnection) -> str:
     return f"User {connection.engine.upper()} local file connection"
 
 
-def list_connection_sources() -> list[DataSource]:
-    return [connection_to_source(connection) for connection in list_connections()]
+def list_connection_sources(user: Optional[User] = None) -> list[DataSource]:
+    return [connection_to_source(connection, user) for connection in list_connections(user)]
 
 
-def resolve_connection_source(source_id: str) -> DataSource:
+def resolve_connection_source(source_id: str, user: Optional[User] = None) -> DataSource:
     prefix = "connection:"
     if not source_id.startswith(prefix):
         raise KeyError(source_id)
-    connection = get_connection(source_id[len(prefix):])
+    connection = get_connection(source_id[len(prefix):], user)
     if not connection:
         raise KeyError(source_id)
-    return connection_to_source(connection)
+    return connection_to_source(connection, user)
 
 
-def connection_public_dict(connection: StoredConnection) -> dict:
-    source = connection_to_source(connection)
+def connection_public_dict(connection: StoredConnection, user: Optional[User] = None) -> dict:
+    source = connection_to_source(connection, user)
+    # With several users a file is known by its name in the person's uploads; see usable_path.
+    path = Path(connection.path).name if require_user(user) is not None and connection.path else connection.path
     payload = {
         "id": connection.id,
         "name": connection.name,
         "engine": connection.engine,
         "mode": connection.mode,
-        "path": "" if connection.engine in {"postgres", "mysql"} else connection.path,
+        "path": "" if connection.engine in {"postgres", "mysql"} else path,
         "host": connection.host if connection.engine in {"postgres", "mysql"} else "",
         "port": connection.port if connection.engine in {"postgres", "mysql"} else None,
         "database": connection.database if connection.engine in {"postgres", "mysql"} else "",
@@ -414,7 +448,7 @@ def connection_public_dict(connection: StoredConnection) -> dict:
             if connection.engine == "postgres"
             else mask_mysql_location(connection.host, connection.port, connection.database, connection.username)
             if connection.engine == "mysql"
-            else connection.path
+            else path
         ),
         "ready": source.ready,
         "reason": source.reason,
