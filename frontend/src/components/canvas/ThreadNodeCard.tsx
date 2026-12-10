@@ -314,7 +314,8 @@ function ValidationStatusCard({ result }: { result?: string }) {
 }
 
 /** Icon-only copy button that sits left of a card's label (or of a tool row
- *  inside a tool group). Copies just that card's content. */
+ *  inside a tool group); on a question, at the right with delete. Copies just
+ *  that card's content. */
 function CardCopyButton(props: { card: CopyableCard; compact?: boolean; className?: string }) {
   const [copied, setCopied] = useState(false);
   const resetRef = useRef<number | null>(null);
@@ -367,7 +368,7 @@ function QuestionLabel({ followUp }: { followUp: boolean }) {
   const label = <span className="text-[11px] font-medium text-accent">{followUp ? "Follow-up" : "You asked"}</span>;
   if (!account) return label;
   return (
-    <span className="order-first -my-0.5 mr-0.5 flex items-center gap-1.5">
+    <span className="-my-0.5 flex items-center gap-1.5">
       <UserAvatar user={account.user} size="xs" />
       {label}
     </span>
@@ -1018,11 +1019,20 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             {tn.kind === "question" && (
               <div className="mb-1">
                 <div className="flex items-center gap-1">
-                  <CardCopyButton card={tn} compact={compact} />
                   <QuestionLabel followUp={Boolean(branchOrigin)} />
-                  {data.onDeleteThread && (
-                    <DeleteThreadButton onDelete={data.onDeleteThread} followUps={data.deleteFollowUps} compact={compact} />
-                  )}
+                  <span className="ml-auto flex shrink-0 items-center gap-1">
+                    <CardCopyButton
+                      card={tn}
+                      compact={compact}
+                      // Rests in delete's place, and makes way when delete appears.
+                      className={data.onDeleteThread
+                        ? cn("transition group-hover:translate-x-0 group-has-[:focus-visible]:translate-x-0", compact ? "translate-x-6" : "translate-x-[26px]")
+                        : "-mr-1"}
+                    />
+                    {data.onDeleteThread && (
+                      <DeleteThreadButton onDelete={data.onDeleteThread} followUps={data.deleteFollowUps} compact={compact} />
+                    )}
+                  </span>
                 </div>
                 {branchOrigin && (
                   <div className="mt-0.5 truncate text-[10.5px] font-medium text-faint">
