@@ -52,6 +52,7 @@ from shared.config import LOGS_DIR
 from shared.llm_compat import UserFacingLLMError, friendly_llm_error, llm_call_kwargs
 from shared.model_registry import get_spec, resolve_credentials
 from shared.ollama import warn_if_near_context_limit
+from shared.threads import in_thread
 from shared.users import User, require_user
 
 logger = logging.getLogger(__name__)
@@ -684,4 +685,4 @@ class DbAgentRuntime:
         state = self._sessions.get(task_id)
         if state is None:
             return f"SQL Error: no session for task {task_id}"
-        return await asyncio.to_thread(execute_final_sql, state.data_session, sql)
+        return await in_thread(execute_final_sql, state.data_session, sql)

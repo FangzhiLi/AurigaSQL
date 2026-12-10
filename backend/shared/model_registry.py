@@ -159,6 +159,12 @@ def get_spec(model_id: Optional[str], user: Optional[User] = None) -> ModelSpec:
 NO_KEY = "not-needed"
 
 
+def personal_call_kwargs(model: str) -> dict:
+    """For a person's own model on a shared server. LiteLLM works out the provider of a bare
+    "claude-…" name from the address, and for some addresses then sends the server's own key."""
+    return {"custom_llm_provider": "anthropic"} if model.startswith("claude-") else {}
+
+
 def resolve_credentials(spec: ModelSpec) -> dict:
     out: dict = {}
     if spec.api_base:
@@ -171,6 +177,8 @@ def resolve_credentials(spec: ModelSpec) -> dict:
         out["api_key"] = NO_KEY
     elif spec.provider == "other" and spec.api_base and spec.litellm_model.startswith("openai/"):
         out["api_key"] = NO_KEY
+    if spec.personal:
+        out.update(personal_call_kwargs(spec.litellm_model))
     return out
 
 

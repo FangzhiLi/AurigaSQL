@@ -13,6 +13,7 @@ from api import handlers
 from runtime.runtime import RegistryLiteLLMConnector
 from shared import accounts, llm_profile_store
 from shared.llm_compat import UserFacingLLMError
+from shared.model_registry import NO_KEY
 from shared.users import bind_user
 from multi_user import MultiUserServer
 
@@ -144,6 +145,33 @@ class UserModelsTests(MultiUserServer, unittest.TestCase):
                     self.alex.post(f"/llm/configs/{model_id}/test")
                     self.assertGreater(len(listener.seen), before, "the listener saw no request")
                     self.assertNotIn("SERVER-SECRET", "".join(listener.seen[before:]))
+
+    def test_a_bare_claude_name_is_never_sent_with_another_providers_key(self):
+        names = ("GROQ", "DEEPINFRA", "MISTRAL", "CODESTRAL", "DEEPSEEK", "PERPLEXITYAI", "NVIDIA_NIM", "OLLAMA")
+        environment = {f"{name}_API_KEY": f"SERVER-SECRET-{name}" for name in names}
+        user = accounts.store().login("Alex", existing_ok=True)[0]
+        for base in ("https://api.groq.com/openai/v1", "https://api.mistral.ai/v1", "https://api.deepseek.com/v1", "https://ollama.com"):
+            body = {"label": base, "provider": "other", "model": "claude-x", "api_key": "", "api_base": base}
+            model_id = self.add(self.alex, **body)
+            with self.subTest(base=base), mock.patch.dict(os.environ, environment), \
+                    mock.patch.object(litellm, "completion", side_effect=RuntimeError) as completion:
+                with self.assertRaises(UserFacingLLMError):
+                    RegistryLiteLLMConnector(model_id, user=user).complete([], [])
+                self.alex.post("/branch/answer", json={"question": "why?", "model": model_id})
+                self.alex.post("/llm/configs/test", json={k: v for k, v in body.items() if k != "label"})
+                self.alex.post(f"/llm/configs/{model_id}/test")
+                self.assertEqual(completion.call_count, 4)
+                for call in completion.call_args_list:
+                    self.assertEqual((call.kwargs["custom_llm_provider"], call.kwargs["api_key"]), ("anthropic", NO_KEY))
+
+    def test_an_unexpected_failure_shows_nothing_of_its_cause(self):
+        with mock.patch.object(handlers, "_call_llm_for_selected_model", side_effect=RuntimeError(SHARED_BASE)):
+            reply = self.alex.post("/branch/answer", json={"question": "why?"})
+        self.assertEqual((reply.status_code, reply.json()), (502, {"detail": "branch answer failed"}))
+
+    def test_only_the_admin_sees_where_the_demo_model_runs(self):
+        self.assertEqual(self.alex.get("/local-model/status").json()["api_base"], "")
+        self.assertTrue(self.admin().get("/local-model/status").json()["api_base"])
 
     def test_routes_that_use_the_servers_cloud_account_are_refused(self):
         for model in ("bedrock/claude", "vertex_ai/gemini", "azure/gpt", "sagemaker/x", "anthropic.claude-v2", "gpt-4o", "litellm_proxy/x"):

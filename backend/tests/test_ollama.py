@@ -455,7 +455,7 @@ class KeyStaysWithAddressTests(unittest.TestCase):
         p = self._ollama()
         seen = {}
 
-        def fake(provider, model, key, base):
+        def fake(provider, model, key, base, **_):
             seen["key"] = key
             return True, "ok", "", False
 
@@ -500,7 +500,7 @@ class KeyStaysWithAddressTests(unittest.TestCase):
         p = self._ollama(base="https://ollama.com", key="cloud-secret")
         seen = {}
 
-        def fake(provider, model, key, base):
+        def fake(provider, model, key, base, **_):
             seen["key"] = key
             return True, "ok", "", False
 

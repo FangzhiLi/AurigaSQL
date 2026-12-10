@@ -81,8 +81,12 @@ class AccountStoreTests(unittest.TestCase):
             later = accounts.time.monotonic() + 61
             with mock.patch.object(accounts.time, "monotonic", return_value=later):
                 self.store.try_admin(fresh_hash, "sesame")
-        self.assertTrue(self.store.resolve(fresh).admin)
-        self.assertFalse(self.store.resolve(token).admin)  # the right belongs to one login
+            self.assertTrue(self.store.resolve(fresh).admin)
+            self.assertFalse(self.store.resolve(token).admin)  # the right belongs to one login
+        for code in ("", "changed"):  # a new code ends the rights the old one gave
+            with mock.patch.dict(os.environ, {"AURIGASQL_ADMIN_CODE": code}):
+                self.assertFalse(self.store.resolve(fresh).admin)
+                self.assertFalse(self.store.resolve(token).admin)
 
 
 class ModeTests(unittest.TestCase):

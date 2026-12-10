@@ -51,6 +51,11 @@ def bind_user(user: User | None) -> Iterator[None]:
         _current.reset(token)
 
 
+def bound_user() -> User | None:
+    """The user this code runs for, or None, also in multi-user mode (work done at startup)."""
+    return _current.get() if multi_user_enabled() else None
+
+
 def require_user(user: User | None) -> User | None:
     """The user to work for; None only when multi-user mode is off."""
     if not multi_user_enabled():

@@ -33,7 +33,7 @@ class SavedKeyAddressTests(unittest.TestCase):
         """The key the connection test would send, or None if the request was refused before anything was sent."""
         seen = {}
 
-        def fake(provider, model, key, base):
+        def fake(provider, model, key, base, **_):
             seen["key"] = key
             return True, "ok", "", False
 

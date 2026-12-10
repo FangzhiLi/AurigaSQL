@@ -8,6 +8,7 @@ from fastapi.routing import APIWebSocketRoute
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from api import auth
 from api.app import create_app
 from multi_user import MultiUserServer
 
@@ -87,6 +88,14 @@ class LoginRequiredTests(MultiUserServer, unittest.TestCase):
         self.assertEqual(client.get("/workspace").json()["chats"], [])
         with self.assertRaises(WebSocketDisconnect), client.websocket_connect(f"/ws?user={alex}"):
             pass
+
+    def test_an_event_socket_that_opens_during_a_sign_out_is_closed(self):
+        client = self.client("Alex")
+        with mock.patch.object(auth, "still_signed_in", return_value=False), client.websocket_connect("/ws") as ws:
+            with self.assertRaises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+        self.assertEqual(closed.exception.code, 1008)
+        self.assertFalse(auth._sockets)
 
     def test_rename(self):
         alex, _ = self.client("Alex"), self.client("Priya")

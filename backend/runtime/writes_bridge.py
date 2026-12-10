@@ -20,6 +20,7 @@ from data.writes.guard import WriteRejected
 from data.writes.log import WriteRecord
 from data.writes.registry import service_for
 from data.writes.service import RevertPlan, WriteConflict, WriteService
+from shared.threads import in_thread
 
 if TYPE_CHECKING:
     from runtime.runtime import DbAgentRuntime, SessionState
@@ -114,7 +115,7 @@ class WriteBridge:
         source = state.data_session.source
         try:
             service = service_for(source)
-            rec = await asyncio.to_thread(
+            rec = await in_thread(
                 service.preview, task_id=state.task_id, turn=state.turn, sql=sql,
                 thread_label=state.user_query[:_THREAD_LABEL_CHARS],
             )
@@ -154,7 +155,7 @@ class WriteBridge:
     ) -> str:
         if decision == "apply":
             try:
-                applied = await asyncio.to_thread(service.apply, rec.id)
+                applied = await in_thread(service.apply, rec.id)
             except Exception as exc:  # the service discarded the record and rolled back
                 if not isinstance(exc, WriteConflict):
                     logger.warning("write apply failed task_id=%s write_id=%s: %s", state.task_id, rec.id, exc)
@@ -177,7 +178,7 @@ class WriteBridge:
             )
         reason = "declined" if decision == "discard" else decision
         try:
-            rec = await asyncio.to_thread(service.discard, rec.id)
+            rec = await in_thread(service.discard, rec.id)
         except Exception:
             logger.exception("write discard failed task_id=%s write_id=%s", state.task_id, rec.id)
         self._rt._publish_event(state, {"type": "write_discarded", "write_id": rec.id, "reason": reason})
@@ -207,7 +208,7 @@ class WriteBridge:
         source = state.data_session.source
         service = service_for(source)
         try:
-            plan = await asyncio.to_thread(service.plan_revert, [write_id])
+            plan = await in_thread(service.plan_revert, [write_id])
         except KeyError:
             return f"Not reverted (unknown write {write_id})."
         except Exception as exc:
@@ -323,7 +324,7 @@ class WriteBridge:
             wait.decision.set_result("revert")
         outcome: dict[str, Any] = {"status": "conflict", "message": "The revert did not finish."}
         try:
-            records = await asyncio.to_thread(service.execute_revert, revert_id)
+            records = await in_thread(service.execute_revert, revert_id)
             outcome = {"status": "reverted", "revert_id": revert_id, "writes": [write_summary(r) for r in records]}
         except Exception as exc:
             outcome = {"status": "conflict", "message": str(exc)}

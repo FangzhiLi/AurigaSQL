@@ -78,6 +78,12 @@ def admin_code() -> str:
     return os.getenv("AURIGASQL_ADMIN_CODE", "").strip()
 
 
+def _admin_proof(token_hash: str) -> str:
+    """Kept with a login that gave the code, so changing or removing the code ends its rights."""
+    code = admin_code()
+    return _hash(f"{token_hash}:{code}") if code else ""
+
+
 class AccountStore:
     def __init__(self, root: Path) -> None:
         self._root = root
@@ -91,7 +97,7 @@ class AccountStore:
             conn.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, created_at REAL NOT NULL)")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS logins (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), "
-                "last_used REAL NOT NULL, admin INTEGER NOT NULL DEFAULT 0)"
+                "last_used REAL NOT NULL, admin TEXT NOT NULL DEFAULT '')"
             )
 
     def _connect(self) -> "_Connection":
@@ -115,7 +121,7 @@ class AccountStore:
             user = self._user(*row)
             user.root.mkdir(mode=0o700, exist_ok=True)
             conn.execute("DELETE FROM logins WHERE last_used < ?", (now - LOGIN_IDLE_SECONDS,))
-            conn.execute("INSERT INTO logins VALUES (?, ?, ?, 0)", (_hash(token), user.id, now))
+            conn.execute("INSERT INTO logins VALUES (?, ?, ?, '')", (_hash(token), user.id, now))
         return user, token
 
     def resolve(self, token: str | None) -> Login | None:
@@ -132,7 +138,7 @@ class AccountStore:
                 return None
             if now - row[3] > _TOUCH_SECONDS:
                 conn.execute("UPDATE logins SET last_used = ? WHERE token_hash = ?", (now, token_hash))
-        return Login(token_hash, self._user(row[0], row[1]), bool(row[2]))
+        return Login(token_hash, self._user(row[0], row[1]), _admin_proof(token_hash) == row[2] != "")
 
     def logout(self, token: str | None) -> None:
         if token:
@@ -165,7 +171,7 @@ class AccountStore:
                 raise WrongCode
             self._admin_failures = 0
             with self._connect() as conn:
-                conn.execute("UPDATE logins SET admin = 1 WHERE token_hash = ?", (token_hash,))
+                conn.execute("UPDATE logins SET admin = ? WHERE token_hash = ?", (_admin_proof(token_hash), token_hash))
 
 
 class _Connection:
