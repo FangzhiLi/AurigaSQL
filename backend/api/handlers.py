@@ -73,6 +73,7 @@ from data.connections.validation import ConnectionEngine, validate_local_databas
 from data.schema_text import duckdb_schema_text, mysql_schema_text, postgres_schema_text
 from shared.users import User, current_user, multi_user_enabled
 from api import auth
+from api.redact import hide_server_paths
 from api.schemas import (
     AnalyzeRequest,
     AnswerUserRequest,
@@ -1967,7 +1968,7 @@ def _parse_last_event_id(value: str | None) -> int:
 
 
 def _sse_event(index: int, event: dict[str, Any]) -> bytes:
-    return f"id: {index}\ndata: {json.dumps(event, default=str)}\n\n".encode()
+    return f"id: {index}\ndata: {hide_server_paths(json.dumps(event, default=str))}\n\n".encode()
 
 
 async def events_proxy(task_id: str, request: Request):
@@ -2084,7 +2085,7 @@ async def events_socket(websocket: WebSocket):
                 msg = await asyncio.wait_for(outbox.get(), timeout=_WS_PING_SECONDS)
             except asyncio.TimeoutError:
                 msg = {"type": "ping"}
-            await websocket.send_text(json.dumps(msg, default=str))
+            await websocket.send_text(hide_server_paths(json.dumps(msg, default=str)))
 
     writer_task = asyncio.create_task(writer())
     try:
