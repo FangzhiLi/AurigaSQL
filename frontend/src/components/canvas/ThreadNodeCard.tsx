@@ -383,7 +383,7 @@ function DeleteThreadButton(props: { onDelete: () => void; followUps?: number; c
       onDoubleClick={(event) => event.stopPropagation()}
       onMouseLeave={() => setArmed(false)}
       className={cn(
-        "nodrag nopan -my-1 ml-auto flex shrink-0 items-center justify-center gap-1 rounded-md transition-colors",
+        "nodrag nopan -my-1 -mr-1 ml-auto flex shrink-0 items-center justify-center gap-1 rounded-md transition-colors",
         props.compact ? "h-5 min-w-5" : "h-[22px] min-w-[22px]",
         armed
           ? "bg-danger-soft px-1.5 text-[11px] font-medium text-danger"
