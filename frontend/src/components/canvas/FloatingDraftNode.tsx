@@ -4,13 +4,14 @@ import { FOLLOW_UP_HANDLE_TOP, FOLLOW_UP_TARGET_HANDLE } from "./ThreadNodeCard"
 
 /** Room above the box for its tone and copy toolbar; the box itself starts this far down the node. */
 export const DRAFT_CARD_TOP = 56;
-/** Puts the follow-up connector's end on the box's left border instead of just outside it. */
-const DRAFT_HANDLE_INSET = 2;
 import { ArrowUp, Check, Copy, GripVertical, Loader2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ModelPicker } from "../ModelPicker";
 import { CANVAS_TONES, type CanvasToneId } from "../../lib/canvasTones";
 import { scheduleSubmissionNotices } from "../../lib/submissionWait";
+
+/** Puts the follow-up connector's end on the box's left border instead of just outside it. */
+const DRAFT_HANDLE_INSET = 2;
 
 export type FloatingDraftData = {
   onSubmit: (text: string, toneId: CanvasToneId) => boolean | void | Promise<boolean | void>;
