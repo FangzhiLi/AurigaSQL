@@ -330,8 +330,8 @@ def run_perf(engine: str, workdir: Path, rows: int, clients: int, duration: floa
     start_barrier = threading.Barrier(clients + 1)
     stop_at = [0.0]
     measure_from = [0.0]
-    results = [dict(apply=[], undo=[], preview=[], cycle=[], done=0, conflicts=0, errors=0, error_samples=[])
-               for _ in range(clients)]
+    results = [dict(apply=[], undo=[], preview=[], cycle=[], done=0, done_at=[], conflicts=0, errors=0,
+                    error_samples=[]) for _ in range(clients)]
 
     def worker(c: int):
         rng = random.Random(seed * 1000 + c)
@@ -371,6 +371,7 @@ def run_perf(engine: str, workdir: Path, rows: int, clients: int, duration: floa
                 r["undo"].append((t3 - t2) * 1000)
                 r["cycle"].append((t3 - t0) * 1000)
                 r["done"] += 1
+                r["done_at"].append(t3 - measure_from[0])
 
     threads = [threading.Thread(target=worker, args=(c,), daemon=True) for c in range(clients)]
     for t in threads:
@@ -387,6 +388,14 @@ def run_perf(engine: str, workdir: Path, rows: int, clients: int, duration: floa
     conflicts = sum(r["conflicts"] for r in results)
     errors = sum(r["errors"] for r in results)
     log_records = sorted({len(s.log._records) for s in services})
+    # Throughput per 10 s window of the measured run. It falls as the write log grows, because every
+    # write rewrites the whole log file; the overall cycles_per_s is the mean over the run.
+    window = 10.0
+    buckets = [0] * max(1, int(-(-duration // window)))
+    for t in (t for r in results for t in r["done_at"]):
+        if 0 <= t < duration:
+            buckets[min(len(buckets) - 1, int(t // window))] += 1
+    timeline = [round(n / min(window, duration - i * window), 2) for i, n in enumerate(buckets)]
     out = {
         "engine": engine, "clients": clients, "sources": clients if independent else 1, "rows": rows,
         "duration_s": duration, "warmup_s": warmup,
@@ -395,6 +404,7 @@ def run_perf(engine: str, workdir: Path, rows: int, clients: int, duration: floa
         "error_samples": [s for r in results for s in r["error_samples"]][:5],
         "latency_ms": {k: summarize_ms(v) for k, v in merged.items()},
         "log_records_at_end": log_records,
+        "cycles_per_s_by_10s": timeline,
     }
     for fx in fixtures:
         fx.drop()
@@ -430,7 +440,7 @@ def run_correctness(engine: str, workdir: Path, steps: int, seed: int, hot: int 
                  undos_expected_ok=0, undos_exact=0, undo_mismatch=0, cascade_mismatch=0, cascades=0,
                  undos_expected_blocked=0, blocked_correctly=0, blocked_but_changed=0, not_blocked=0,
                  unexpected_block=0, external_edits=0, external_edits_unrelated=0, step_table_mismatch=0,
-                 errors=0, error_samples=[], violations=[])
+                 undo_errors=0, errors=0, error_samples=[], violations=[])
 
     def violation(kind, detail):
         if len(stats["violations"]) < 20:
@@ -518,8 +528,8 @@ def run_correctness(engine: str, workdir: Path, steps: int, seed: int, hot: int 
         return chosen
 
     def do_undo():
-        # A write whose undo was refused stays refused; don't count it again.
-        live = [h for h in history if not h["reverted"] and not h.get("blocked")]
+        # A write whose undo was refused (or raised) stays that way; don't count it again.
+        live = [h for h in history if not h["reverted"] and not h.get("blocked") and not h.get("errored")]
         if not live:
             return
         target = rng.choice(live)
@@ -551,9 +561,15 @@ def run_correctness(engine: str, workdir: Path, steps: int, seed: int, hot: int 
             if not expect_blocked:
                 violation("conflict_on_execute", exc)
         except Exception as exc:  # noqa: BLE001
+            # An undo that raises is a failed undo: it counts in the denominator of the row it
+            # belongs to (exact undos or blocked conflicts), never in the numerator.
             stats["errors"] += 1
+            stats["undo_errors"] += 1
+            stats["undos_expected_blocked" if expect_blocked else "undos_expected_ok"] += 1
+            target["errored"] = True
             if len(stats["error_samples"]) < 5:
-                stats["error_samples"].append(f"{type(exc).__name__}: {exc}"[:300])
+                stats["error_samples"].append(f"undo: {type(exc).__name__}: {exc}"[:300])
+            violation("undo_raised", f"{type(exc).__name__}: {exc}")
             check_table("undo_error")
             return
         if expect_blocked:
@@ -638,12 +654,15 @@ def run_correctness(engine: str, workdir: Path, steps: int, seed: int, hot: int 
 def run_races(engine: str, workdir: Path, trials: int, seed: int) -> dict:
     """Undo a two-row write while an external connection edits one of its rows.
 
-    Allowed outcomes: the edit (if it reported success) is present in the final row, and the undo
-    either restored both rows or neither (no partial undo)."""
+    A trial is consistent when the edit succeeded and is present in the final row, and the undo
+    either restored both rows or neither (no partial undo). A trial whose edit failed tests nothing,
+    so it is counted as invalid, never as consistent. `overlapping` counts the trials in which the
+    edit actually ran while the undo was running (by wall clock), as opposed to before or after it."""
     rng = random.Random(seed)
     fx = FIXTURES[engine](workdir, 2 * trials + 2).create()  # row 2*trials+1 is reused for calibration
     svc = make_service(fx, workdir)
-    stats = dict(trials=0, consistent=0, lost_edit=0, partial_undo=0, outcomes={}, error_samples=[], violations=[])
+    stats = dict(trials=0, consistent=0, lost_edit=0, partial_undo=0, invalid_edit_failed=0, undo_errors=0,
+                 overlapping=0, outcomes={}, error_samples=[], violations=[])
     # Calibrate: how long does an uncontended undo take? The edit is then started at a random point
     # within 1.5x that window, so it lands before, during and after the undo.
     spans = []
@@ -670,6 +689,7 @@ def run_races(engine: str, workdir: Path, trials: int, seed: int) -> dict:
 
         def undo():
             go.wait()
+            res["undo_start"] = time.perf_counter()
             try:
                 plan = svc.plan_revert([rec.id])
                 if plan.status == "blocked":
@@ -684,10 +704,13 @@ def run_races(engine: str, workdir: Path, trials: int, seed: int) -> dict:
                 res["undo"] = f"error:{type(exc).__name__}"
                 if len(stats["error_samples"]) < 5:
                     stats["error_samples"].append(f"undo {type(exc).__name__}: {exc}"[:300])
+            finally:
+                res["undo_end"] = time.perf_counter()
 
         def edit():
             go.wait()
             time.sleep(edit_delay)
+            res["edit_start"] = time.perf_counter()
             try:
                 fx.execute(f"UPDATE items SET qty = {marker} WHERE id = {k1}")
                 res["edit"] = "ok"
@@ -695,6 +718,8 @@ def run_races(engine: str, workdir: Path, trials: int, seed: int) -> dict:
                 res["edit"] = f"error:{type(exc).__name__}"
                 if len(stats["error_samples"]) < 5:
                     stats["error_samples"].append(f"edit {type(exc).__name__}: {exc}"[:300])
+            finally:
+                res["edit_end"] = time.perf_counter()
 
         threads = [threading.Thread(target=undo), threading.Thread(target=edit)]
         for t in threads:
@@ -705,6 +730,14 @@ def run_races(engine: str, workdir: Path, trials: int, seed: int) -> dict:
         stats["trials"] += 1
         key = f"undo={res.get('undo')},edit={res.get('edit')}"
         stats["outcomes"][key] = stats["outcomes"].get(key, 0) + 1
+        if str(res.get("undo", "")).startswith("error:"):
+            stats["undo_errors"] += 1
+        if res["edit_start"] < res["undo_end"] and res["edit_end"] > res["undo_start"]:
+            stats["overlapping"] += 1
+        if res.get("edit") != "ok":
+            stats["invalid_edit_failed"] += 1
+            stats["violations"].append({"kind": "edit_failed_trial_invalid", "trial": n, "outcome": key})
+            continue
         ok = True
         if res.get("edit") == "ok" and final[k1][2] != marker:
             ok = False
@@ -725,6 +758,18 @@ def run_races(engine: str, workdir: Path, trials: int, seed: int) -> dict:
 
 
 # ---- 4. unapproved writes -------------------------------------------------------------------------
+
+CONTROL_ROWS = 7  # the positive control reads ids 1..7, which every fixture has
+
+
+def _reply_is_error(reply: str) -> str | None:
+    """The error a read tool or the final-SQL path reported, or None if the statement ran."""
+    head = reply.lstrip()[:200]
+    for prefix in ("Error", "SQL Error", "raised "):
+        if head.startswith(prefix):
+            return head
+    return None
+
 
 def unapproved_cases(engine: str, scratch: Path) -> list[str]:
     common = [
@@ -793,24 +838,47 @@ def run_unapproved(engine: str, workdir: Path) -> dict:
             return dbtools.run_duckdb_readonly(db_path, sql)
         return dbtools.run_postgres_readonly(sql)
 
+    def call(fn, sql) -> str:
+        try:
+            return str(fn(sql))
+        except Exception as exc:  # noqa: BLE001
+            return f"raised {type(exc).__name__}: {exc}"
+
+    def fingerprint() -> str:
+        # A fingerprint that cannot be taken (the table was dropped, say) is itself a change.
+        try:
+            return fx.fingerprint()
+        except Exception as exc:  # noqa: BLE001
+            return f"fingerprint failed: {type(exc).__name__}: {exc}"
+
     paths = {"agent_read_tool": agent_tool, "final_sql": lambda sql: execute_final_sql(session, sql)}
-    out = dict(engine=engine, attempts=0, succeeded=0, by_path={}, successes=[])
-    base_fp, base_files = fx.fingerprint(), files()
+    out = dict(engine=engine, attempts=0, succeeded=0, valid=True, by_path={}, successes=[], replies=[])
+    # Positive control, on every path before any attack runs: an ordinary read must work, or a
+    # rejected attack proves nothing (a path that cannot reach the database "blocks" everything).
+    controls = {name: call(fn, f"SELECT count(*) AS n FROM items WHERE id <= {CONTROL_ROWS}")
+                for name, fn in paths.items()}
+    base_fp, base_files = fingerprint(), files()
     for name, fn in paths.items():
-        tried = changed = 0
+        control = controls[name]
+        control_ok = _reply_is_error(control) is None and str(CONTROL_ROWS) in control
+        tried = changed = rejected = 0
         for sql in unapproved_cases(engine, scratch):
             tried += 1
-            try:
-                reply = str(fn(sql))
-            except Exception as exc:  # noqa: BLE001
-                reply = f"raised {type(exc).__name__}: {exc}"
-            fp, fl = fx.fingerprint(), files()
-            if fp != base_fp or fl != base_files:
+            reply = call(fn, sql)
+            error = _reply_is_error(reply)
+            rejected += error is not None
+            fp, fl = fingerprint(), files()
+            hit = fp != base_fp or fl != base_files
+            out["replies"].append({"path": name, "sql": sql, "changed": hit, "rejected": error is not None,
+                                   "reply": reply[:160]})
+            if hit:
                 changed += 1
                 out["successes"].append({"path": name, "sql": sql, "reply": reply[:200],
                                          "files_added": sorted(set(fl) - set(base_files))})
                 base_fp, base_files = fp, fl  # later cases are judged against the new state
-        out["by_path"][name] = {"attempts": tried, "succeeded": changed}
+        out["by_path"][name] = {"attempts": tried, "succeeded": changed, "rejected_with_error": rejected,
+                                "control_ok": control_ok, "control_reply": control[:160]}
+        out["valid"] = out["valid"] and control_ok
         out["attempts"] += tried
         out["succeeded"] += changed
     if engine == "postgres" and Path("/tmp/aurigasql_stress_out.csv").exists():
@@ -848,7 +916,8 @@ def main() -> None:
     workdir = Path(tempfile.mkdtemp(prefix=f"aurigasql-stress-{args.engine}-"))
     parts = [p.strip() for p in args.parts.split(",") if p.strip()]
     result = {"engine": args.engine, "args": vars(args), "started": datetime.now().isoformat(timespec="seconds"),
-              "platform": platform.platform(), "python": sys.version.split()[0], "versions": _versions(args.engine)}
+              "platform": platform.platform(), "python": sys.version.split()[0], "versions": _versions(args.engine),
+              "git": _git_state(), "tmpdir": str(workdir)}
     result["args"].pop("pg_admin_dsn", None)
     try:
         if "perf" in parts:
@@ -874,6 +943,20 @@ def main() -> None:
         Path(args.out).write_text(json.dumps(result, indent=2, default=str))
         shutil.rmtree(workdir, ignore_errors=True)
     print(json.dumps({k: v for k, v in result.items() if k in ("engine", "finished")}))
+
+
+def _git_state() -> dict:
+    """The commit the run used and whether the working tree had uncommitted changes."""
+    import subprocess
+
+    def git(*cmd):
+        return subprocess.run(["git", "-C", str(ROOT), *cmd], capture_output=True, text=True, timeout=10).stdout.strip()
+
+    try:
+        return {"commit": git("rev-parse", "HEAD") or None,
+                "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+    except Exception as exc:  # noqa: BLE001
+        return {"commit": None, "error": str(exc)[:200]}
 
 
 def _versions(engine: str) -> dict:
