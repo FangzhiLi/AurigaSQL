@@ -66,6 +66,8 @@ from data.connections.user import (
 )
 from data.connections.validation import ConnectionEngine, validate_local_database
 from data.schema_text import duckdb_schema_text, mysql_schema_text, postgres_schema_text
+from shared.users import multi_user_enabled
+from api import auth
 from api.schemas import (
     AnalyzeRequest,
     AnswerUserRequest,
@@ -1883,7 +1885,7 @@ async def events_proxy(task_id: str, request: Request):
                 yield _sse_event(index, evt)
                 high_water = index
 
-            while True:
+            while await asyncio.to_thread(auth.still_signed_in):
                 try:
                     item = await asyncio.wait_for(q.get(), timeout=20.0)
                     if item.index <= high_water:
@@ -1925,10 +1927,12 @@ async def events_socket(websocket: WebSocket):
     connections per host, so many running chats starved every other request.
     """
     origin = websocket.headers.get("origin")
-    if origin is not None and origin not in _WS_ALLOWED_ORIGINS:
+    # In multi-user mode LoginMiddleware has already checked the login and the origin.
+    if not multi_user_enabled() and origin is not None and origin not in _WS_ALLOWED_ORIGINS:
         await websocket.close(code=1008)
         return
     await websocket.accept()
+    auth.track_socket(websocket)
 
     outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     forwarders: dict[str, asyncio.Task] = {}
@@ -1991,6 +1995,7 @@ async def events_socket(websocket: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
+        auth.untrack_socket(websocket)
         writer_task.cancel()
         for task_id in list(forwarders):
             stop(task_id)
