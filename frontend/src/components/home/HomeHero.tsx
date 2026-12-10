@@ -1,8 +1,12 @@
 import { AurigaMascotIcon } from "./AurigaMascotIcon";
 import { cn } from "../../lib/cn";
+import { greetingName } from "../../lib/userAvatar";
+import { useAccount } from "../../state/accountContext";
 
 export function HomeHero(props: { compact?: boolean; variant?: "default" | "top" }) {
   const top = props.variant === "top";
+  const account = useAccount();
+  const name = account && greetingName(account.user.name);
 
   return (
     <div
@@ -29,10 +33,10 @@ export function HomeHero(props: { compact?: boolean; variant?: "default" | "top"
           className={cn(
             "relative z-10 overflow-hidden font-semibold tracking-tight text-ink transition-all duration-300 ease-out",
             top ? "text-3xl sm:text-4xl" : "text-4xl sm:text-5xl",
-            props.compact ? "max-h-0 pb-0 opacity-0" : "max-h-24 pb-2 opacity-100",
+            props.compact ? "max-h-0 pb-0 opacity-0" : cn("pb-2 opacity-100", name ? "max-h-32" : "max-h-24"),
           )}
         >
-          Hi, I&apos;m <span className="text-accent">Auriga</span>
+          {name ? `Hi ${name},` : "Hi,"} I&apos;m <span className="text-accent">Auriga</span>
           <span className="text-ink">SQL</span>
         </h1>
         <p

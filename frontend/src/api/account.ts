@@ -31,6 +31,15 @@ export const account = {
       adminAvailable: expectBoolean(record.admin_available, "me.admin_available"),
     };
   }),
+  /** Null once signed in; the saved spelling of the name when it is in use and `existingOk` is false. */
+  login: (name: string, existingOk: boolean) =>
+    jsonFetch<string | null>("/auth/login", { json: { name, existing_ok: existingOk }, timeoutMs: 15_000 }, (value) => {
+      const record = expectRecord(value, "login");
+      return record.status === "exists" ? expectString(record.name, "login.name") : null;
+    }),
+  rename: (name: string) =>
+    jsonFetch("/auth/me", { method: "PATCH", json: { name }, timeoutMs: 15_000 }, (value) => readUser(expectRecord(value, "rename").user)),
+  unlockAdmin: (code: string) => jsonFetch("/auth/admin", { json: { code }, timeoutMs: 15_000 }),
   logout: () => jsonFetch("/auth/logout", { method: "POST" }),
   workspace: () => jsonFetch<Workspace>("/workspace", undefined, (value) => {
     const record = expectRecord(value, "workspace");

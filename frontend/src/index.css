@@ -100,6 +100,18 @@
   --color-overlay: var(--overlay);
 }
 
+/* People's avatars: one of five soft colors, in both themes. */
+.user-avatar { --tone: #0f766e; background: color-mix(in oklab, var(--tone) 20%, var(--card)); color: color-mix(in oklab, var(--tone) 82%, #000); }
+.user-avatar[data-tone="1"] { --tone: #b45309; }
+.user-avatar[data-tone="2"] { --tone: #4f46e5; }
+.user-avatar[data-tone="3"] { --tone: #be123c; }
+.user-avatar[data-tone="4"] { --tone: #7c3aed; }
+:root[data-theme="dark"] .user-avatar { background: color-mix(in oklab, var(--tone) 55%, #161616); color: color-mix(in oklab, var(--tone) 25%, #fff); }
+
+.login-page {
+  background: radial-gradient(var(--dot) 1px, transparent 1px) 0 0 / 22px 22px, var(--surface);
+}
+
 html,
 body,
 #root {

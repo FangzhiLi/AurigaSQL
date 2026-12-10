@@ -18,6 +18,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Clock3, Database, FoldVertical, GitBranch, Home, Maximize2, Minimize2, Pause, Plus, RotateCcw, Scan, Settings2, Sparkles, UnfoldVertical, Unplug } from "lucide-react";
+import { UserMenu } from "../account/UserMenu";
 import { CanvasRail } from "./CanvasRail";
 import { CanvasZoomControl } from "./CanvasZoomControl";
 import { CanvasInspector } from "./CanvasInspector";
@@ -1833,6 +1834,7 @@ function CanvasInner(props: {
             >
               <Home className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
             </button>
+            {!props.embedded && <UserMenu variant="avatar" className="mt-3 h-11 w-11" />}
               </div>
             </div>
             {leftPanel && (

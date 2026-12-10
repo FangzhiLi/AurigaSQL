@@ -31,16 +31,19 @@ export function RoundTag({ change, className }: { change: RoundChange | null | u
   );
 }
 
+// The frame's padding and border push the round in; avatars beside it keep their distance from the frame.
+const FRAME_AVATAR_GAP = "[--avatar-gap:25px]";
+
 /** A chat round that changed data sits in a tinted frame; once reverted the frame turns grey and
  *  striped with a dashed edge, the round dims and a "Reverted" tag sits at its top right. A round
  *  that changed nothing renders as before. */
 export function RoundFrame({ change, children }: { change: RoundChange | null | undefined; children: ReactNode }) {
   if (!change) return <div className="flex flex-col gap-3">{children}</div>;
   if (change.state === "changed") {
-    return <div className="flex flex-col gap-3 rounded-2xl border border-accent/30 bg-accent-soft/40 p-3">{children}</div>;
+    return <div className={cn("flex flex-col gap-3 rounded-2xl border border-accent/30 bg-accent-soft/40 p-3", FRAME_AVATAR_GAP)}>{children}</div>;
   }
   return (
-    <div className="reverted-stripes flex flex-col gap-2 rounded-2xl border border-dashed border-faint p-3">
+    <div className={cn("reverted-stripes flex flex-col gap-2 rounded-2xl border border-dashed border-faint p-3", FRAME_AVATAR_GAP)}>
       <div className="flex justify-end">
         <RoundTag change={change} />
       </div>
