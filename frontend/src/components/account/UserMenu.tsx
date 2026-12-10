@@ -10,8 +10,9 @@ const ITEM = "flex h-9 w-full items-center gap-2.5 rounded-[9px] px-2.5 text-lef
 type View = "menu" | "name" | "unsaved";
 
 /** The signed-in person, opening a menu with settings, the name and signing out. "row"
- *  shows the name and opens upward (sidebar); "avatar" is the avatar alone and opens to the right. */
-export function UserMenu({ variant, className }: { variant: "row" | "avatar"; className?: string }) {
+ *  shows the name and opens upward (sidebar); "avatar" is the avatar alone and opens to the right,
+ *  level with the avatar unless `menuClassName` moves it. */
+export function UserMenu({ variant, className, menuClassName }: { variant: "row" | "avatar"; className?: string; menuClassName?: string }) {
   const account = useAccount();
   const openSettings = useOpenSettings();
   const [open, setOpen] = useState(false);
@@ -119,6 +120,7 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
           className={cn(
             "absolute z-40 rounded-[14px] border border-line bg-card p-1.5 text-left shadow-[0_12px_28px_var(--shadow)]",
             variant === "row" ? "bottom-[calc(100%+12px)] left-0 w-full min-w-[220px]" : "bottom-0 left-[calc(100%+12px)] w-60",
+            menuClassName,
           )}
         >
           <div className="mb-1 flex items-center gap-2.5 border-b border-line px-2.5 pb-3 pt-2">

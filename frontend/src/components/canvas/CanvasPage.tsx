@@ -1839,7 +1839,8 @@ function CanvasInner(props: {
             >
               <Home className={props.embedded ? "h-4 w-4" : "h-5 w-5"} />
             </button>
-            {!props.embedded && <UserMenu variant="avatar" className="mt-3 h-11 w-11" />}
+            {/* The menu ends level with the toolbar, past its py-4. */}
+            {!props.embedded && <UserMenu variant="avatar" className="mt-3 h-11 w-11" menuClassName="-bottom-4" />}
               </div>
             </div>
             {leftPanel && (
