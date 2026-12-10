@@ -209,5 +209,7 @@ export function cardLabel(tn: CardContent): string {
     return `${tn.tools.length} ${toolDisplayName(tn.title).toLowerCase()} calls`;
   }
   if (tn.kind === "tool" && "title" in tn && tn.title) return toolCardTitle(tn.title, "summary" in tn ? tn.summary : undefined);
+  // A revert that went through reads as what it did, e.g. on a follow-up's "Continues from".
+  if (tn.kind === "revert_confirm" && !tn.asking) return "Reverted change";
   return cardKindMeta[tn.kind].label;
 }

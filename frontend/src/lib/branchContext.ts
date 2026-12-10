@@ -1,5 +1,6 @@
 import { buildNodes, type ThreadNode } from "./buildNodes";
-import type { Conversation } from "../state/types";
+import { confirmNodesFor } from "./confirmNodes";
+import type { Conversation, WriteRow, WriteSummary } from "../state/types";
 
 /** Per-field cap inside the branch context, and the cap for the whole context. */
 export const BRANCH_FIELD_LIMIT = 2400;
@@ -26,7 +27,67 @@ export function compactForBranchContext(text: string, limit = BRANCH_FIELD_LIMIT
   return `${text.slice(0, limit).trimEnd()}\n...[truncated for branch context]`;
 }
 
-export function formatNodeForBranchContext(node: ThreadNode): string {
+/** Rows a database change touched, as many as fit: the key, then each changed column. A revert
+ *  reads them backwards (after -> before). */
+const CHANGE_ROWS_SHOWN = 10;
+
+function valueText(value: unknown): string {
+  if (value === null || value === undefined) return "NULL";
+  return typeof value === "string" ? `'${value}'` : JSON.stringify(value);
+}
+
+function rowText(row: WriteRow, pk: string[] | undefined, backwards: boolean): string {
+  const from = backwards ? row.after : row.before;
+  const to = backwards ? row.before : row.after;
+  if (from && to) {
+    const keyCols = pk?.length ? pk : [];
+    const key = keyCols.map((col) => `${col}=${String(to[col] ?? from[col])}`).join(", ");
+    const changed = Object.keys(to)
+      .filter((col) => JSON.stringify(from[col]) !== JSON.stringify(to[col]))
+      .map((col) => `${col} ${valueText(from[col])} -> ${valueText(to[col])}`)
+      .join(", ");
+    return `${key ? `${key}: ` : ""}${changed || "no column changed"}`;
+  }
+  return to ? `added ${JSON.stringify(to)}` : `removed ${JSON.stringify(from)}`;
+}
+
+function changeText(write: WriteSummary, backwards: boolean): string {
+  const rows = `${write.rowCount} ${write.rowCount === 1 ? "row" : "rows"}`;
+  const lines = write.rows.slice(0, CHANGE_ROWS_SHOWN).map((row) => `- ${rowText(row, write.pk, backwards)}`);
+  const more = write.rows.length - CHANGE_ROWS_SHOWN;
+  if (more > 0) lines.push(`- ...and ${more} more ${more === 1 ? "row" : "rows"}`);
+  return [`${backwards ? "restored" : write.kind} ${rows} in ${write.table}`, ...lines].join("\n");
+}
+
+function writeStatusText(write: WriteSummary): string {
+  switch (write.status) {
+    case "applied": return "Database change applied";
+    case "reverted": return "Database change applied, then reverted";
+    case "reset": return "Database change applied, then undone when the database was reset";
+    case "discarded":
+      return write.reason === "declined" ? "Database change not applied (the user cancelled it)"
+        : write.reason === "conflict" ? "Database change not applied (the rows changed before it could run)"
+          : "Database change not applied";
+    default: return "Database change waiting for the user";
+  }
+}
+
+function confirmCardText(node: ThreadNode, conv: Conversation | undefined): string {
+  if (!conv) return "";
+  if (node.kind === "write_confirm") {
+    const write = conv.writes?.[node.refId ?? ""];
+    return write ? compactForBranchContext(`${writeStatusText(write)}: ${changeText(write, false)}`) : "";
+  }
+  const outcome = conv.revertOutcomes?.find((o) => o.revertId === node.refId);
+  if (!outcome) return "";
+  const writes = outcome.writeIds.flatMap((id) => (conv.writes?.[id] ? [conv.writes[id]!] : []));
+  const changes = writes.length > 0
+    ? writes.map((w) => changeText(w, true)).join("\n")
+    : `restored ${outcome.restoredRows} ${outcome.restoredRows === 1 ? "row" : "rows"}`;
+  return compactForBranchContext(`The user reverted an earlier database change: ${changes}`);
+}
+
+export function formatNodeForBranchContext(node: ThreadNode, conv?: Conversation): string {
   const parts: string[] = [];
   switch (node.kind) {
     case "question":
@@ -57,6 +118,10 @@ export function formatNodeForBranchContext(node: ThreadNode): string {
     case "agent_text":
       parts.push(`Assistant: ${compactForBranchContext(node.body)}`);
       break;
+    case "write_confirm":
+    case "revert_confirm":
+      parts.push(confirmCardText(node, conv));
+      break;
   }
   return parts.join("\n");
 }
@@ -84,10 +149,10 @@ export function branchContextCards(conversations: Conversation[], target: Branch
   const chain = ancestorChain(conversations, target.parentThreadId);
   return chain.flatMap((conv, index) => {
     const cutAt = index === chain.length - 1 ? target.parentNodeId : chain[index + 1].parentNodeId;
-    const nodes = buildNodes(conv.timeline, conv.title);
+    // Settled database changes and reverts stay in, so the follow-up knows what the data is now.
+    const nodes = confirmNodesFor(conv, buildNodes(conv.timeline, conv.title));
     const end = cutAt ? nodes.findIndex((node) => node.id === cutAt) : -1;
-    const included = (end >= 0 ? nodes.slice(0, end + 1) : nodes)
-      .filter((node) => node.kind !== "write_confirm" && node.kind !== "revert_confirm");
+    const included = (end >= 0 ? nodes.slice(0, end + 1) : nodes).filter((node) => !node.asking);
     return included.map((node, indexInThread) => ({ threadId: conv.id, threadTitle: conv.title, node, indexInThread }));
   });
 }
@@ -98,9 +163,9 @@ function threadHeader(conv: Pick<Conversation, "id" | "database" | "title">): st
   return [`Thread ${conv.id}`, `Database: ${conv.database}`, `Original user query: ${compactForBranchContext(conv.title)}`].join("\n");
 }
 
-function cardText(card: BranchContextCard): string {
+function cardText(card: BranchContextCard, conv: Conversation | undefined): string {
   const { node } = card;
-  return `\n[Card ${card.indexInThread + 1}: ${node.kind}${node.title ? `/${node.title}` : ""}]\n${formatNodeForBranchContext(node)}`;
+  return `\n[Card ${card.indexInThread + 1}: ${node.kind}${node.title ? `/${node.title}` : ""}]\n${formatNodeForBranchContext(node, conv)}`;
 }
 
 /**
@@ -126,7 +191,7 @@ export function buildBranchParentContext(
     "",
   ].join("\n");
   const errorLine = target.anchorError ? `Thread ended with error: ${compactForBranchContext(parent?.error ?? "error")}` : null;
-  const texts = cards.map(cardText);
+  const texts = cards.map((card) => cardText(card, byId.get(card.threadId)));
   const anchorIndex = cards.length - 1;
 
   const render = (firstKept: number, anchorText = texts[anchorIndex]): string => {
