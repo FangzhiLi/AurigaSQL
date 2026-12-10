@@ -40,6 +40,10 @@ POSTGRES_DSN_ENV = "POSTGRES_DSN"
 MYSQL_DSN_ENV = "MYSQL_DSN"
 SQL_QUERY_TIMEOUT_SECS = 60
 
+# The database file of the bound turn. The model fills in the file tools' db_path, so without
+# this a prompt could make them open any database on the machine, including another user's.
+_FILE_DB = "FILE_DB"
+
 # A bound turn must never fall back to another session's process credentials.
 _connection_dsns: ContextVar[dict[str, str | None] | None] = ContextVar("connection_dsns", default=None)
 
@@ -49,6 +53,7 @@ def database_connection_scope(db_type: DBType, db_path: str | None):
     token = _connection_dsns.set({
         POSTGRES_DSN_ENV: db_path if db_type == DBType.POSTGRES else None,
         MYSQL_DSN_ENV: db_path if db_type == DBType.MYSQL else None,
+        _FILE_DB: db_path if db_type in (DBType.SQLITE, DBType.DUCKDB) else None,
     })
     try:
         yield
@@ -59,6 +64,17 @@ def database_connection_scope(db_type: DBType, db_path: str | None):
 def _connection_dsn(name: str) -> str | None:
     bound = _connection_dsns.get()
     return bound.get(name) if bound is not None else os.getenv(name)
+
+
+def _session_db_path(db_path: str) -> str:
+    """The bound session's database file, whatever path the model asked for; outside a session, db_path."""
+    bound = _connection_dsns.get()
+    if bound is None:
+        return db_path
+    path = bound.get(_FILE_DB)
+    if not path:
+        raise ValueError("this session has no database file")
+    return path
 
 
 def dump_json(payload: Any) -> str:
@@ -341,6 +357,7 @@ def _duckdb_qualified_table(name: str) -> str:
 def list_sqlite_tables(db_path: str) -> str:
     full_schema = []
     try:
+        db_path = _session_db_path(db_path)
         if _ensure_db_file(db_path) is None:
             return f"Error fetching tables: database file not found: {db_path}"
         with closing(_connect_readonly(db_path)) as conn:
@@ -363,6 +380,7 @@ def list_sqlite_tables(db_path: str) -> str:
 
 def sample_sqlite_rows(db_path: str, table_name: str, limit: int = 15) -> str:
     try:
+        db_path = _session_db_path(db_path)
         if _ensure_db_file(db_path) is None:
             return f"Error sampling sqlite rows: database file not found: {db_path}"
         with closing(_connect_readonly(db_path)) as conn:
@@ -687,6 +705,7 @@ def run_sqlite_readonly(db_path: str, sql_text: str) -> str:
     if not ok:
         return query
     try:
+        db_path = _session_db_path(db_path)
         if _ensure_db_file(db_path) is None:
             return f"Error executing SQL: database file not found: {db_path}"
         with closing(_connect_readonly(db_path)) as conn:
@@ -703,6 +722,7 @@ def explain_sqlite_query(db_path: str, sql_text: str) -> str:
     if not ok:
         return query
     try:
+        db_path = _session_db_path(db_path)
         if _ensure_db_file(db_path) is None:
             return f"Error explaining SQL: database file not found: {db_path}"
         with closing(_connect_readonly(db_path)) as conn:
@@ -719,6 +739,7 @@ def list_duckdb_tables(db_path: str) -> str:
     # reports the default search_path (typically just `main`), so staging schemas
     # like `main_stg_shopify` would otherwise be invisible to the agent.
     try:
+        db_path = _session_db_path(db_path)
         with _connect_duckdb_readonly(db_path) as conn:
             rows = conn.execute(
                 """
@@ -742,6 +763,7 @@ def list_duckdb_tables(db_path: str) -> str:
 
 def sample_duckdb_rows(db_path: str, table_name: str, limit: int = 15) -> str:
     try:
+        db_path = _session_db_path(db_path)
         limit_value = int(limit)
         if limit_value <= 0:
             return "Error sampling duckdb rows: limit must be positive"
@@ -782,6 +804,7 @@ def run_duckdb_readonly(db_path: str, sql_text: str) -> str:
     if not ok:
         return query
     try:
+        db_path = _session_db_path(db_path)
         with _connect_duckdb_readonly(db_path) as conn:
             rows = conn.execute(query).fetchall()
             columns = [description[0] for description in conn.description] if conn.description else []
