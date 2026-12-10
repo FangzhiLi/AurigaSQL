@@ -42,11 +42,15 @@ export type LlmProfile = {
   available: boolean;
   source: "user" | "env" | string;
   read_only: boolean;
+  /** Set up by the admin for everyone on a shared server. */
+  shared: boolean;
   api_key_masked: string;
 };
 
 export type LlmConfigsResponse = {
   default_model_id: string;
+  /** What people who haven't chosen a default get, on a shared server. */
+  shared_default_id: string;
   profiles: LlmProfile[];
 };
 
@@ -274,6 +278,7 @@ function parseLlmProfile(value: unknown, index: number): LlmProfile {
     available: expectBoolean(record.available, `profiles[${index}].available`),
     source: expectString(record.source, `profiles[${index}].source`),
     read_only: expectBoolean(record.read_only, `profiles[${index}].read_only`),
+    shared: record.shared === true,
     api_key_masked:
       typeof record.api_key_masked === "string" ? record.api_key_masked : "",
   };
@@ -291,6 +296,7 @@ function parseLlmConfigsResponse(value: unknown): LlmConfigsResponse {
   const record = expectRecord(value, "llm configs response");
   return {
     default_model_id: expectString(record.default_model_id, "default_model_id"),
+    shared_default_id: typeof record.shared_default_id === "string" ? record.shared_default_id : "",
     profiles: expectArray(record.profiles, "profiles", parseLlmProfile),
   };
 }
@@ -750,6 +756,7 @@ export const bff = {
     api_base: string;
     enabled: boolean;
     set_default?: boolean;
+    shared?: boolean;
   }) => jsonFetch("/llm/configs", { json: payload, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseCreateLlmConfigResponse),
   ollamaModels: (
     payload: { api_base?: string; api_key?: string; profile_id?: string },
@@ -768,8 +775,8 @@ export const bff = {
   ) => jsonFetch(`/llm/configs/${encodeURIComponent(id)}`, { method: "PATCH", json: payload, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseLlmConfigsResponse),
   deleteLlmConfig: (id: string) =>
     jsonFetch(`/llm/configs/${encodeURIComponent(id)}`, { method: "DELETE", timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseLlmConfigsResponse),
-  setDefaultLlmConfig: (model_id: string) =>
-    jsonFetch("/llm/configs/default", { json: { model_id }, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseLlmConfigsResponse),
+  setDefaultLlmConfig: (model_id: string, shared = false) =>
+    jsonFetch("/llm/configs/default", { json: { model_id, shared }, timeoutMs: SHORT_REQUEST_TIMEOUT_MS }, parseLlmConfigsResponse),
   testLlmConfig: (id: string) =>
     jsonFetch(`/llm/configs/${encodeURIComponent(id)}/test`, { method: "POST", timeoutMs: ROUTE_REQUEST_TIMEOUT_MS }, parseConnectionTestResponse),
   testLlmDraft: (payload: {
@@ -778,6 +785,7 @@ export const bff = {
     model?: string;
     api_key?: string;
     api_base?: string;
+    shared?: boolean;
   }, options?: { timeoutMs?: number }) =>
     jsonFetch("/llm/configs/test", { json: payload, timeoutMs: options?.timeoutMs ?? ROUTE_REQUEST_TIMEOUT_MS }, parseConnectionTestResponse),
   tasks: (limit = 200) =>

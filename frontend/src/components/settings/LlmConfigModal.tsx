@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ChevronDown, KeyRound, Loader2, Plus, Sparkles, Trash
 import { toast } from "sonner";
 import { bff, type LlmConfigsResponse, type LlmProfile, type LocalModelStatus } from "../../api/bff";
 import { cn } from "../../lib/cn";
+import { useAccount, useBackendComputer } from "../../state/accountContext";
 import {
   CUSTOM_MODEL_VALUE,
   LOCAL_DEMO_MODEL,
@@ -15,6 +16,7 @@ import {
   type ModelOption,
   type ProviderId,
 } from "./llmModelOptions";
+import { ManageShared } from "./ManageShared";
 import { OllamaModelPanel, initialOllamaValue, saveOllamaProfile, type OllamaPanelValue } from "./OllamaModelPanel";
 import { initialOllamaLabelInput, modeForBase, ollamaModelName, ollamaProfileLabel } from "./ollama";
 import { apiKeyPlaceholder, keyNeededBeforeConnect, newEndpointError } from "./savedKey";
@@ -150,6 +152,11 @@ export function LlmConfigModal(props: {
   onClose: () => void;
   onModelsChanged: (preferredModelId?: string) => Promise<void> | void;
 }) {
+  // Null in single-user mode, where there is one list of models and nothing is shared.
+  const account = useAccount();
+  const computer = useBackendComputer();
+  /** The form is adding a model for everyone, not for this person. */
+  const [addingShared, setAddingShared] = useState(false);
   const [data, setData] = useState<LlmConfigsResponse | null>(null);
   const [selectedId, setSelectedId] = useState<string>(NEW_ID);
   const [form, setForm] = useState<FormState>(() => formForProvider("openai"));
@@ -185,6 +192,11 @@ export function LlmConfigModal(props: {
   const usesOllamaPanel = form.provider === "ollama" && !demoSelected;
   const ollamaConnectBlocked = usesOllamaPanel && !deletePending && (!ollamaModelName(ollama.model) || Boolean(ollama.blockReason));
 
+  /** With accounts the list always has something to say: whose models are whose. */
+  function hasList(response: LlmConfigsResponse): boolean {
+    return response.profiles.length > 0 || account !== null;
+  }
+
   async function loadConfigs() {
     setLoading(true);
     setError("");
@@ -193,7 +205,8 @@ export function LlmConfigModal(props: {
       setData(response);
       setSelectedId(NEW_ID);
       setDemoSelected(false);
-      setView(response.profiles.length > 0 && !props.startInAdd ? "list" : "form");
+      setAddingShared(false);
+      setView(hasList(response) && !props.startInAdd ? "list" : "form");
     } catch (err) {
       setError(String(err));
     } finally {
@@ -207,10 +220,12 @@ export function LlmConfigModal(props: {
     setDeletePending(false);
     setMessage("");
     setError("");
-    setView(response.profiles.length > 0 ? "list" : "form");
+    setAddingShared(false);
+    setView(hasList(response) ? "list" : "form");
   }
 
-  function startAdd() {
+  function startAdd(shared: boolean) {
+    setAddingShared(shared);
     setSelectedId(NEW_ID);
     setDemoSelected(false);
     setForm(formForProvider("openai"));
@@ -279,7 +294,8 @@ export function LlmConfigModal(props: {
 
   // Embedded: the host panel owns the header, so tell it what this view should be titled.
   const { onHeaderChange } = props;
-  const hasSavedProfiles = (data?.profiles.length ?? 0) > 0;
+  const formTitle = selectedProfile ? "Edit model" : addingShared ? "Add a shared model" : "Add a model";
+  const hasSavedProfiles = data !== null && hasList(data);
   useEffect(() => {
     if (!props.embedded || !onHeaderChange) return;
     if (view !== "form") {
@@ -287,11 +303,11 @@ export function LlmConfigModal(props: {
       return;
     }
     onHeaderChange({
-      title: selectedProfile ? "Edit model" : "Add a model",
+      title: formTitle,
       onBack: hasSavedProfiles && data ? () => showList(data) : undefined,
       backDisabled: saving,
     });
-  }, [props.embedded, onHeaderChange, view, selectedProfile, hasSavedProfiles, data, saving]);
+  }, [props.embedded, onHeaderChange, view, formTitle, hasSavedProfiles, data, saving]);
 
   useEffect(() => () => onHeaderChange?.(null), [onHeaderChange]);
 
@@ -326,6 +342,7 @@ export function LlmConfigModal(props: {
         api_key: form.apiKey || undefined,
         // As typed, even when empty: the test must check the same endpoint the save stores.
         api_base: form.apiBase,
+        shared: addingShared,
       });
       if (!draftTest.ok) {
         const message = draftTest.message || "Connection failed";
@@ -355,12 +372,15 @@ export function LlmConfigModal(props: {
           api_base: form.apiBase,
           enabled: true,
           set_default: false,
+          shared: addingShared,
         });
       }
       setData(response);
+      const shared = selectedProfile?.shared ?? addingShared;
       const refreshedId =
-        response.profiles.find((profile) => profile.model === resolvedModel && profile.provider === form.provider)?.id ??
-        response.default_model_id;
+        response.profiles.find(
+          (profile) => profile.model === resolvedModel && profile.provider === form.provider && profile.shared === shared,
+        )?.id ?? response.default_model_id;
       setForm((current) => ({ ...current, apiKey: "" }));
       toast.success(isEdit ? `${resolvedDisplayName} updated` : `${resolvedDisplayName} added`);
       showList(response);
@@ -383,6 +403,7 @@ export function LlmConfigModal(props: {
         typedLabel: form.profileLabel,
         profile: isEdit ? selectedProfile : null,
         skipTest,
+        shared: addingShared,
         onLoadingModel: setOllamaLoadingLabel,
       });
       if (!outcome.ok) {
@@ -403,15 +424,20 @@ export function LlmConfigModal(props: {
     }
   }
 
-  async function handleSetDefault(profile: LlmProfile) {
-    if (profile.read_only) return;
+  function canBeDefault(profile: LlmProfile): boolean {
+    // A shared model can be someone's default even though only the admin can change it.
+    return !profile.read_only || (profile.shared && profile.source === "user");
+  }
+
+  async function handleSetDefault(profile: LlmProfile, forEveryone = false) {
+    if (!canBeDefault(profile)) return;
     setSaving(true);
     setError("");
     setMessage("");
     try {
-      const response = await bff.setDefaultLlmConfig(profile.id);
+      const response = await bff.setDefaultLlmConfig(profile.id, forEveryone);
       setData(response);
-      toast.success(`${displayLabelForProfile(profile)} is now the default`);
+      toast.success(`${displayLabelForProfile(profile)} is now ${forEveryone ? "everyone's" : account ? "your" : "the"} default`);
       await props.onModelsChanged(response.default_model_id);
     } catch (err) {
       setError(String(err));
@@ -424,7 +450,12 @@ export function LlmConfigModal(props: {
     if (!selectedProfile || readOnly) return;
     setDeletePending(true);
     setError("");
-    setMessage(`Delete ${displayLabelForProfile(selectedProfile)} from local settings? Cancel keeps the saved profile.`);
+    const name = displayLabelForProfile(selectedProfile);
+    setMessage(
+      account
+        ? `Delete ${name}${selectedProfile.shared ? " for everyone" : ""}? Cancel keeps it.`
+        : `Delete ${name} from local settings? Cancel keeps the saved profile.`,
+    );
   }
 
   async function handleConfirmDelete() {
@@ -456,7 +487,7 @@ export function LlmConfigModal(props: {
       setError("");
       return;
     }
-    if (data && data.profiles.length > 0) {
+    if (data && hasList(data)) {
       showList(data);
       return;
     }
@@ -532,7 +563,7 @@ export function LlmConfigModal(props: {
   }
 
   const profiles = data?.profiles ?? [];
-  const canGoBack = view === "form" && profiles.length > 0;
+  const canGoBack = view === "form" && hasSavedProfiles;
   const keyOptional = ["ollama", "other"].includes(form.provider);
   // A saved key is only reused for the endpoint it was saved with.
   const savedKeyContext = {
@@ -543,7 +574,85 @@ export function LlmConfigModal(props: {
   const inputClass =
     "h-11 w-full rounded-xl border border-line bg-card px-3.5 text-[14px] text-ink outline-none transition focus:border-accent disabled:bg-surface disabled:text-muted";
   const labelClass = "text-[12.5px] font-medium text-muted";
-  const title = view === "list" ? "Models" : selectedProfile ? "Edit model" : "Add a model";
+  const title = view === "list" ? "Models" : formTitle;
+
+  const sharedProfiles = profiles.filter((profile) => profile.shared);
+  const ownProfiles = profiles.filter((profile) => !profile.shared);
+  const sectionClass = "text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted";
+
+  function profileRow(profile: LlmProfile) {
+    const isDefault = data?.default_model_id === profile.id;
+    const isDemo = profile.model === LOCAL_DEMO_MODEL.model && profile.api_base === LOCAL_DEMO_MODEL.apiBase;
+    // Someone else's to manage: shown so it can be picked, with nothing to open.
+    const locked = profile.shared && profile.read_only;
+    const Logo = isDemo ? Sparkles : PROVIDER_LOGO[(profile.provider as ProviderId)] ?? KeyRound;
+    return (
+      <div
+        key={profile.id}
+        className="group flex items-center gap-3 rounded-2xl border border-line px-3.5 py-3 transition hover:bg-hover"
+      >
+        <button
+          type="button"
+          onClick={() => startEdit(profile.id)}
+          disabled={locked}
+          title={locked ? undefined : profile.read_only ? "View model" : "Edit model"}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px]">
+            <Logo size={20} className={cn("h-5 w-5", isDemo && "text-accent")} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[14px] font-medium text-ink">{displayLabelForProfile(profile)}</span>
+            <span className="block truncate text-[12px] text-muted">
+              {locked ? (profile.available ? providerLabel(profile.provider) : "Not available right now")
+                : isDemo ? `Demo · runs on ${computer}` : profileListSubtitle(profile, providerLabel(profile.provider))}
+            </span>
+          </span>
+        </button>
+        {account?.admin && profile.shared && (data?.shared_default_id === profile.id ? (
+          <span className="shrink-0 rounded-full bg-hover px-2 py-0.5 text-[11px] font-medium text-muted">Everyone&apos;s default</span>
+        ) : canBeDefault(profile) && (
+          <button
+            type="button"
+            onClick={() => void handleSetDefault(profile, true)}
+            disabled={saving}
+            title="People who haven't chosen their own default get this model"
+            className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted opacity-0 transition hover:bg-card hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-45"
+          >
+            Set for everyone
+          </button>
+        ))}
+        {isDefault ? (
+          <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">Default</span>
+        ) : (
+          canBeDefault(profile) && (
+            <button
+              type="button"
+              onClick={() => void handleSetDefault(profile)}
+              disabled={saving}
+              title="Use this model by default"
+              className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted opacity-0 transition hover:bg-card hover:text-ink group-hover:opacity-100 disabled:opacity-45"
+            >
+              Set default
+            </button>
+          )
+        )}
+      </div>
+    );
+  }
+
+  function addButton(label: string, shared: boolean) {
+    return (
+      <button
+        type="button"
+        onClick={() => startAdd(shared)}
+        className="mt-1 flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line px-4 py-3 text-[14px] font-medium text-muted transition hover:border-accent/50 hover:bg-accent-soft hover:text-accent"
+      >
+        <Plus className="h-4 w-4" />
+        {label}
+      </button>
+    );
+  }
 
   return (
     <div
@@ -601,57 +710,28 @@ export function LlmConfigModal(props: {
                 Loading models…
               </span>
             )}
-            {profiles.map((profile) => {
-              const isDefault = data?.default_model_id === profile.id;
-              const isDemo = profile.model === LOCAL_DEMO_MODEL.model && profile.api_base === LOCAL_DEMO_MODEL.apiBase;
-              const Logo = isDemo ? Sparkles : PROVIDER_LOGO[(profile.provider as ProviderId)] ?? KeyRound;
-              return (
-                <div
-                  key={profile.id}
-                  className="group flex items-center gap-3 rounded-2xl border border-line px-3.5 py-3 transition hover:bg-hover"
-                >
-                  <button
-                    type="button"
-                    onClick={() => startEdit(profile.id)}
-                    title={profile.read_only ? "View model" : "Edit model"}
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                  >
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px]">
-                      <Logo size={20} className={cn("h-5 w-5", isDemo && "text-accent")} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px] font-medium text-ink">{displayLabelForProfile(profile)}</span>
-                      <span className="block truncate text-[12px] text-muted">
-                        {isDemo ? "Demo · runs on this computer" : profileListSubtitle(profile, providerLabel(profile.provider))}
-                      </span>
-                    </span>
-                  </button>
-                  {isDefault ? (
-                    <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">Default</span>
-                  ) : (
-                    !profile.read_only && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSetDefault(profile)}
-                        disabled={saving}
-                        title="Use this model by default"
-                        className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted opacity-0 transition hover:bg-card hover:text-ink group-hover:opacity-100 disabled:opacity-45"
-                      >
-                        Set default
-                      </button>
-                    )
-                  )}
+            {account ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between">
+                  <h3 className={sectionClass}>Shared</h3>
+                  <ManageShared onUnlocked={() => void loadConfigs()} />
                 </div>
-              );
-            })}
-            <button
-              type="button"
-              onClick={startAdd}
-              className="mt-1 flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line px-4 py-3 text-[14px] font-medium text-muted transition hover:border-accent/50 hover:bg-accent-soft hover:text-accent"
-            >
-              <Plus className="h-4 w-4" />
-              Add a model
-            </button>
+                {sharedProfiles.map(profileRow)}
+                {data && sharedProfiles.length === 0 && <p className="text-[13px] text-muted">No shared models yet.</p>}
+                {account.admin && addButton("Add a shared model", true)}
+                <h3 className={cn(sectionClass, "mt-4")}>Yours</h3>
+                {ownProfiles.map(profileRow)}
+                {data && ownProfiles.length === 0 && (
+                  <p className="text-[13px] text-muted">Add a model with your own key. Only you can see and use it.</p>
+                )}
+                {addButton("Add a model", false)}
+              </>
+            ) : (
+              <>
+                {profiles.map(profileRow)}
+                {addButton("Add a model", false)}
+              </>
+            )}
           </div>
         ) : (
           <>
@@ -680,24 +760,29 @@ export function LlmConfigModal(props: {
                   {providerMenuOpen && !readOnly && !isEdit && (
                     <div className="mt-1.5 overflow-hidden rounded-2xl border border-line bg-card p-1.5 shadow-[0_8px_24px_rgba(24,32,28,0.10)]">
                       <div className={cn("flex max-h-60 flex-col gap-0.5", SCROLLBAR)}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDemoSelected(true);
-                            setError("");
-                            setMessage("");
-                            setProviderMenuOpen(false);
-                          }}
-                          className={cn(
-                            "flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[14px] transition",
-                            demoSelected ? "bg-accent-soft text-accent" : "text-ink hover:bg-hover",
-                          )}
-                        >
-                          <Sparkles className="h-[18px] w-[18px] shrink-0 text-accent" />
-                          <span className="flex-1 truncate">{DEMO_PROVIDER_LABEL}</span>
-                          {demoSelected && <Check className="h-4 w-4 shrink-0" />}
-                        </button>
-                        <div className="mx-2 my-0.5 h-px bg-line/70" />
+                        {/* The demo model runs on the server for everyone, so only the admin sets it up. */}
+                        {(!account || addingShared) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDemoSelected(true);
+                                setError("");
+                                setMessage("");
+                                setProviderMenuOpen(false);
+                              }}
+                              className={cn(
+                                "flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[14px] transition",
+                                demoSelected ? "bg-accent-soft text-accent" : "text-ink hover:bg-hover",
+                              )}
+                            >
+                              <Sparkles className="h-[18px] w-[18px] shrink-0 text-accent" />
+                              <span className="flex-1 truncate">{DEMO_PROVIDER_LABEL}</span>
+                              {demoSelected && <Check className="h-4 w-4 shrink-0" />}
+                            </button>
+                            <div className="mx-2 my-0.5 h-px bg-line/70" />
+                          </>
+                        )}
                         {PROVIDERS.map((provider) => {
                           const Logo = PROVIDER_LOGO[provider.id];
                           const active = !demoSelected && provider.id === form.provider;
@@ -734,7 +819,7 @@ export function LlmConfigModal(props: {
 
               {demoSelected ? (
                 <p className="rounded-xl bg-surface px-3.5 py-3 text-[13px] leading-5 text-muted">
-                  Runs on this computer — no API key needed. The first time, it downloads {LOCAL_DEMO_MODEL.sizeLabel}.
+                  Runs on {computer} — no API key needed. The first time, it downloads {LOCAL_DEMO_MODEL.sizeLabel}.
                   Good for trying AurigaSQL; answers are less accurate than hosted models.
                 </p>
               ) : usesOllamaPanel ? (

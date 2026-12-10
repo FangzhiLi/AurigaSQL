@@ -6,6 +6,8 @@ import { buildHistoryItems } from "../../lib/conversationHistory";
 import { useResizable } from "../../lib/useResizable";
 import { ResizeHandle } from "../ResizeHandle";
 import { cn } from "../../lib/cn";
+import { useAccount } from "../../state/accountContext";
+import { UserMenu } from "../account/UserMenu";
 import { useOpenSettings } from "../../state/settingsContext";
 import { SidebarWidthContext } from "../../state/sidebarWidthContext";
 import {
@@ -56,6 +58,7 @@ export function HomeSidebar(props: {
   onOpenLlmConfig?: () => void;
 }) {
   const openSettings = useOpenSettings();
+  const account = useAccount();
   const sidebarState = useContext(SidebarWidthContext);
   const [collapsed, setCollapsed] = useState(false);
   const { width, dragging, onPointerDown } = useResizable({
@@ -249,14 +252,18 @@ export function HomeSidebar(props: {
             <Database className="h-4 w-4" />
           </button>
         )}
-        <button
-          onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
-          title="Settings"
-          aria-label="Settings"
-          className={RAIL_BUTTON}
-        >
-          <Settings2 className="h-4 w-4" />
-        </button>
+        {account ? (
+          <UserMenu variant="avatar" className="mt-auto h-9 w-9" />
+        ) : (
+          <button
+            onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
+            title="Settings"
+            aria-label="Settings"
+            className={RAIL_BUTTON}
+          >
+            <Settings2 className="h-4 w-4" />
+          </button>
+        )}
       </aside>
     );
   }
@@ -452,18 +459,24 @@ export function HomeSidebar(props: {
         )}
       </div>
 
-      <div className="mt-3 border-t border-line px-2 pt-2">
-        <button
-          type="button"
-          onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
-          className="flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left transition hover:bg-hover"
-        >
-          <div className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-soft text-accent">
-            <Settings2 className="h-3.5 w-3.5" />
-          </div>
-          <span className="flex-1 text-[14px] text-ink">Settings</span>
-        </button>
-      </div>
+      {account ? (
+        <div className="mt-3 border-t border-line px-1 pt-2">
+          <UserMenu variant="row" />
+        </div>
+      ) : (
+        <div className="mt-3 border-t border-line px-2 pt-2">
+          <button
+            type="button"
+            onClick={openSettings ? () => openSettings() : props.onOpenLlmConfig}
+            className="flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left transition hover:bg-hover"
+          >
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <Settings2 className="h-3.5 w-3.5" />
+            </div>
+            <span className="flex-1 text-[14px] text-ink">Settings</span>
+          </button>
+        </div>
+      )}
 
       <ResizeHandle edge="right" dragging={dragging} onPointerDown={onPointerDown} />
     </aside>

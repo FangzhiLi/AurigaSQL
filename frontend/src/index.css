@@ -3,8 +3,8 @@
 /* Semantic tokens. Components must ONLY use these via the @theme utilities
    below — never raw palette colors. The theme is chosen by `data-theme` on
    <html> (see src/lib/theme.ts): light (default) or dark.
-   The accent color is chosen separately by `data-accent` (plain default,
-   teal, indigo, violet, amber, yellow), with its own light and dark shades so
+   The accent color is chosen separately by `data-accent` (teal default,
+   plain, indigo, violet, amber, yellow), with its own light and dark shades so
    it stays readable in both. */
 :root {
   color-scheme: light;
@@ -16,7 +16,7 @@
   --faint: #9b9b9b;        /* placeholder / disabled text */
   --line: #e4e4e4;         /* borders */
   --hover: #ebebeb;        /* hover fills */
-  --accent: #161616;       /* accent: plain (monochrome) by default, see [data-accent] below */
+  --accent: #161616;       /* accent: the plain (monochrome) choice; the others are under [data-accent] below */
   --accent-soft: #ebebeb;  /* accent tint fills */
   --accent-ink: #ffffff;   /* text on an accent background */
   --invert: #161616;       /* dark pill / send button background */
@@ -64,12 +64,14 @@
 
 
 /* Accent colors. Light shades pass contrast on white; dark shades on #161616. */
-:root[data-accent="teal"] { --accent: #0f766e; --accent-soft: #e7f5f2; }
+/* The login page is always teal, whatever the last person in this browser chose. */
+:root[data-accent="teal"], .login-page { --accent: #0f766e; --accent-soft: #e7f5f2; }
 :root[data-accent="indigo"] { --accent: #4f46e5; --accent-soft: #eef2ff; }
 :root[data-accent="violet"] { --accent: #7c3aed; --accent-soft: #f5f3ff; }
 :root[data-accent="amber"] { --accent: #b45309; --accent-soft: #fef3c7; }
 :root[data-accent="yellow"] { --accent: #a16207; --accent-soft: #fef9c3; }
-:root[data-theme="dark"][data-accent="teal"] { --accent: #2dd4bf; }
+:root[data-theme="dark"][data-accent="teal"], :root[data-theme="dark"] .login-page { --accent: #2dd4bf; }
+:root[data-theme="dark"] .login-page { --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent); }
 :root[data-theme="dark"][data-accent="indigo"] { --accent: #818cf8; }
 :root[data-theme="dark"][data-accent="violet"] { --accent: #a78bfa; }
 :root[data-theme="dark"][data-accent="amber"] { --accent: #fbbf24; }
@@ -98,6 +100,36 @@
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
   --color-overlay: var(--overlay);
+}
+
+/* The mascot (AurigaMascotIcon), the same whatever the accent color. */
+:root {
+  --mascot-line: #12304a;
+  --mascot-shell: #ffffff;
+  --mascot-teal: #0f8b8d;
+  --mascot-gold: #d9a441;
+  --mascot-visor: #12304a;
+  --mascot-eye: #7fe0db;
+  --mascot-cell: #b7cfd4;
+}
+:root[data-theme="dark"] {
+  --mascot-line: #9db8c4;
+  --mascot-shell: #f4f8f9;
+  --mascot-teal: #2bb3b1;
+  --mascot-gold: #e8b65a;
+}
+
+/* People's avatars, in the accent color. Not --accent-soft: in Plain that is also the hover color behind them. */
+.user-avatar { background: color-mix(in oklab, var(--accent) 20%, var(--card)); color: color-mix(in oklab, var(--accent) 82%, #000); }
+:root[data-theme="dark"] .user-avatar { color: color-mix(in oklab, var(--accent) 82%, #fff); }
+
+/* The browser's own focus ring, shown when moving by keyboard, in the accent color. */
+@layer base {
+  :focus-visible { outline-color: var(--accent); }
+}
+
+.login-page {
+  background: radial-gradient(var(--dot) 1px, transparent 1px) 0 0 / 22px 22px, var(--surface);
 }
 
 html,

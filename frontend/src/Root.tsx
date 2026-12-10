@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import App from "./App";
+import { account } from "./api/account";
 import { SHARED_SERVER } from "./api/client";
+import { LoginPage, ServerProblem } from "./components/account/LoginPage";
+import { AccountContext, type Account } from "./state/accountContext";
 import { openSession, type Session } from "./state/session";
 import type { SyncTrouble } from "./state/workspaceSync";
 
@@ -18,6 +21,27 @@ type Stage =
   | { name: "signed_out" }
   | { name: "failed"; message: string }
   | { name: "ready"; session: Session };
+
+function SignedInApp({ session }: { session: Session }) {
+  const [user, setUser] = useState(session.user);
+  const [admin, setAdmin] = useState(session.admin);
+  const value = useMemo<Account>(() => ({
+    user,
+    admin,
+    adminAvailable: session.adminAvailable,
+    rename: async (name) => setUser(await account.rename(name)),
+    unlockAdmin: async (code) => {
+      await account.unlockAdmin(code);
+      setAdmin(true);
+    },
+    signOut: session.signOut,
+  }), [admin, session, user]);
+  return (
+    <AccountContext.Provider value={value}>
+      <App storage={session.storage} />
+    </AccountContext.Provider>
+  );
+}
 
 function SharedApp() {
   const [stage, setStage] = useState<Stage>({ name: "loading" });
@@ -36,18 +60,10 @@ function SharedApp() {
     open();
   }, [open]);
 
-  if (stage.name === "ready") return <App key={stage.session.user.id} storage={stage.session.storage} />;
-  if (stage.name === "loading") return null;
-  return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
-      <p>{stage.name === "failed" ? stage.message : "Sign in to use AurigaSQL."}</p>
-      {stage.name === "failed" && (
-        <button type="button" onClick={open} className="cursor-pointer underline">
-          Try again
-        </button>
-      )}
-    </main>
-  );
+  if (stage.name === "ready") return <SignedInApp session={stage.session} />;
+  if (stage.name === "signed_out") return <LoginPage onSignedIn={open} />;
+  if (stage.name === "failed") return <ServerProblem message={stage.message} onRetry={open} />;
+  return null;
 }
 
 /** On a shared server people sign in and their chats live there. Otherwise the app runs as it always has. */

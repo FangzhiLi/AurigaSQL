@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { bff, type LlmConfigsResponse, type LlmProfile, type OllamaModelsResponse } from "../../api/bff";
 import { cn } from "../../lib/cn";
+import { useBackendComputer } from "../../state/accountContext";
 import { formatConnectionError } from "./llmModelOptions";
 import {
   DEFAULT_OLLAMA_BASE,
@@ -73,6 +74,8 @@ export async function saveOllamaProfile(args: {
   /** The editable profile being edited; null for a create. */
   profile: LlmProfile | null;
   skipTest?: boolean;
+  /** Create it for everyone on a shared server. */
+  shared?: boolean;
   /** Called with the model's label before a local draft test, which preloads the model. */
   onLoadingModel?: (label: string) => void;
 }): Promise<OllamaSaveOutcome> {
@@ -90,6 +93,7 @@ export async function saveOllamaProfile(args: {
         model: plan.model,
         api_key: plan.apiKey || undefined,
         api_base: plan.apiBase,
+        shared: args.shared,
       },
       { timeoutMs: plan.testTimeoutMs },
     );
@@ -119,6 +123,7 @@ export async function saveOllamaProfile(args: {
     api_base: plan.apiBase,
     enabled: true,
     set_default: false,
+    shared: args.shared,
   });
   const selectId =
     response.created_id ||
@@ -168,6 +173,7 @@ export function OllamaModelPanel(props: {
   hasSavedKey?: boolean;
   disabled?: boolean;
 }) {
+  const computer = useBackendComputer();
   const { value, onChange, profileId, savedApiBase, savedModel, hasSavedKey, disabled } = props;
   const savedMode = savedApiBase !== undefined ? modeForBase(savedApiBase) : null;
   const savedCloudKey = Boolean(profileId) && savedMode === "cloud";
@@ -298,7 +304,7 @@ export function OllamaModelPanel(props: {
     >
       {(
         [
-          ["local", "On this computer"],
+          ["local", `On ${computer}`],
           ["cloud", "Ollama Cloud"],
         ] as const
       ).map(([mode, label]) => {
@@ -351,7 +357,7 @@ export function OllamaModelPanel(props: {
       models={models ?? []}
       selected={value.model}
       cloud={value.mode === "cloud"}
-      notFound={value.mode === "local" && savedNotListed ? "Not found on this computer" : ""}
+      notFound={value.mode === "local" && savedNotListed ? `Not found on ${computer}` : ""}
       placeholder={value.mode === "cloud" ? "Enter your API key to see models" : "No models yet"}
       disabled={disabled}
       onSelect={(name) => selectModel(name)}
@@ -477,7 +483,7 @@ export function OllamaModelPanel(props: {
       <div className="flex flex-col gap-3.5 rounded-2xl border border-line bg-surface p-5">
         <div className="flex items-center gap-2.5">
           <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-danger" aria-hidden="true" />
-          <span className="text-[15px] font-semibold text-ink">Ollama isn't running on this computer</span>
+          <span className="text-[15px] font-semibold text-ink">Ollama isn't running on {computer}</span>
         </div>
         <p className="text-[13.5px] leading-[21px] text-muted">
           AurigaSQL runs local models through Ollama. Install Ollama and open it, then check again. You don't need an API key.
@@ -586,10 +592,10 @@ export function OllamaModelPanel(props: {
   if (result?.reachable) {
     statusLine = runningLine(
       hasModels
-        ? `Ollama is running · ${plural(models!.length, "model")} on this computer`
+        ? `Ollama is running · ${plural(models!.length, "model")} on ${computer}`
         : view === "list-failed"
           ? "Ollama is running"
-          : "Ollama is running · no models on this computer yet",
+          : `Ollama is running · no models on ${computer} yet`,
     );
   }
 
@@ -675,6 +681,7 @@ function ModelSelect(props: {
   onSelect: (name: string) => void;
   onDownload?: () => void;
 }) {
+  const computer = useBackendComputer();
   const { models, selected, onDownload } = props;
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -799,7 +806,7 @@ function ModelSelect(props: {
           >
             {!props.cloud && (
               <span role="presentation" className="px-3 pb-1 pt-1.5 text-[11.5px] font-medium text-faint">
-                On this computer
+                On {computer}
               </span>
             )}
             {models.map((model, index) => {
@@ -856,6 +863,7 @@ function ModelSelect(props: {
 }
 
 function RecommendedModels(props: { heading: string }) {
+  const computer = useBackendComputer();
   const [copied, setCopied] = useState<string | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
 
@@ -907,7 +915,7 @@ function RecommendedModels(props: { heading: string }) {
         </div>
       ))}
       <p className="mt-0.5 text-[12px] leading-[18px] text-muted">
-        When the download finishes, click refresh above. These models run on this computer and can all run SQL.
+        When the download finishes, click refresh above. These models run on {computer} and can all run SQL.
       </p>
     </div>
   );

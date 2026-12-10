@@ -22,6 +22,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { useAccount } from "../../state/accountContext";
+import { UserAvatar } from "../account/UserAvatar";
 import type { ThreadNode } from "../../lib/buildNodes";
 import type { RevertOutcome, RevertPlan, WriteSummary } from "../../state/types";
 import { WriteConfirmCard } from "../writes/WriteConfirmCard";
@@ -312,7 +314,8 @@ function ValidationStatusCard({ result }: { result?: string }) {
 }
 
 /** Icon-only copy button that sits left of a card's label (or of a tool row
- *  inside a tool group). Copies just that card's content. */
+ *  inside a tool group); on a question, at the right with delete. Copies just
+ *  that card's content. */
 function CardCopyButton(props: { card: CopyableCard; compact?: boolean; className?: string }) {
   const [copied, setCopied] = useState(false);
   const resetRef = useRef<number | null>(null);
@@ -356,6 +359,19 @@ function CardCopyButton(props: { card: CopyableCard; compact?: boolean; classNam
     >
       <Icon className="h-3 w-3" />
     </button>
+  );
+}
+
+/** "You asked" or "You followed up", after the person's avatar when someone is signed in. */
+function QuestionLabel({ followUp }: { followUp: boolean }) {
+  const account = useAccount();
+  const label = <span className="text-[11px] font-medium text-accent">{followUp ? "You followed up" : "You asked"}</span>;
+  if (!account) return label;
+  return (
+    <span className="-my-0.5 flex items-center gap-1.5">
+      <UserAvatar user={account.user} size="xs" />
+      {label}
+    </span>
   );
 }
 
@@ -1003,13 +1019,20 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             {tn.kind === "question" && (
               <div className="mb-1">
                 <div className="flex items-center gap-1">
-                  <CardCopyButton card={tn} compact={compact} />
-                  <span className="text-[11px] font-medium text-accent">
-                    {branchOrigin ? "Follow-up" : "You asked"}
+                  <QuestionLabel followUp={Boolean(branchOrigin)} />
+                  <span className="ml-auto flex shrink-0 items-center gap-1">
+                    <CardCopyButton
+                      card={tn}
+                      compact={compact}
+                      // Rests in delete's place, and makes way when delete appears.
+                      className={data.onDeleteThread
+                        ? cn("transition group-hover:translate-x-0 group-has-[:focus-visible]:translate-x-0", compact ? "translate-x-6" : "translate-x-[26px]")
+                        : "-mr-1"}
+                    />
+                    {data.onDeleteThread && (
+                      <DeleteThreadButton onDelete={data.onDeleteThread} followUps={data.deleteFollowUps} compact={compact} />
+                    )}
                   </span>
-                  {data.onDeleteThread && (
-                    <DeleteThreadButton onDelete={data.onDeleteThread} followUps={data.deleteFollowUps} compact={compact} />
-                  )}
                 </div>
                 {branchOrigin && (
                   <div className="mt-0.5 truncate text-[10.5px] font-medium text-faint">
