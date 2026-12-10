@@ -450,9 +450,19 @@ export const FOLLOW_UP_SOURCE_HANDLE = "follow-up-out";
 export const FOLLOW_UP_TARGET_HANDLE = "follow-up-in";
 /** Both ends sit on the header row, so a follow-up level with its card gets a straight line. */
 export const FOLLOW_UP_HANDLE_TOP = 22;
+/** Moves a follow-up handle in from the card's edge, so the connector ends on the
+ *  card's border (under the hover ring) instead of just outside it. */
+export const FOLLOW_UP_HANDLE_INSET = 2;
+/** Marks the element a card draws as its box; the follow-up hover ring goes on it. */
+export const LINK_BOX_CLASS = "canvas-link-box";
 
 export function toolHandleId(toolId: string): string {
   return `tool:${toolId}`;
+}
+
+/** The tool a tool-row handle id belongs to, or null for any other handle. */
+export function toolIdFromHandle(handleId: string | null | undefined): string | null {
+  return handleId?.startsWith("tool:") ? handleId.slice("tool:".length) : null;
 }
 
 const subtleHandleClass = "!h-1 !w-1 !border-0 !bg-transparent";
@@ -533,7 +543,7 @@ function ToolGroupCard(props: {
     <div className="relative flex items-start">
       <button
         onClick={props.onToggle}
-        className="nopan flex h-11 w-[320px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-accent px-4 text-accent-ink shadow-[0_8px_18px_rgba(15,118,110,0.18)] transition-transform hover:scale-[1.02]"
+        className="canvas-link-box nopan flex h-11 w-[320px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-accent px-4 text-accent-ink shadow-[0_8px_18px_rgba(15,118,110,0.18)] transition-transform hover:scale-[1.02]"
         aria-label={props.open ? "Collapse tool group" : "Expand tool group"}
         title={props.title}
       >
@@ -550,7 +560,7 @@ function ToolGroupCard(props: {
             type="source"
             id={toolHandleId(tool.id)}
             position={Position.Right}
-            style={{ top: buttonCenterY }}
+            style={{ top: buttonCenterY, right: FOLLOW_UP_HANDLE_INSET }}
             className={subtleHandleClass}
           />
         ))}
@@ -623,7 +633,7 @@ function ToolGroupCard(props: {
                     type="source"
                     id={toolHandleId(tool.id)}
                     position={Position.Right}
-                    style={{ top: itemHeight / 2 }}
+                    style={{ top: itemHeight / 2, right: FOLLOW_UP_HANDLE_INSET }}
                     className={subtleHandleClass}
                   />
                   {followUpToolId === tool.id && (
@@ -698,6 +708,7 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
       ? cn(cardWidthClass, "transition-shadow")
       : cn(
           cardWidthClass,
+          LINK_BOX_CLASS,
           "rounded-2xl border px-4 py-3 transition-shadow",
           isMe ? "border-line bg-card" : "border-accent/30 bg-card",
           isAnswer && "border-accent bg-accent-soft",
@@ -854,14 +865,18 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
         type="target"
         id={FOLLOW_UP_TARGET_HANDLE}
         position={Position.Left}
-        style={{ top: FOLLOW_UP_HANDLE_TOP }}
+        style={{ top: FOLLOW_UP_HANDLE_TOP, left: FOLLOW_UP_HANDLE_INSET }}
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
       <Handle
         type="source"
         id={FOLLOW_UP_SOURCE_HANDLE}
         position={Position.Right}
-        style={tn.kind === "tool_group" ? { top: FOLLOW_UP_HANDLE_TOP, left: 320, right: "auto" } : { top: FOLLOW_UP_HANDLE_TOP }}
+        style={
+          tn.kind === "tool_group"
+            ? { top: FOLLOW_UP_HANDLE_TOP, left: 320 - FOLLOW_UP_HANDLE_INSET, right: "auto" }
+            : { top: FOLLOW_UP_HANDLE_TOP, right: FOLLOW_UP_HANDLE_INSET }
+        }
         className="!h-1 !w-1 !border-0 !bg-transparent"
       />
 
