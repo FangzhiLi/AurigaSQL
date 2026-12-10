@@ -68,7 +68,7 @@ describe("displayLabelForProfile", () => {
     enabled: true,
     available: true,
     source: "user",
-    read_only: false,
+    read_only: false, shared: false,
     api_key_masked: "",
   });
 
@@ -96,7 +96,7 @@ describe("profileListSubtitle", () => {
     enabled: true,
     available: true,
     source: "user",
-    read_only: false,
+    read_only: false, shared: false,
     api_key_masked: "",
   };
   it("shows the Ollama model name, and Ollama Cloud for a Cloud base", () => {

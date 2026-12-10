@@ -22,6 +22,7 @@ import {
   type UserConnection,
 } from "../../api/bff";
 import { cn } from "../../lib/cn";
+import { useAccount } from "../../state/accountContext";
 import { parseConnectionUri, VALID_SSL_MODES, type PostgresSslMode } from "../../lib/connectionUri";
 import { draftRequest } from "../../lib/draftRequest";
 import { DialectIcon, dialectLabel } from "./DialectIcon";
@@ -48,6 +49,11 @@ type TestFeedback = {
   latencyMs: number;
   schemaPreview: string;
 };
+
+/** An uploaded file's own name; the server puts a random prefix before it. */
+function uploadedFileName(stored: string): string {
+  return stored.replace(/^[0-9a-f]{10}-/, "");
+}
 
 export function DatabaseConnectionPanel(props: {
   onCreated: (source: DataSource) => Promise<void> | void;
@@ -79,6 +85,8 @@ export function DatabaseConnectionPanel(props: {
   const [mode, setMode] = useState<ConnectionMode>(showDemoOption ? "demo" : "postgres");
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
+  // On a shared server a path would be one on the server, so people upload the file instead.
+  const uploadOnly = useAccount() !== null;
   // Why the last picked file was rejected; kept so Test/Save can repeat it instead of "path required".
   const [fileError, setFileError] = useState<string | null>(null);
   const [host, setHost] = useState("127.0.0.1");
@@ -321,7 +329,7 @@ export function DatabaseConnectionPanel(props: {
     setFileError(null);
     invalidateDraftResults();
     if (!name.trim()) {
-      const fileName = selectedPath.split(/[\\/]/).pop() ?? "";
+      const fileName = uploadOnly ? uploadedFileName(selectedPath) : selectedPath.split(/[\\/]/).pop() ?? "";
       setName(fileName.replace(/\.(duckdb|sqlite3?|db)$/i, "") || fileName);
     }
   }
@@ -394,7 +402,7 @@ export function DatabaseConnectionPanel(props: {
       return;
     }
     if (!isNetworkEngine && !path.trim()) {
-      setMessage(fileError ?? "File path is required");
+      setMessage(fileError ?? (uploadOnly ? "Choose a file first" : "File path is required"));
       setMessageTone("error");
       return;
     }
@@ -420,7 +428,7 @@ export function DatabaseConnectionPanel(props: {
       if (result.ok && !name.trim() && isNetworkEngine) {
         setName(database.trim() || host.trim());
       } else if (result.ok && !name.trim() && result.path) {
-        const fileName = result.path.split("/").pop() ?? "";
+        const fileName = uploadOnly ? uploadedFileName(result.path) : result.path.split("/").pop() ?? "";
         setName(fileName.replace(/\.(duckdb|sqlite3?|db)$/i, "") || fileName);
       }
       if (result.ok && result.schema_preview) {
@@ -454,7 +462,7 @@ export function DatabaseConnectionPanel(props: {
       return;
     }
     if (!isNetworkEngine && !path.trim()) {
-      setMessage(fileError ?? "Name and file path are required");
+      setMessage(fileError ?? (uploadOnly ? "Enter a name and choose a file" : "Name and file path are required"));
       setMessageTone("error");
       return;
     }
@@ -992,24 +1000,37 @@ export function DatabaseConnectionPanel(props: {
               ) : (
                 <div>
                   <label htmlFor={pathInputId} className="mb-1 block text-[12px] font-medium text-muted">
-                    File path
+                    {uploadOnly ? "File" : "File path"}
                   </label>
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                    <input
-                      id={pathInputId}
-                      value={path}
-                      onChange={(event) => {
-                        setPath(event.target.value);
-                        setFileError(null);
-                        invalidateDraftResults();
-                      }}
-                      placeholder={
-                        engine === "duckdb"
-                          ? "Enter path or select a .duckdb file"
-                          : "Enter path or select a .sqlite file"
-                      }
-                      className="h-9 w-full rounded-xl border border-line bg-canvas px-3 font-mono text-[12.5px] text-ink outline-none focus:border-accent"
-                    />
+                    {uploadOnly ? (
+                      <output
+                        id={pathInputId}
+                        title={path}
+                        className={cn(
+                          "flex h-9 min-w-0 items-center rounded-xl border border-line bg-surface px-3 text-[12.5px]",
+                          path ? "font-mono text-ink" : "text-faint",
+                        )}
+                      >
+                        <span className="truncate">{path ? uploadedFileName(path) : "No file chosen"}</span>
+                      </output>
+                    ) : (
+                      <input
+                        id={pathInputId}
+                        value={path}
+                        onChange={(event) => {
+                          setPath(event.target.value);
+                          setFileError(null);
+                          invalidateDraftResults();
+                        }}
+                        placeholder={
+                          engine === "duckdb"
+                            ? "Enter path or select a .duckdb file"
+                            : "Enter path or select a .sqlite file"
+                        }
+                        className="h-9 w-full rounded-xl border border-line bg-canvas px-3 font-mono text-[12.5px] text-ink outline-none focus:border-accent"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => void selectFile()}
@@ -1021,7 +1042,7 @@ export function DatabaseConnectionPanel(props: {
                       ) : (
                         <FolderOpen className="h-4 w-4" />
                       )}
-                      Select File
+                      {uploadOnly ? "Upload file" : "Select File"}
                     </button>
                   </div>
                   <input
