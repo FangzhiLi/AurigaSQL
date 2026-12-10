@@ -4,6 +4,11 @@ import { account } from "../../api/account";
 const PRIMARY = "flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-4 py-2 text-[15px] font-semibold text-accent-ink transition hover:opacity-90 disabled:opacity-50";
 const SECONDARY = "flex min-h-11 w-full items-center justify-center rounded-xl border border-line bg-card px-4 py-2 text-[15px] font-medium text-ink transition hover:bg-hover disabled:opacity-50";
 
+/** Reads the new question out, and keeps a second press of Enter from answering it. */
+function focusHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus();
+}
+
 /** The brand over one centered card, for signing in and for when the server can't be reached. */
 export function LoginShell({ children }: { children: ReactNode }) {
   return (
@@ -85,14 +90,14 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
       ) : (
         <div className="flex flex-col gap-5">
           <div className="flex flex-col gap-1.5">
-            <h1 className="text-[24px] font-semibold tracking-tight">Welcome back?</h1>
+            <h1 ref={focusHeading} tabIndex={-1} className="text-[24px] font-semibold tracking-tight outline-none">Welcome back?</h1>
             <p className="text-[14px] leading-normal text-muted [overflow-wrap:anywhere]">
               <span className="font-medium text-ink">{knownName}</span> has been here before. Is that you?
             </p>
           </div>
           {error && <p role="alert" className="text-[13px] leading-snug text-danger">{error}</p>}
           <div className="flex flex-col gap-2.5">
-            <button type="button" autoFocus disabled={busy} onClick={() => void signIn(knownName, true)} className={PRIMARY}>
+            <button type="button" disabled={busy} onClick={() => void signIn(knownName, true)} className={PRIMARY}>
               <span className="min-w-0 truncate">Continue as {knownName}</span>
             </button>
             <button type="button" disabled={busy} onClick={() => { setKnownName(null); setError(""); }} className={SECONDARY}>

@@ -356,7 +356,7 @@ export function LlmConfigModal(props: {
         api_key: form.apiKey,
         api_base: form.apiBase,
       };
-      let response: LlmConfigsResponse & { created_id?: string };
+      let response: LlmConfigsResponse;
       if (isEdit && selectedProfile) {
         response = await bff.updateLlmConfig(selectedProfile.id, {
           label: resolvedDisplayName,
@@ -376,8 +376,11 @@ export function LlmConfigModal(props: {
         });
       }
       setData(response);
+      const shared = selectedProfile?.shared ?? addingShared;
       const refreshedId =
-        response.created_id || (isEdit && selectedProfile?.id) || response.default_model_id;
+        response.profiles.find(
+          (profile) => profile.model === resolvedModel && profile.provider === form.provider && profile.shared === shared,
+        )?.id ?? response.default_model_id;
       setForm((current) => ({ ...current, apiKey: "" }));
       toast.success(isEdit ? `${resolvedDisplayName} updated` : `${resolvedDisplayName} added`);
       showList(response);

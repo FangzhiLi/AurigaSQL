@@ -6,12 +6,16 @@ import { UserAvatar } from "./UserAvatar";
 
 const ITEM = "flex h-9 w-full items-center gap-2.5 rounded-[9px] px-2.5 text-left text-[14px] text-ink transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50";
 
+type View = "menu" | "name" | "unsaved";
+
 /** The signed-in person, opening a menu to edit the name, switch user or sign out. "row" shows the
  *  name and opens upward (sidebar); "avatar" is the avatar alone and opens to the right. */
 export function UserMenu({ variant, className }: { variant: "row" | "avatar"; className?: string }) {
   const account = useAccount();
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [view, setView] = useState<View>("menu");
+  /** The view the menu was just reached from: focus goes to the item that led there. */
+  const [backFrom, setBackFrom] = useState<View | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -41,9 +45,22 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
   const { user } = account;
 
   function toggle() {
-    setEditing(false);
+    setView("menu");
+    setBackFrom(null);
     setError("");
     setOpen((value) => !value);
+  }
+
+  function backToMenu() {
+    setBackFrom(view);
+    setView("menu");
+    setError("");
+  }
+
+  function signOut(discard: boolean) {
+    void run(async () => {
+      if (!(await account!.signOut(discard))) setView("unsaved");
+    });
   }
 
   async function run(action: () => Promise<void>, after?: () => void) {
@@ -106,7 +123,7 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
             <UserAvatar user={user} size="lg" />
             <span className="min-w-0 truncate text-[14px] font-semibold text-ink" title={user.name}>{user.name}</span>
           </div>
-          {editing ? (
+          {view === "name" ? (
             <form onSubmit={saveName} className="flex flex-col gap-2 px-2.5 pb-2 pt-1.5">
               <label htmlFor={nameId} className="text-[12px] font-medium text-muted">Your name</label>
               <input
@@ -120,7 +137,7 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
                 className="h-9 w-full rounded-[10px] border border-line bg-card px-2.5 text-[14px] text-ink focus:border-accent focus:outline-none"
               />
               <div className="flex justify-end gap-1.5">
-                <button type="button" onClick={() => { setEditing(false); setError(""); }} className="h-8 rounded-[9px] px-3 text-[13px] text-muted hover:bg-hover hover:text-ink">
+                <button type="button" onClick={backToMenu} className="h-8 rounded-[9px] px-3 text-[13px] text-muted hover:bg-hover hover:text-ink">
                   Cancel
                 </button>
                 <button type="submit" disabled={busy || !name.trim()} className="h-8 rounded-[9px] bg-accent px-3 text-[13px] font-medium text-accent-ink hover:opacity-90 disabled:opacity-50">
@@ -128,17 +145,31 @@ export function UserMenu({ variant, className }: { variant: "row" | "avatar"; cl
                 </button>
               </div>
             </form>
+          ) : view === "unsaved" ? (
+            <div role="alert" className="flex flex-col gap-3 px-2.5 pb-2 pt-1.5">
+              <p className="text-[13px] leading-snug text-ink">
+                Some changes aren&apos;t saved yet. If you sign out now, they will be lost.
+              </p>
+              <div className="flex flex-col gap-1">
+                <button type="button" disabled={busy} onClick={() => signOut(true)} className="h-8 rounded-[9px] border border-danger/25 text-[13px] font-medium text-danger hover:bg-danger/5 disabled:opacity-50">
+                  Sign out anyway
+                </button>
+                <button type="button" autoFocus disabled={busy} onClick={backToMenu} className="h-8 rounded-[9px] text-[13px] text-muted hover:bg-hover hover:text-ink">
+                  Cancel
+                </button>
+              </div>
+            </div>
           ) : (
             <>
-              <button type="button" className={ITEM} disabled={busy} onClick={() => { setName(user.name); setEditing(true); }}>
+              <button type="button" className={ITEM} disabled={busy} autoFocus={backFrom === "name"} onClick={() => { setName(user.name); setView("name"); }}>
                 <Pencil className="h-4 w-4 text-muted" />
                 Edit name
               </button>
-              <button type="button" className={ITEM} disabled={busy} onClick={() => void run(account.signOut)}>
+              <button type="button" className={ITEM} disabled={busy} onClick={() => signOut(false)}>
                 <ArrowLeftRight className="h-4 w-4 text-muted" />
                 Switch user
               </button>
-              <button type="button" className={ITEM} disabled={busy} onClick={() => void run(account.signOut)}>
+              <button type="button" className={ITEM} disabled={busy} autoFocus={backFrom === "unsaved"} onClick={() => signOut(false)}>
                 <LogOut className="h-4 w-4 text-muted" />
                 Sign out
               </button>

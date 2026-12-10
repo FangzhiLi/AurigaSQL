@@ -10,7 +10,8 @@ export type Account = {
   adminAvailable: boolean;
   rename: (name: string) => Promise<void>;
   unlockAdmin: (code: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  /** Resolves to false, still signed in, when something can't be saved first; `discard` goes on anyway. */
+  signOut: (discard?: boolean) => Promise<boolean>;
 };
 
 export const AccountContext = createContext<Account | null>(null);
