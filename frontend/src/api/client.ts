@@ -1,3 +1,6 @@
+import { withErrorCode } from "../lib/errorCode";
+import { SERVER_PROBLEM, TOO_SLOW, UNREACHABLE, connectionError, connectionMessage } from "./requestErrors";
+
 const DEFAULT_BFF_BASE = "http://127.0.0.1:6003";
 
 function normalizeBaseUrl(value: string | undefined): string {
@@ -34,17 +37,18 @@ function parseJson(text: string): unknown {
 }
 
 export type HttpError = Error & { status: number };
-
-/** FastAPI errors carry a readable `detail`; show that, in full, instead of the raw body. */
+/** The backend's own errors carry a readable `detail`, shown in full. Anything else (a proxy's
+ *  error page, a crash) gets a plain sentence a user can act on, with the status as a small code. */
 export function httpError(response: Response, text: string): HttpError {
   let payload: unknown = null;
   try {
     payload = JSON.parse(text);
   } catch {
-    // Not JSON (proxy error page, plain text); fall back to the status line.
+    // Not JSON: a proxy error page or plain text.
   }
   const detail = isRecord(payload) && typeof payload.detail === "string" ? payload.detail : null;
-  const error = new Error(detail ?? `${response.status} ${response.statusText}: ${text.slice(0, 200)}`) as HttpError;
+  if (detail === null && payload === null) return connectionError(connectionMessage(response.status), response.status) as HttpError;
+  const error = new Error(detail ?? withErrorCode(SERVER_PROBLEM, response.status)) as HttpError;
   error.status = response.status;
   return error;
 }
@@ -83,7 +87,14 @@ export async function jsonFetch<T>(
     opts.method = opts.method ?? "POST";
   }
   try {
-    const r = await fetch(`${BFF_BASE}${path}`, opts);
+    let r: Response;
+    try {
+      r = await fetch(`${BFF_BASE}${path}`, opts);
+    } catch (error) {
+      // fetch rejects with a TypeError when the network or the server is down.
+      if (error instanceof TypeError) throw connectionError(UNREACHABLE);
+      throw error;
+    }
     if (!r.ok) {
       const text = await r.text().catch(() => "");
       throw httpError(r, text);
@@ -100,7 +111,7 @@ export async function jsonFetch<T>(
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError" && didTimeout && timeoutMs) {
-      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s: ${path}`);
+      throw connectionError(TOO_SLOW);
     }
     throw error;
   } finally {

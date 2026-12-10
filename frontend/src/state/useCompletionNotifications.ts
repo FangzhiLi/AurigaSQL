@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { extractAgentResult } from "../lib/extractAgentResult";
 import { notificationSnippet, showDesktopNotification } from "../lib/notifications";
+import { splitErrorCode } from "../lib/errorCode";
 import type { Conversation, ConversationStatus } from "./types";
 
 const RUNNING: ConversationStatus[] = ["starting", "active"];
@@ -17,7 +18,7 @@ function noticeFor(conversation: Conversation): Notice | null {
     case "waiting_user":
       return { kind: "question", body: notificationSnippet(conversation.pendingQuestion) || "The agent has a question for you" };
     case "error":
-      return { kind: "error", body: notificationSnippet(conversation.error) || "Something went wrong" };
+      return { kind: "error", body: notificationSnippet(splitErrorCode(conversation.error ?? "").text) || "Something went wrong" };
     default:
       return null;
   }

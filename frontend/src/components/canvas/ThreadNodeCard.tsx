@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ErrorText } from "../ErrorText";
 import { RoundTag, WriteNote, WriteNoteGate } from "../result/WriteNote";
 import type { RoundChange } from "../../lib/writeState";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
@@ -825,8 +826,8 @@ export function ThreadNodeCard({ data, selected }: NodeProps<CardNode>) {
             <CardCopyButton card={tn} compact={compact} />
             <span className="text-[11px] font-medium text-danger">Error</span>
           </div>
-          <pre className={cn(scrollSurfaceClass, "max-h-[180px] whitespace-pre font-sans text-[13px] leading-snug text-danger")}>
-            {tn.body}
+          <pre className={cn(scrollSurfaceClass, "max-h-[180px] whitespace-pre-wrap break-words font-sans text-[13px] leading-snug text-danger")}>
+            <ErrorText text={tn.body} />
           </pre>
         </div>
         <Handle type="source" position={Position.Bottom} className="!h-1 !w-1 !border-0 !bg-transparent" />

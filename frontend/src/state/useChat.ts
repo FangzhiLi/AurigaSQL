@@ -5,6 +5,7 @@ import { isLivePlan, revertStateForTurn } from "../lib/writeState";
 import { buildRounds } from "../lib/buildRounds";
 import { revertPlacement } from "../lib/confirmNodes";
 import { openTaskStream } from "../api/eventSocket";
+import { isConnectionError } from "../api/requestErrors";
 import type { Action, CanvasScope, Conversation, QueryMode, RevertOutcome, RevertPlan } from "./types";
 import type { DataSource } from "../api/bff";
 import type { CanvasToneId } from "../lib/canvasTones";
@@ -31,13 +32,18 @@ function revertOutcome(conv: Conversation, plan: RevertPlan | null, revertId: st
   return { revertId, turn, writeIds, restoredRows: restoredRows || rows, startedByButton: plan?.startedByButton ?? false };
 }
 
+function httpStatus(error: unknown): number | undefined {
+  return error && typeof error === "object" && "status" in error ? Number((error as { status: unknown }).status) : undefined;
+}
+
 function isSessionNotFound(error: unknown): boolean {
+  if (httpStatus(error) === 404) return true;
   const message = error instanceof Error ? error.message : String(error);
   return /^404(?:\s|:|$)/.test(message);
 }
 
-function httpStatus(error: unknown): number | undefined {
-  return error && typeof error === "object" && "status" in error ? Number((error as { status: unknown }).status) : undefined;
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** `getConversation` lets actions that need the conversation's source and writes read the current state. */
@@ -126,6 +132,31 @@ export function useChat(
       const turn = Symbol();
       stream.turn = turn;
       const isCurrent = () => streams.current.get(taskId) === stream && stream.turn === turn;
+      const sentAfter = stream.lastIndex;
+      /** The turn request failed on its way (a proxy timeout, a dropped connection), yet the
+       *  backend may still be running the turn and streaming it: its session decides. */
+      const checkBackend = (requestError: Error) => {
+        bff
+          .session(taskId)
+          .then(({ state }) => {
+            if (!isCurrent()) return;
+            const events = Array.isArray(state.agent_events) ? state.agent_events.length : 0;
+            const working = state.execution_status === "running" || state.execution_status === "waiting_user";
+            // Still working: its events keep arriving on the open stream.
+            if (working) return;
+            if (events - 1 <= sentAfter) {
+              dispatch({ type: "CONV_ERROR", id: taskId, message: requestError.message });
+              return;
+            }
+            syncSession(taskId, stream, state);
+            unsubscribe(taskId);
+          })
+          .catch((error) => {
+            if (!isCurrent()) return;
+            if (isSessionNotFound(error)) sessionNotFound(taskId);
+            else dispatch({ type: "CONV_ERROR", id: taskId, message: requestError.message });
+          });
+      };
       bff
         .turn(taskId, message, "a-interact", model)
         .then(({ state }) => {
@@ -142,8 +173,10 @@ export function useChat(
           if (!isCurrent() || !stream.handle) return;
           if (isSessionNotFound(error)) {
             sessionNotFound(taskId);
+          } else if (isConnectionError(error)) {
+            checkBackend(error);
           } else {
-            dispatch({ type: "CONV_ERROR", id: taskId, message: String(error) });
+            dispatch({ type: "CONV_ERROR", id: taskId, message: errorMessage(error) });
           }
         });
     },
@@ -247,7 +280,7 @@ export function useChat(
         const response = await bff.branchAnswer(query, parentContext, model);
         dispatch({ type: "LOCAL_BRANCH_ANSWERED", id, answer: response.answer });
       } catch (e) {
-        dispatch({ type: "CONV_ERROR", id, message: String(e) });
+        dispatch({ type: "CONV_ERROR", id, message: errorMessage(e) });
       }
     },
     [dispatch],
@@ -285,7 +318,7 @@ export function useChat(
         .answerUser(taskId, answer)
         .then(() => bff.session(taskId))
         .then((snapshot) => dispatch({ type: "SYNC_SESSION_STATE", id: taskId, state: snapshot.state }))
-        .catch((e) => dispatch({ type: "CONV_ERROR", id: taskId, message: String(e) }));
+        .catch((e) => dispatch({ type: "CONV_ERROR", id: taskId, message: errorMessage(e) }));
     },
     [dispatch],
   );

@@ -3,6 +3,7 @@ import { bff, type DataSource } from "../api/bff";
 import { reducer } from "./reducer";
 import { initialState } from "./types";
 import { useChat } from "./useChat";
+import { TOO_SLOW, connectionError } from "../api/requestErrors";
 
 vi.mock("react", () => ({
   useRef: (current: unknown) => ({ current }),
@@ -292,6 +293,75 @@ describe("chat event subscriptions", () => {
 
     expect(sockets).toHaveLength(1);
     expect(conversation("task")).toMatchObject({ status: "done", rawEvents: events });
+  });
+
+  describe("when the turn request fails before the backend answers it", () => {
+    // A proxy such as Cloudflare gives up on a request after 100s and answers 524 itself, while
+    // the backend keeps running the turn, for instance waiting for the user to confirm a write.
+    const proxyTimeout = () => connectionError(TOO_SLOW, 524);
+    const snapshot = (state: Record<string, unknown>) => ({ task_id: "task", state }) as Awaited<ReturnType<typeof bff.session>>;
+
+    it("keeps following the turn the backend is still running", async () => {
+      const { chat, conversation } = startChats("task");
+      const asked = { type: "user_message", text: "Fix the city names" };
+      vi.mocked(bff.turn).mockRejectedValueOnce(proxyTimeout());
+      vi.mocked(bff.session).mockResolvedValueOnce(snapshot({ execution_status: "waiting_user", agent_events: [asked] }));
+
+      chat.sendMessage("task", "Fix the city names");
+      sockets[0].receive({ task_id: "task", index: 0, event: asked });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(conversation("task")).toMatchObject({ status: "active", error: null, turnInFlight: true, sseConnected: true });
+      sockets[0].receive({ task_id: "task", index: 1, event: { type: "final_answer", text: "Fixed 3 rows" } });
+      sockets[0].receive({ task_id: "task", index: 2, event: { type: "done" } });
+      expect(conversation("task")).toMatchObject({ status: "done", error: null, turnInFlight: false });
+    });
+
+    it("shows the turn the backend finished meanwhile", async () => {
+      const { chat, conversation } = startChats("task");
+      const events = [{ type: "user_message", text: "Query" }, { type: "final_answer", text: "The answer" }, { type: "done" }];
+      vi.mocked(bff.turn).mockRejectedValueOnce(proxyTimeout());
+      vi.mocked(bff.session).mockResolvedValueOnce(snapshot({ execution_status: "done", task_done: true, agent_events: events }));
+
+      chat.sendMessage("task", "Query");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(conversation("task")).toMatchObject({ status: "done", error: null, rawEvents: events, sseConnected: false });
+    });
+
+    it("explains the failure in plain words when the backend never started the turn", async () => {
+      const { chat, conversation } = startChats("task");
+      vi.mocked(bff.turn).mockRejectedValueOnce(proxyTimeout());
+      vi.mocked(bff.session).mockResolvedValueOnce(snapshot({ execution_status: "idle", agent_events: [] }));
+
+      chat.sendMessage("task", "Query");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(conversation("task")).toMatchObject({ status: "error", error: `${TOO_SLOW} (Error 524)`, turnInFlight: false });
+    });
+
+    it("explains the failure when the backend can't be asked either", async () => {
+      const { chat, conversation } = startChats("task");
+      vi.mocked(bff.turn).mockRejectedValueOnce(proxyTimeout());
+      vi.mocked(bff.session).mockRejectedValueOnce(proxyTimeout());
+
+      chat.sendMessage("task", "Query");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(conversation("task")).toMatchObject({ status: "error", error: `${TOO_SLOW} (Error 524)` });
+    });
+
+    it("shows the backend's own error as it is", async () => {
+      const { chat, conversation } = startChats("task");
+      vi.mocked(bff.session).mockClear();
+      vi.mocked(bff.turn).mockRejectedValueOnce(Object.assign(new Error("A turn is already running"), { status: 409 }));
+
+      chat.sendMessage("task", "Query");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(bff.session).not.toHaveBeenCalled();
+      expect(conversation("task")).toMatchObject({ status: "error", error: "A turn is already running" });
+    });
   });
 
   it("unsubscribes on the cancellation event and resumes after it for a follow-up", () => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ErrorText } from "../ErrorText";
 import {
   ArrowUp,
   BarChart3,
@@ -627,7 +628,7 @@ export function AgentResultPage(props: {
                       Something went wrong
                     </div>
                     <pre className="max-h-[160px] overflow-auto whitespace-pre-wrap font-sans text-[13px] leading-relaxed text-danger">
-                      {conv.error}
+                      <ErrorText text={conv.error ?? ""} />
                     </pre>
                   </section>
                 )}
