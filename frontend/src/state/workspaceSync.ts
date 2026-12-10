@@ -6,15 +6,15 @@ const SAVED_VIEW_KEYS = ["sidebar_width", "canvasDb", "currentCanvasWorkId", "ca
 
 const MAX_RETRY_MS = 30_000;
 
-export type WorkspaceStateKey = "app" | "canvas_layout";
-
 /** "retrying": nothing is lost yet. "refused": the server won't take this item, so it isn't retried. */
 export type SyncTrouble = { kind: "retrying" } | { kind: "refused"; message: string };
 
 type SyncOptions = {
   putChat: (id: string, body: object) => Promise<unknown>;
   deleteChat: (id: string) => Promise<unknown>;
-  putState: (key: WorkspaceStateKey, body: object) => Promise<unknown>;
+  putLayout: (canvasId: string, body: object) => Promise<unknown>;
+  deleteLayout: (canvasId: string) => Promise<unknown>;
+  putState: (body: object) => Promise<unknown>;
   /** Called once when saving starts to fail, and with null once everything is saved again. */
   onTrouble: (trouble: SyncTrouble | null) => void;
   delayMs?: number;
@@ -40,6 +40,11 @@ function sameBody(a: object, b: object): boolean {
   return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => Object.is(left[key], right[key]));
 }
 
+/** For comparing layouts, which are rebuilt on every change and don't keep the order of their keys. */
+function layoutText(layout: unknown): string {
+  return JSON.stringify(Object.entries(layout ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 function isRefused(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status;
   return typeof status === "number" && status >= 400 && status < 500 && ![401, 408, 429].includes(status);
@@ -48,10 +53,12 @@ function isRefused(error: unknown): boolean {
 /** Sends what changed in the app's state to the server, at most once per `delayMs`. `loaded` is
  *  what the server already has. */
 export function createWorkspaceSync(
-  { putChat, deleteChat, putState, onTrouble, delayMs = 2000 }: SyncOptions,
+  { putChat, deleteChat, putLayout, deleteLayout, putState, onTrouble, delayMs = 2000 }: SyncOptions,
   loaded: AppState,
+  loadedLayouts: Record<string, unknown> = {},
 ) {
   const chats = new Map(loaded.conversations.map((conversation) => [conversation.id, chatBody(conversation)]));
+  const layouts = new Map(Object.entries(loadedLayouts).map(([id, layout]) => [id, layoutText(layout)]));
   let view = viewBody(loaded);
   // The latest unsent job for each item; a newer one takes the place of an older one.
   const queue = new Map<string, () => Promise<unknown>>();
@@ -99,17 +106,20 @@ export function createWorkspaceSync(
     }
   }
 
-  /** Sends everything queued now. Resolves once it is sent, or an attempt has failed. */
-  async function flush(): Promise<void> {
+  /** Sends everything queued now. Resolves once it is sent, or an attempt has failed: false when
+   *  the server is still missing something. */
+  async function flush(): Promise<boolean> {
     if (sending) await sending;
     clearTimeout(timer);
     timer = undefined;
-    if (stopped || queue.size === 0) return;
     if (sending) return flush();
-    sending = sendQueued();
-    await sending;
-    sending = null;
-    schedule();
+    if (!stopped && queue.size > 0) {
+      sending = sendQueued();
+      await sending;
+      sending = null;
+      schedule();
+    }
+    return failures === 0 && refused.size === 0;
   }
 
   return {
@@ -132,11 +142,23 @@ export function createWorkspaceSync(
       const nextView = viewBody(state);
       if (!sameBody(view, nextView)) {
         view = nextView;
-        enqueue("state:app", () => putState("app", nextView));
+        enqueue("state:app", () => putState(nextView));
       }
     },
-    saveCanvasLayout(layout: object) {
-      enqueue("state:canvas_layout", () => putState("canvas_layout", layout));
+    /** Every canvas's layout. Only those that changed are sent, so that another tab's canvases are left alone. */
+    saveCanvasLayouts(all: Record<string, object>) {
+      for (const [id, layout] of Object.entries(all)) {
+        const text = layoutText(layout);
+        if (layouts.get(id) === text) continue;
+        layouts.set(id, text);
+        enqueue(`layout:${id}`, () => putLayout(id, layout));
+      }
+      for (const id of [...layouts.keys()]) {
+        if (id in all) continue;
+        layouts.delete(id);
+        refused.delete(`layout:${id}`);
+        enqueue(`layout:${id}`, () => deleteLayout(id));
+      }
     },
     flush,
     /** Drops whatever is still queued, so it can't reach the next person's account. */

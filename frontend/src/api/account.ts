@@ -1,9 +1,8 @@
 import { expectArray, expectBoolean, expectRecord, expectString, jsonFetch } from "./client";
-import type { WorkspaceStateKey } from "../state/workspaceSync";
 
 export type AccountUser = { id: string; name: string };
 export type Me = { user: AccountUser | null; admin: boolean; adminAvailable: boolean };
-export type Workspace = { chats: unknown[]; state: Record<string, unknown> };
+export type Workspace = { chats: unknown[]; layouts: Record<string, unknown>; state: Record<string, unknown> };
 
 const SAVE_TIMEOUT_MS = 30_000;
 /** Browsers finish a "keepalive" request after the page closes, but only up to 64 KB of them. */
@@ -17,6 +16,10 @@ function readUser(value: unknown): AccountUser {
 function save(path: string, body: object) {
   const keepalive = document.visibilityState === "hidden" && JSON.stringify(body).length < KEEPALIVE_CHARS;
   return jsonFetch(path, { method: "PUT", json: body, keepalive, timeoutMs: SAVE_TIMEOUT_MS });
+}
+
+function remove(path: string) {
+  return jsonFetch(path, { method: "DELETE", keepalive: true, timeoutMs: SAVE_TIMEOUT_MS });
 }
 
 export const account = {
@@ -33,12 +36,13 @@ export const account = {
     const record = expectRecord(value, "workspace");
     return {
       chats: expectArray(record.chats, "workspace.chats", (chat) => chat),
+      layouts: expectRecord(record.layouts, "workspace.layouts"),
       state: expectRecord(record.state, "workspace.state"),
     };
   }),
   putChat: (id: string, body: object) => save(`/workspace/chats/${encodeURIComponent(id)}`, body),
-  deleteChat: (id: string) => jsonFetch(`/workspace/chats/${encodeURIComponent(id)}`, {
-    method: "DELETE", keepalive: true, timeoutMs: SAVE_TIMEOUT_MS,
-  }),
-  putState: (key: WorkspaceStateKey, body: object) => save(`/workspace/state/${key}`, body),
+  deleteChat: (id: string) => remove(`/workspace/chats/${encodeURIComponent(id)}`),
+  putLayout: (canvasId: string, body: object) => save(`/workspace/layouts/${encodeURIComponent(canvasId)}`, body),
+  deleteLayout: (canvasId: string) => remove(`/workspace/layouts/${encodeURIComponent(canvasId)}`),
+  putState: (body: object) => save("/workspace/state/app", body),
 };

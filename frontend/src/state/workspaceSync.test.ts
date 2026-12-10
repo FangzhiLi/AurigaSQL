@@ -12,14 +12,16 @@ function chat(id: string, patch: Partial<Conversation> = {}): Conversation {
 const withChats = (...conversations: Conversation[]): AppState => ({ ...initialState, conversations });
 const httpError = (status: number, message = "no") => Object.assign(new Error(message), { status });
 
-function setup(loaded: AppState = initialState) {
+function setup(loaded: AppState = initialState, layouts: Record<string, object> = {}) {
   const api = {
     putChat: vi.fn<(id: string, body: object) => Promise<unknown>>(async () => {}),
     deleteChat: vi.fn<(id: string) => Promise<unknown>>(async () => {}),
+    putLayout: vi.fn<(id: string, body: object) => Promise<unknown>>(async () => {}),
+    deleteLayout: vi.fn<(id: string) => Promise<unknown>>(async () => {}),
     putState: vi.fn(async () => {}),
     onTrouble: vi.fn(),
   };
-  const sync = createWorkspaceSync({ ...api, delayMs: 100 }, loaded);
+  const sync = createWorkspaceSync({ ...api, delayMs: 100 }, loaded, layouts);
   const save = (state: AppState, all = state) => sync.save(state, new Set(all.conversations.map((c) => c.id)));
   return { ...api, sync, save };
 }
@@ -141,14 +143,33 @@ describe("createWorkspaceSync", () => {
     expect(t.putChat).not.toHaveBeenCalled();
   });
 
-  it("saves the view settings and canvas layout on their own", async () => {
+  it("saves the view settings on their own", async () => {
     const t = setup();
     t.save({ ...initialState, sidebar_width: 333 });
-    t.sync.saveCanvasLayout({ work: 1 });
     await t.sync.flush();
-    expect(t.putState.mock.calls).toEqual([
-      ["app", expect.objectContaining({ sidebar_width: 333 })],
-      ["canvas_layout", { work: 1 }],
-    ]);
+    expect(t.putState.mock.calls).toEqual([[expect.objectContaining({ sidebar_width: 333 })]]);
+  });
+
+  it("sends only the canvas layouts that changed or went away", async () => {
+    const t = setup(initialState, { same: { x: 1, y: 2 }, moved: { x: 1 }, gone: { x: 1 } });
+    t.sync.saveCanvasLayouts({ same: { y: 2, x: 1 }, moved: { x: 5 }, fresh: { x: 3 } });
+    await t.sync.flush();
+    expect(t.putLayout.mock.calls).toEqual([["moved", { x: 5 }], ["fresh", { x: 3 }]]);
+    expect(t.deleteLayout.mock.calls).toEqual([["gone"]]);
+  });
+
+  it("says whether a flush left something unsaved", async () => {
+    const t = setup();
+    const a = chat("a");
+    expect(await t.sync.flush()).toBe(true);
+    t.putChat.mockRejectedValueOnce(new Error("offline"));
+    t.save(withChats(a));
+    expect(await t.sync.flush()).toBe(false);
+    expect(await t.sync.flush()).toBe(true);
+    t.putChat.mockRejectedValueOnce(httpError(413));
+    t.save(withChats(a, chat("big")));
+    expect(await t.sync.flush()).toBe(false);
+    t.save(withChats(a));
+    expect(await t.sync.flush()).toBe(true);
   });
 });

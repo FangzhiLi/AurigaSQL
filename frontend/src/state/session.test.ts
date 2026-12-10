@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadCanvasLayout, saveCanvasLayout, setCanvasLayoutStorage } from "../lib/canvasLayoutStore";
+import { loadCanvasLayout, pruneCanvasLayouts, saveCanvasLayout, setCanvasLayoutStorage } from "../lib/canvasLayoutStore";
 import { openSession } from "./session";
 
 // api/client reads these when it is first imported.
@@ -20,7 +20,7 @@ beforeEach(() => {
   reload.mockClear();
   answers = {
     "/auth/me": { body: { multi_user: true, user: { id: "u1", name: "Ana" }, admin: false, admin_available: true } },
-    "/workspace": { body: { chats: [savedChat("old", 1), savedChat("new", 2)], state: { app: { sidebar_width: 320 } } } },
+    "/workspace": { body: { chats: [savedChat("old", 1), savedChat("new", 2)], layouts: {}, state: { app: { sidebar_width: 320 } } } },
   };
   vi.stubGlobal("document", {
     visibilityState: "visible", querySelector: () => null, addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -61,7 +61,31 @@ describe("openSession", () => {
     saveCanvasLayout("work", { anchors: { a: { cx: 1, top: 2 } }, expanded: [] });
     expect(loadCanvasLayout("work").anchors).toEqual({ a: { cx: 1, top: 2 } });
     await session!.signOut();
-    expect(requests.find((request) => request.path === "/workspace/state/canvas_layout")?.body).toHaveProperty("work");
+    expect(requests.find((request) => request.path === "/workspace/layouts/work")?.body).toHaveProperty("anchors");
+  });
+
+  it("sends only the canvas that changed, so an old tab can't undo another tab's layouts", async () => {
+    const layout = { anchors: { t: { cx: 1, top: 2 } }, expanded: [], touchedAt: 5, viewport: { x: 0, y: 0, zoom: 1 } };
+    answers["/workspace"]!.body = { ...(answers["/workspace"]!.body as object), layouts: { mine: layout, other: layout } };
+    const session = await openSession(vi.fn());
+    saveCanvasLayout("mine", { anchors: { t: { cx: 9, top: 9 } }, expanded: [] });
+    pruneCanvasLayouts(new Set(["t"]));
+    await session!.signOut();
+    expect(requests.slice(2).map((request) => `${request.method} ${request.path}`))
+      .toEqual(["PUT /workspace/layouts/mine", "POST /auth/logout"]);
+  });
+
+  it("stays signed in while something can't be saved, unless told to sign out anyway", async () => {
+    const session = await openSession(vi.fn());
+    const state = session!.storage.load();
+    answers["/workspace/chats/new"] = { status: 502, body: { detail: "down" } };
+    session!.storage.save({ ...state, conversations: state.conversations.slice(1) }, false);
+    expect(await session!.signOut()).toBe(false);
+    expect(requests.map((request) => request.path)).not.toContain("/auth/logout");
+    expect(reload).not.toHaveBeenCalled();
+    expect(await session!.signOut(true)).toBe(true);
+    expect(requests.at(-1)?.path).toBe("/auth/logout");
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it("saves what is left before signing out, then reloads the page", async () => {

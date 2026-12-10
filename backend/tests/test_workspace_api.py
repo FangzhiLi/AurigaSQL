@@ -3,6 +3,7 @@
 Run with PYTHONPATH=backend:src python -m unittest discover -s backend/tests."""
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fastapi import HTTPException
@@ -27,13 +28,17 @@ class SavedChatsTests(MultiUserServer, unittest.TestCase):
         for chat in (first, second, {**first, "title": "Renamed"}):
             self.assertEqual(self.alex.put(f"/workspace/chats/{chat['id']}", json=chat).status_code, 200)
         self.assertEqual(self.alex.put("/workspace/state/app", json={"sidebar_width": 300}).status_code, 200)
-        expected = {"chats": [{**first, "title": "Renamed"}, second], "state": {"app": {"sidebar_width": 300}}}
+        for canvas in ("one", "two"):
+            self.assertEqual(self.alex.put(f"/workspace/layouts/{canvas}", json={"expanded": [canvas]}).status_code, 200)
+        self.assertEqual(self.alex.delete("/workspace/layouts/one").status_code, 200)
+        expected = {"chats": [{**first, "title": "Renamed"}, second], "layouts": {"two": {"expanded": ["two"]}}, "state": {"app": {"sidebar_width": 300}}}
         self.assertEqual(self.client("alex").get("/workspace").json(), expected)
-        self.assertEqual(self.priya.get("/workspace").json(), {"chats": [], "state": {}})
+        self.assertEqual(self.priya.get("/workspace").json(), {"chats": [], "layouts": {}, "state": {}})
 
         # Priya's chat with the same id is another chat.
         self.priya.put("/workspace/chats/a", json={"id": "a", "title": "Hers"})
         self.priya.delete("/workspace/chats/b")
+        self.priya.delete("/workspace/layouts/two")
         self.assertEqual(self.alex.get("/workspace").json(), expected)
         self.alex.delete("/workspace/chats/a")
         self.assertEqual(self.alex.get("/workspace").json()["chats"], [second])
@@ -88,6 +93,19 @@ class NoServerPathsTests(MultiUserServer, unittest.TestCase):
                 mock.patch.object(handlers.AGENT_RUNTIME, "answer_user", fail):
             reply = self.client("Alex").post("/answer_user", json={"task_id": "t", "answer": "x"})
         self.assertEqual(reply.json(), {"detail": "cannot open 'a.sqlite', sorry"})
+
+    def test_a_short_install_path_is_matched_as_a_whole(self):
+        roots = {name: Path("/data") for name in ("RUNTIME_ROOT", "DATASETS_ROOT", "RESOURCE_ROOT", "REPO_ROOT")}
+        with mock.patch.multiple(config, **roots):
+            for text in ("sales/data/2024.csv", "/data-old/a.csv", "/database/a", "https://host.example/data/a", "my/data", "/data.csv"):
+                with self.subTest(kept=text):
+                    self.assertEqual(redact.hide_server_paths(text), text)
+            for text, shown in (
+                ("in /data/users/x/a.db.", "in a.db."), ("line\\n/data/x/a.db", "line\\na.db"), ("file:///data/x/a.db", "file://a.db"),
+                ("\\u4e2d/data/x/a.db", "\\u4e2da.db"), ("\u4e2d/data/x/a.db", "\u4e2da.db"), ('"/data"', '"data"'),
+            ):
+                with self.subTest(hidden=text):
+                    self.assertEqual(redact.hide_server_paths(text), shown)
 
     def test_other_text_is_left_alone(self):
         text = '{"path": "/home/someone/data.csv", "tmp": "/tmp/report.csv", "sql": "a/b"}'

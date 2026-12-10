@@ -9,7 +9,9 @@ export type Session = {
   admin: boolean;
   adminAvailable: boolean;
   storage: AppStorage;
-  signOut: () => Promise<void>;
+  /** Saves what is left and signs out. When something can't be saved it resolves to false, still
+   *  signed in; `discard` signs out all the same. */
+  signOut: (discard?: boolean) => Promise<boolean>;
 };
 
 function createdAt(chat: unknown): number {
@@ -29,14 +31,14 @@ export async function openSession(onTrouble: (trouble: SyncTrouble | null) => vo
     conversations: [...workspace.chats].sort((a, b) => createdAt(b) - createdAt(a)),
   });
 
-  const sync = createWorkspaceSync({ ...account, onTrouble }, loaded);
-  let layout = JSON.stringify(workspace.state.canvas_layout ?? {});
+  const sync = createWorkspaceSync({ ...account, onTrouble }, loaded, workspace.layouts);
+  let layouts = JSON.stringify(workspace.layouts);
   setCanvasLayoutStorage({
-    getItem: (key) => (key === CANVAS_LAYOUT_STORAGE_KEY ? layout : null),
+    getItem: (key) => (key === CANVAS_LAYOUT_STORAGE_KEY ? layouts : null),
     setItem: (key, value) => {
-      if (key !== CANVAS_LAYOUT_STORAGE_KEY || value === layout) return;
-      layout = value;
-      sync.saveCanvasLayout(JSON.parse(value) as object);
+      if (key !== CANVAS_LAYOUT_STORAGE_KEY || value === layouts) return;
+      layouts = value;
+      sync.saveCanvasLayouts(JSON.parse(value) as Record<string, object>);
     },
   });
 
@@ -65,10 +67,11 @@ export async function openSession(onTrouble: (trouble: SyncTrouble | null) => vo
       save: (state, temporaryMode) =>
         sync.save(savedState(state, temporaryMode), new Set(state.conversations.map((conversation) => conversation.id))),
     },
-    signOut: async () => {
-      await sync.flush();
+    signOut: async (discard = false) => {
+      if (!discard && !(await sync.flush())) return false;
       await account.logout();
       leave();
+      return true;
     },
   };
 }
