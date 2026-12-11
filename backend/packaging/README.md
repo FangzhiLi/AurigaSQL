@@ -42,10 +42,12 @@ the app is removed or replaced by a newer one.
 
 ## Build
 
-A package can only be built on the system it is for. It needs Python 3.11 and Node 22:
+A package can only be built on the system it is for. It needs [uv](https://docs.astral.sh/uv/) and Node 22. The
+Python has to be uv's own: the app carries it along, and one from a Linux distribution brings an old SQLite with it.
 
 ```bash
-python -m pip install --require-hashes -r backend/packaging/requirements.lock
+uv venv --managed-python --python 3.11.15 .venv && source .venv/bin/activate
+uv pip install --require-hashes -r backend/packaging/requirements.lock
 cd frontend
 npm ci
 npm run prepare:desktop   # the backend, llama.cpp and the model, into electron-resources/

@@ -31,8 +31,8 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false # the same files on Windows as everywhere else
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: { python-version: "3.11" }
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { enable-cache: false }
       - uses: actions/setup-node@v7
         with: { node-version: "22" }
       - uses: actions/cache@v6
@@ -42,7 +42,10 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --disable-pip-version-check --require-hashes -r backend/packaging/requirements.lock
+          # uv's own Python: the same on every system, with a recent SQLite, and it runs on older ones too.
+          uv venv --managed-python --python 3.11.15 .venv
+          uv pip install --require-hashes -r backend/packaging/requirements.lock
+          (cd .venv/bin 2>/dev/null || cd .venv/Scripts; [ "$RUNNER_OS" = Windows ] && cygpath -w "$PWD" || pwd) >> "$GITHUB_PATH"
           cd frontend && npm ci
 
       - name: Test the source
