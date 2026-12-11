@@ -58,6 +58,8 @@ jobs:
 
       - name: Build
         run: |
+          # Spotlight reading a new disk image keeps it busy, and making the .dmg then fails now and then.
+          [ "$RUNNER_OS" = macOS ] && sudo mdutil -a -i off
           python backend/packaging/prepare.py
           cd frontend && npm run dist:desktop
 
