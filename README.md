@@ -231,12 +231,17 @@ their own models and databases in it.
 
 | System | Package | Needs |
 | --- | --- | --- |
-| Mac with Apple silicon | `.dmg` | macOS 13.3 |
+| Mac with Apple silicon (M1 or newer) | `mac-arm64.dmg` | macOS 13.3 |
+| Mac with an Intel processor | `mac-x64.dmg` | macOS 13.3 |
 | Windows, 64-bit Intel or AMD | `.exe` | Windows 10 |
 | Linux, 64-bit Intel or AMD | `.deb`, `.AppImage` | Ubuntu 22.04 or as recent |
 
 Each needs about 4 GB of disk space to install and 8 GB of memory. The model is small: it handles simple questions
-about one or two tables and is often wrong on harder ones. Choose a larger model in Settings for real work.
+about one or two tables and is often wrong on harder ones. Choose a larger model in Settings for real work. On an Intel
+Mac it runs on the processor alone, so answers take longer.
+
+To see which Mac you have, choose **About This Mac** in the Apple menu: it names a **Chip** (Apple silicon) or a
+**Processor** (Intel).
 
 The packages have no paid signature yet, so the first start needs one extra step:
 

@@ -36,6 +36,7 @@ LLAMA_RELEASE = "b13146"
 # (system, processor): file of the release and its SHA-256. These builds also run without a graphics card.
 LLAMA_FILES = {
     ("darwin", "arm64"): ("macos-arm64.tar.gz", "e00958feecabd205a904fe6a3bab7083ec39bd47ee2915cb926d810cda1f8c32"),
+    ("darwin", "x64"): ("macos-x64.tar.gz", "d55d0dcdec3bc1ae737c3f37cfd5c715173a4d2b69cc09ae111c39359f376fe1"),
     ("win32", "x64"): ("win-vulkan-x64.zip", "58b409381586c749e74fca92e13223056a1723180e15600c27fc421a69b32257"),
     ("linux", "x64"): ("ubuntu-vulkan-x64.tar.gz", "fddf8052d740f6c072e2deff3a9e8d8194a7f6a51ef57330d97eb7f51c3db331"),
     ("linux", "arm64"): (

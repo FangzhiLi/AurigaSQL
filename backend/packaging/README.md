@@ -56,8 +56,8 @@ npm run dist:desktop      # the installers, into release/
 
 `npm run pack:desktop` stops at the unpacked app, which is quicker for trying something out.
 
-GitHub does this for Mac, Windows and Linux, and tests every installer: push a branch named `desktop/<anything>` or
-a tag `desktop-v<version>`, and take the packages from the run. Nothing is published by itself.
+GitHub does this for Mac (Apple silicon and Intel), Windows and Linux, and tests every installer: push a branch named
+`desktop/<anything>` or a tag `desktop-v<version>`, and take the packages from the run. Nothing is published by itself.
 
 ## Test
 
