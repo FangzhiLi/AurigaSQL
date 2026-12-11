@@ -8,6 +8,7 @@ import asyncio
 import socket
 import sqlite3
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from contextlib import closing
@@ -16,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import litellm
+from fastapi import HTTPException
 
 from api import handlers
 from api.schemas import DataSourceResolveRequest, TitleRequest
@@ -449,6 +451,31 @@ class ResolveTimeoutTests(unittest.TestCase):
             body = asyncio.run(handlers.resolve_data_source_for_query(DataSourceResolveRequest(query="schools?", model="m")))
         self.assertEqual(body["source"]["id"], "a")
         self.assertEqual(seen["timeout"], 120.0)
+
+    def test_a_model_too_slow_to_choose_leaves_it_to_the_words_of_the_question(self):
+        sources = [
+            DataSource("a", "bird", "sqlite", "Schools", True, database="california_schools"),
+            DataSource("b", "bird", "sqlite", "Superhero", True, database="superhero"),
+        ]
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        async def ask(query):
+            try:
+                return await handlers.resolve_data_source_for_query(DataSourceResolveRequest(query=query, model="m"))
+            finally:
+                gate.set()
+
+        with (
+            patch.object(handlers, "list_data_sources", lambda **_: sources),
+            patch.object(handlers, "_resolve_timeout_seconds", lambda _: 0.05),
+            patch.object(handlers, "_call_llm_for_selected_model", lambda *a, **k: gate.wait(5) and "{}"),
+        ):
+            self.assertEqual(asyncio.run(ask("How many heroes does each publisher have?"))["source"]["id"], "b")
+            gate.clear()
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(ask("What is the weather?"))
+        self.assertEqual(caught.exception.status_code, 408)
 
 
 class AgentConnectorTests(ProfileStoreMixin, unittest.TestCase):

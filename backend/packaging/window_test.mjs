@@ -102,11 +102,13 @@ class Page {
   }
 }
 
+const CLARIFICATION = '[placeholder^="Type your answer"], [placeholder^="Answer clarification"]';
 let failed = null;
+let page;
 try {
   const portFile = path.join(data, "DevToolsActivePort");
   const port = await until("the app", 60, () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").split("\n")[0]);
-  const page = await Page.open(port);
+  page = await Page.open(port);
   await page.shows("AURIGA", 1).catch(() => {});
   await page.picture("1-loading");
   await until("the sign-in page", 130, () => page.run(`location.protocol === "http:" && Boolean(document.querySelector("input"))`).catch(() => false));
@@ -127,9 +129,35 @@ try {
     await page.picture("4-question");
     const asked = Date.now();
     await page.press("Enter", 13);
-    // The model is small and not always right; any result shows that the whole way works.
-    await until("a result", 900, () => page.run(`/Result\\s+SQL\\s+\\d+ rows?/.test(document.body.innerText)`));
-    console.log(`answered in ${((Date.now() - asked) / 1000).toFixed(0)}s`);
+    // The model is small: it may ask back, or find no answer. Then go on as a person would. Any result
+    // shows that the whole way works.
+    let quiet = 0;
+    for (let tries = 1; ;) {
+      await sleep(500);
+      const state = await page.run(`(() => {
+        if (/Result\\s+SQL\\s+\\d+ rows?/.test(document.body.innerText)) return "result";
+        if (document.querySelector(${JSON.stringify(CLARIFICATION)})) return "clarification";
+        return document.querySelector('[aria-label="Pause"]') ? "working" : "quiet";
+      })()`);
+      if (state === "result") {
+        console.log(`answered in ${((Date.now() - asked) / 1000).toFixed(0)}s (try ${tries})`);
+        break;
+      }
+      if (Date.now() - asked > 900_000) throw new Error(`no result after 900 seconds (try ${tries}, ${state})`);
+      if (state === "clarification") {
+        await page.type(CLARIFICATION, "Count all superheroes of each publisher.");
+        await page.press("Enter", 13);
+        await sleep(2000);
+      }
+      quiet = state === "quiet" ? quiet + 1 : 0;
+      if (quiet < 10) continue;
+      await page.picture(`4-no-result-${tries}`);
+      if (tries === 3) throw new Error("no result after three tries");
+      tries += 1;
+      quiet = 0;
+      await page.type("textarea", question);
+      await page.press("Enter", 13);
+    }
     await sleep(3000);
     await page.picture("5-answer");
   }
@@ -142,6 +170,7 @@ try {
   console.log("quit: nothing left running");
 } catch (error) {
   failed = error;
+  await Promise.race([page?.picture("6-failed").catch(() => {}), sleep(5000)]);
   app.kill("SIGKILL");
   for (const name of ["backend.log", "local-model.log"]) {
     const log = path.join(data, "logs", name);

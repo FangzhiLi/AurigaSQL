@@ -960,6 +960,12 @@ async def resolve_data_source_for_query(req: DataSourceResolveRequest):
         )
     except asyncio.TimeoutError as exc:
         logger.warning("data source resolve timed out")
+        keyword_source, keyword_reason = _keyword_route_data_source(query, sources)
+        if keyword_source:
+            return {
+                "source": keyword_source.to_public_dict(),
+                "reason": keyword_reason,
+            }
         raise HTTPException(
             408,
             "Auto match timed out. Please select a database manually.",
