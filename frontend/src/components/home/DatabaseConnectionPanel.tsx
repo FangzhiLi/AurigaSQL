@@ -1056,6 +1056,11 @@ export function DatabaseConnectionPanel(props: {
                       if (file) void importBrowserFile(file);
                     }}
                   />
+                  {DESKTOP_APP && (
+                    <p className="mt-1.5 text-[11px] text-muted">
+                      AurigaSQL works on its own copy, so your file never changes. To see newer data, select the file again.
+                    </p>
+                  )}
                 </div>
               )}
             </fieldset>

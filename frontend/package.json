@@ -13,7 +13,7 @@
         "test": "vitest run",
         "typecheck": "tsc --noEmit",
         "pack:desktop": "npm run build && electron-builder --config electron-builder.cjs --dir",
-        "dist:desktop": "npm run build && electron-builder --config electron-builder.cjs",
+        "dist:desktop": "npm run build && electron-builder --config electron-builder.cjs --publish never",
         "prepare:desktop": "python ../backend/packaging/prepare.py"
     },
     "dependencies": {

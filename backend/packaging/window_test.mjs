@@ -128,7 +128,7 @@ try {
     await page.picture("5-answer");
   }
   if (page.problems.length) console.log(`page errors:\n  ${page.problems.join("\n  ")}`);
-  await page.send("Runtime.evaluate", { expression: "window.close()" });
+  void page.send("Runtime.evaluate", { expression: "window.close()" }); // the window may be gone before it can reply
   // Closing the window ends the app, except on a Mac.
   if (process.platform === "darwin") app.kill("SIGTERM");
   await Promise.race([ended, sleep(20_000).then(() => { throw new Error("the app didn't quit"); })]);

@@ -54,6 +54,8 @@ HIDDEN_IMPORTS = (
     "dbagent.agents.sql_agent", "dbagent.agents.dbtools", "dbagent.agents.interaction_tools",
     "tiktoken_ext.openai_public",
 )
+# Build tools that get swept up. The app doesn't use them, and on a Mac they stopped it from starting.
+EXCLUDED = ("pkg_resources", "setuptools", "pip")
 COLLECT_ALL = ("litellm", "sqlglot", "tiktoken", "pydantic_settings", "psycopg_binary")
 
 # LiteLLM brings the admin website of its own server, which we don't run.
@@ -150,6 +152,8 @@ def prepare_backend() -> None:
     options += ["--paths", str(REPO / "backend"), "--paths", str(REPO / "src")]
     for name in HIDDEN_IMPORTS:
         options += ["--hidden-import", name]
+    for name in EXCLUDED:
+        options += ["--exclude-module", name]
     for name in COLLECT_ALL:
         options += ["--collect-all", name]
     subprocess.run(
