@@ -80,7 +80,13 @@ class Page {
   }
 
   async picture(name) {
-    const { result } = await this.send("Page.captureScreenshot", { format: "png" });
+    // A busy computer can't always take one at once.
+    let problem;
+    const result = await until(`picture ${name}`, 30, async () => {
+      const answer = await this.send("Page.captureScreenshot", { format: "png" });
+      problem = answer.error?.message;
+      return answer.result;
+    }).catch((error) => { throw new Error(`${error.message}: ${problem}`); });
     fs.writeFileSync(path.join(pictures, `${name}.png`), Buffer.from(result.data, "base64"));
   }
 
@@ -143,7 +149,11 @@ try {
   }
 }
 await sleep(500);
-fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+try {
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+} catch (error) {
+  failed ??= error;
+}
 if (failed) {
   console.error(failed);
   process.exit(1);
