@@ -44,6 +44,7 @@ from dbagent.connectors.base import LLMConnector, LLMResponse, UsageStats
 
 from runtime.events import EventBus
 from runtime.small_model import MAX_OUTPUT_TOKENS, SAMPLING, closing_text, fit_messages
+from runtime.sql_text import is_sql
 from runtime.trajectory_adapter import final_answer_events, trajectory_to_agent_events
 from runtime.writes_bridge import WriteBridge
 from data.engines.models import DataSourceSession
@@ -87,9 +88,10 @@ def extract_executable_sql(*candidates: str) -> str:
     for text in candidates:
         if not text:
             continue
-        match = _SQL_START_RE.search(text)
-        if match:
-            return text[match.start():].strip()
+        for match in _SQL_START_RE.finditer(text):
+            rest = text[match.start():].strip()
+            if is_sql(rest):
+                return rest
     return ""
 
 

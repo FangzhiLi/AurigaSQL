@@ -11,6 +11,8 @@ import json
 import re
 from typing import Any
 
+from runtime.sql_text import is_sql
+
 MAX_OUTPUT_TOKENS = 2048
 # At temperature 0 it repeats itself more: 11 of 36 demo answers were right, against 17 of 36 with these.
 SAMPLING = {"temperature": 0.6, "top_p": 0.95, "presence_penalty": 0.5}
@@ -28,7 +30,7 @@ GAVE_UP = (
     "or choose a larger model in Settings."
 )
 
-_FENCED_SQL = re.compile(r"```[ \t]*\w*[ \t]*\r?\n?\s*(?:select|with|explain)\b.*?```", re.IGNORECASE | re.DOTALL)
+_FENCED_SQL = re.compile(r"```[ \t]*\w*[ \t]*\r?\n?\s*((?:select|with|explain)\b.*?)```", re.IGNORECASE | re.DOTALL)
 # A look at the data on the way to an answer, not an answer.
 _LOOKING = re.compile(r"^\s*(?:select\s+\*|pragma\b|explain\b)", re.IGNORECASE)
 _CHANGES_DATA = {"write_data", "revert_data"}
@@ -102,7 +104,7 @@ def closing_text(messages: list[Message], reply: Message) -> str | None:
         repeated = all(earlier.count((name, arguments)) >= SAME_CALL_LIMIT for _, name, arguments in calls)
         if rounds < MAX_CALLS_PER_TURN and not repeated:
             return None
-    elif _FENCED_SQL.search(content):
+    elif (fenced := _FENCED_SQL.search(content)) and is_sql(fenced.group(1)):
         return None
     if any(name in _CHANGES_DATA for name, _ in earlier):
         return None if content or not calls else GAVE_UP

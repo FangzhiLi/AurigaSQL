@@ -1,6 +1,7 @@
 import json
 import unittest
 
+from runtime.runtime import extract_executable_sql
 from runtime.small_model import ALL_TOOL_RESULTS_CHARS, CUT_NOTE, DROPPED_NOTE, GAVE_UP, MAX_CALLS_PER_TURN, REPEAT_NOTE, TOOL_RESULT_CHARS, closing_text, fit_messages
 
 
@@ -35,6 +36,10 @@ class ClosingTextTests(unittest.TestCase):
         turn = ran("1", "SELECT COUNT(*) FROM a;") + ran("2", "SELECT * FROM a") + ran("3", "SELECT b", "Error executing SQL: no") + ran("4", "SELECT c", "[]")
         self.assertEqual(closing_text(ASK + turn, SAY), "```sql\nSELECT COUNT(*) FROM a\n```")
 
+    def test_a_sentence_in_a_code_block_is_not_a_query(self):
+        prose = {"role": "assistant", "content": "```sql\nSELECT query result, not a write operation. Since no data was changed, done.\n```"}
+        self.assertIn("COUNT(*)", closing_text(ASK + ran("1", "SELECT COUNT(*) FROM a"), prose))
+
     def test_a_query_from_an_earlier_question_is_not_used(self):
         self.assertIsNone(closing_text(ASK + ran("1", "SELECT 1") + [{"role": "user", "content": "Thanks"}], SAY))
 
@@ -52,6 +57,15 @@ class ClosingTextTests(unittest.TestCase):
     def test_a_turn_that_changed_data_is_not_replaced_by_a_query(self):
         turn = ran("1", "SELECT 1") + [call("2", "UPDATE a SET b = 1", "write_data"), result("2", "Applied")]
         self.assertIsNone(closing_text(ASK + turn, SAY))
+
+
+class ExtractSqlTests(unittest.TestCase):
+    def test_a_sentence_is_never_run(self):
+        for prose in ("You're welcome! I can help with anything else.", "SELECT query result, not a write operation. Since no data changed, done."):
+            self.assertEqual(extract_executable_sql("", prose), "")
+
+    def test_sql_without_a_code_block_still_runs(self):
+        self.assertEqual(extract_executable_sql("", "This goes with it: SELECT a FROM b"), "SELECT a FROM b")
 
 
 class FitMessagesTests(unittest.TestCase):

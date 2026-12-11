@@ -96,10 +96,10 @@ module.exports = {
   },
   deb: {
     compression: "gz", // the model doesn't shrink, and xz takes minutes to find that out
-    // electron-builder's own list, and OpenSSL 3 for llama.cpp.
+    // electron-builder's own list, what it forgets for the window, and OpenSSL 3 for llama.cpp.
     depends: [
       "libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0",
-      "libssl3 | libssl3t64",
+      "libgbm1", "libasound2 | libasound2t64", "libssl3 | libssl3t64",
     ],
   },
   toolsets: { appimage: "1.0.3" }, // runs without libfuse2, which Ubuntu no longer installs

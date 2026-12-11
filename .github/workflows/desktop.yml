@@ -48,7 +48,7 @@ jobs:
       - name: Test the source
         run: |
           cd frontend && npm run typecheck && npm test
-          cd ../backend && python -m unittest tests.test_desktop_mode tests.test_small_model tests.test_accounts
+          cd ../backend && python -m unittest discover -s tests
 
       - name: Build
         run: |
