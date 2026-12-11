@@ -196,9 +196,9 @@ def ask_question(person: Browser) -> str:
         started = time.monotonic()
         task = person.post("/freechat/start", {"source_id": source, "query": question, "model": ""})["task_id"]
         turn = person.post("/turn", {"task_id": task, "message": question, "model": ""}, timeout=900)
-        answer = next((e for e in reversed(turn["agent_events"]) if e.get("type") == "final_answer"), {})
-        if answer.get("sql") and answer.get("result"):
-            return f"{time.monotonic() - started:.0f}s (try {attempt}): {' '.join(answer['sql'].split())}"
+        sql = turn["state"]["_last_sql_raw"]
+        if sql and turn["state"]["_freechat_result"]:
+            return f"{time.monotonic() - started:.0f}s (try {attempt}): {' '.join(sql.split())}"
     raise AssertionError(f"no answer from the bundled model: {json.dumps(turn)[-1500:]}")
 
 
