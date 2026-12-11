@@ -5,14 +5,15 @@ import logging
 import os
 import re
 import tempfile
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, List, Literal, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
 from shared.config import CONFIG_DIR
+from shared.filelock import locked, replace_file
 from shared.users import User
 from shared.ollama import is_ollama_cloud, normalize_ollama_base
 
@@ -139,21 +140,8 @@ def _normalize_id(label: str, provider: str) -> str:
     return base or f"{provider}-model"
 
 
-@contextmanager
-def _locked_file(owner: Optional[User]) -> Iterator[None]:
-    with open(_config_dir(owner) / LOCK_PATH.name, "a+", encoding="utf-8") as lock_file:
-        try:
-            import fcntl
-
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            yield
-        finally:
-            try:
-                import fcntl
-
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-            except Exception:
-                pass
+def _locked_file(owner: Optional[User]) -> AbstractContextManager[None]:
+    return locked(_config_dir(owner) / LOCK_PATH.name)
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -163,7 +151,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
             tmp.write(text)
             tmp.flush()
             os.fsync(tmp.fileno())
-        os.replace(tmp_path, path)
+        replace_file(tmp_path, path)
     finally:
         try:
             if os.path.exists(tmp_path):

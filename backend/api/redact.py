@@ -15,7 +15,7 @@ from typing import Any
 from starlette.responses import JSONResponse
 
 from shared import config
-from shared.users import multi_user_enabled
+from shared.users import desktop_app, multi_user_enabled
 
 
 # "/data" must match the folder itself, not the end of "my/data" or the start of "/data-old". Before
@@ -40,8 +40,9 @@ def _pattern() -> str:
 
 
 def hide_server_paths(text: str) -> str:
-    """Cut server paths in JSON text down to their last part. Unchanged without multi-user mode."""
-    if not multi_user_enabled():
+    """Cut server paths in JSON text down to their last part. Unchanged without multi-user mode,
+    and in the desktop app, where the files are on the person's own computer."""
+    if not multi_user_enabled() or desktop_app():
         return text
     return re.sub(_pattern(), lambda match: match.group().rstrip("/").rsplit("/", 1)[-1], text)
 

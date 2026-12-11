@@ -29,9 +29,12 @@ class MissingUserError(RuntimeError):
 
 
 def multi_user_enabled() -> bool:
-    if os.getenv("AURIGASQL_DESKTOP", "").strip() == "1":
-        return False
     return os.getenv("AURIGASQL_MULTI_USER", "").strip().lower() == "true"
+
+
+def desktop_app() -> bool:
+    """The installed app: everyone who signs in uses this same computer, and there is no admin."""
+    return os.getenv("AURIGASQL_DESKTOP", "").strip() == "1"
 
 
 def users_root() -> Path:

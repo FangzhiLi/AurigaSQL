@@ -43,12 +43,15 @@ from dbagent.config import AgentConfig
 from dbagent.connectors.base import LLMConnector, LLMResponse, UsageStats
 
 from runtime.events import EventBus
+from runtime.small_model import MAX_OUTPUT_TOKENS, SAMPLING, closing_text, fit_messages
 from runtime.trajectory_adapter import final_answer_events, trajectory_to_agent_events
 from runtime.writes_bridge import WriteBridge
 from data.engines.models import DataSourceSession
 from data.engines.session import cleanup_data_session, execute_final_sql
 from data.scope import source_dir, source_key
+from shared import local_model
 from shared.config import LOGS_DIR
+from shared.filelock import replace_file
 from shared.llm_compat import UserFacingLLMError, friendly_llm_error, llm_call_kwargs
 from shared.model_registry import get_spec, resolve_credentials
 from shared.ollama import warn_if_near_context_limit
@@ -158,6 +161,10 @@ class RegistryLiteLLMConnector(LLMConnector):
         if self.temporary:
             kwargs["no-log"] = True
             kwargs["caching"] = False
+        local = local_model.is_local(self.spec.litellm_model, self.spec.api_base)
+        if local:
+            kwargs.update(SAMPLING, messages=fit_messages(messages), max_tokens=MAX_OUTPUT_TOKENS)
+            self._wait_for_local_model()
         try:
             if self.stop is None:
                 response = self._litellm.completion(**kwargs)
@@ -178,9 +185,12 @@ class RegistryLiteLLMConnector(LLMConnector):
         usage = response.usage
         usage_details = getattr(usage, "completion_tokens_details", None) if usage else None
         raw_message = message.model_dump(exclude_none=True)
+        closing = closing_text(messages, raw_message) if local else None
+        if closing is not None:
+            raw_message = {"role": "assistant", "content": closing}
         return LLMResponse(
-            content=message.content or "",
-            finish_reason=response.choices[0].finish_reason,
+            content=raw_message.get("content") or "",
+            finish_reason=response.choices[0].finish_reason if closing is None else "stop",
             raw_message=raw_message,
             tool_calls=raw_message.get("tool_calls") or [],
             usage=UsageStats(
@@ -191,6 +201,15 @@ class RegistryLiteLLMConnector(LLMConnector):
             ),
             raw_response=response.model_dump(),
         )
+
+    def _wait_for_local_model(self) -> None:
+        try:
+            if self.stop is None:
+                local_model.start()
+            else:
+                self.stop.run(lambda: asyncio.to_thread(local_model.start))
+        except (OSError, RuntimeError) as exc:
+            raise UserFacingLLMError(local_model.NOT_WORKING) from exc
 
 
 @dataclass
@@ -679,7 +698,7 @@ class DbAgentRuntime:
     def _write_ipc_response(path: Path, payload: dict[str, Any]) -> None:
         tmp_path = path.with_suffix(path.suffix + ".tmp")
         tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp_path, path)
+        replace_file(tmp_path, path)
 
     async def _execute_final_sql(self, task_id: str, sql: str) -> str:
         state = self._sessions.get(task_id)

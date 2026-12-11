@@ -5,15 +5,16 @@ import logging
 import os
 import re
 import tempfile
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Literal, Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
 from data.models import DataSource
 from shared.config import CONFIG_DIR
+from shared.filelock import locked, replace_file
 from shared.users import User, require_user
 from data.connections.validation import (
     ConnectionEngine,
@@ -95,21 +96,8 @@ def usable_path(path: str, user: Optional[User] = None) -> str:
     return str(folder / name)
 
 
-@contextmanager
-def _locked_file(user: Optional[User]) -> Iterator[None]:
-    with open(_config_dir(user) / LOCK_PATH.name, "a+", encoding="utf-8") as lock_file:
-        try:
-            import fcntl
-
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            yield
-        finally:
-            try:
-                import fcntl
-
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-            except Exception:
-                pass
+def _locked_file(user: Optional[User]) -> AbstractContextManager[None]:
+    return locked(_config_dir(user) / LOCK_PATH.name)
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -119,7 +107,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
             tmp.write(text)
             tmp.flush()
             os.fsync(tmp.fileno())
-        os.replace(tmp_path, path)
+        replace_file(tmp_path, path)
     finally:
         try:
             if os.path.exists(tmp_path):

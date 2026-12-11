@@ -100,7 +100,7 @@ class ModeTests(unittest.TestCase):
             with users.bind_user(alex):
                 self.assertEqual(users.current_user(), alex)
         with mock.patch.dict(os.environ, {"AURIGASQL_MULTI_USER": "true", "AURIGASQL_DESKTOP": "1"}):
-            self.assertFalse(users.multi_user_enabled())
+            self.assertTrue(users.multi_user_enabled())  # the desktop app has a sign-in too
 
 
 if __name__ == "__main__":

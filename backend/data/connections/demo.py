@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Iterator, Literal, cast
+from typing import Literal, cast
 
 from pydantic import BaseModel, Field, ValidationError
 
 from shared.config import CONFIG_DIR
+from shared.filelock import locked, replace_file
 from shared.users import User, require_user
 
 DemoGroupId = Literal["bird", "bird_interact_a"]
@@ -53,21 +54,8 @@ def _connections_path(user: User | None) -> Path:
     return DEMO_CONNECTIONS_PATH if require_user(user) is None else _config_dir(user) / DEMO_CONNECTIONS_PATH.name
 
 
-@contextmanager
-def _locked_file(user: User | None) -> Iterator[None]:
-    with open(_config_dir(user) / LOCK_PATH.name, "a+", encoding="utf-8") as lock_file:
-        try:
-            import fcntl
-
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            yield
-        finally:
-            try:
-                import fcntl
-
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-            except Exception:
-                pass
+def _locked_file(user: User | None) -> AbstractContextManager[None]:
+    return locked(_config_dir(user) / LOCK_PATH.name)
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -77,7 +65,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
             tmp.write(text)
             tmp.flush()
             os.fsync(tmp.fileno())
-        os.replace(tmp_path, path)
+        replace_file(tmp_path, path)
     finally:
         try:
             if os.path.exists(tmp_path):

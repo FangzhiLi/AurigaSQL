@@ -3,13 +3,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from api import handlers
 from api.auth import LoginMiddleware
 from api.frontend import has_frontend, is_frontend_file, mount_frontend
 from api.redact import PublicJSONResponse
 from api.routers import accounts, data_sources, insights, models, sessions, system, workspace
-from shared.users import multi_user_enabled
+from shared.users import desktop_app, multi_user_enabled
 
 
 async def _http_error(_: Request, exc: HTTPException) -> PublicJSONResponse:
@@ -40,6 +41,9 @@ def create_app() -> FastAPI:
             allow_headers=["*"],
             allow_credentials=False,
         )
+    if desktop_app():
+        # A web page can point its own name at 127.0.0.1; its requests then carry that name.
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     app.include_router(accounts.router)
     app.include_router(system.router)
     app.include_router(models.router)

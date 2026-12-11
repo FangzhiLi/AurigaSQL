@@ -11,11 +11,14 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from shared import config
+from shared.users import desktop_app
 
 logger = logging.getLogger(__name__)
 
 # The frontend calls the address it was loaded from when it finds this tag (frontend/src/api/client.ts).
-SERVER_TAG = '<meta name="aurigasql-server" content="true">'
+# "desktop" means that server is the installed app on the person's own computer.
+def server_tag() -> str:
+    return f'<meta name="aurigasql-server" content="{"desktop" if desktop_app() else "true"}">'
 
 
 def frontend_dir() -> Path:
@@ -48,7 +51,7 @@ def mount_frontend(app: FastAPI) -> None:
     root = frontend_dir()
 
     async def index() -> HTMLResponse:
-        html = (root / "index.html").read_text(encoding="utf-8").replace("<head>", f"<head>\n    {SERVER_TAG}", 1)
+        html = (root / "index.html").read_text(encoding="utf-8").replace("<head>", f"<head>\n    {server_tag()}", 1)
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     for path in ("/", "/index.html"):

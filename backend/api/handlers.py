@@ -1,13 +1,10 @@
 """Product request handlers used by the domain routers in :mod:`api.routers`."""
 
 import asyncio
-import atexit
 import json
 import logging
 import os
 import re
-import ssl
-import subprocess
 import threading
 import time
 import urllib.error
@@ -41,7 +38,8 @@ from data.connections.demo import (
     disconnect_demo_group,
     list_connected_demo_groups,
 )
-from shared.config import RESOURCE_ROOT, RUNTIME_ROOT, settings
+from shared import local_model, local_model_download
+from shared.config import settings
 from shared.llm import call_llm
 from shared.llm_compat import UserFacingLLMError, completion_text, friendly_llm_error, llm_call_kwargs
 from shared.llm_profile_store import (
@@ -126,422 +124,9 @@ def _need_task(task_id: str) -> None:
 
 LOCAL_FILE_IMPORT_DIR = IMPORTED_DATABASES_DIR
 
-DEMO_MODEL_LABEL = "GLM-5.2"
-DEMO_MODEL_PROVIDER = "zai"
-DEMO_MODEL_NAME = "openai/glm-5.2"
-DEMO_MODEL_API_BASE = "https://api.z.ai/api/coding/paas/v4"
-DESKTOP_ENV = "AURIGASQL_DESKTOP"
-
-LOCAL_MODEL_LABEL = "Local Model · Qwen3 1.7B"
-LOCAL_MODEL_PROVIDER = "other"
-LOCAL_MODEL_NAME = "openai/Qwen3-1.7B-Q4_K_M"
-LOCAL_MODEL_API_PORT = int(os.getenv("AURIGASQL_LOCAL_MODEL_PORT", "6021"))
-LOCAL_MODEL_API_BASE = f"http://127.0.0.1:{LOCAL_MODEL_API_PORT}/v1"
-LOCAL_MODEL_FILENAME = "Qwen3-1.7B-Q4_K_M.gguf"
-LOCAL_MODEL_URL = (
-    "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/"
-    "Qwen3-1.7B-Q4_K_M.gguf"
-)
-LOCAL_MODEL_ESTIMATED_BYTES = 1_140_000_000
-LOCAL_MODEL_DIR = RUNTIME_ROOT / "models" / "qwen3-1.7b"
-LOCAL_MODEL_DOWNLOAD_WORKERS = max(1, min(8, int(os.getenv("AURIGASQL_LOCAL_MODEL_DOWNLOAD_WORKERS", "4"))))
-
-_local_model_lock = threading.Lock()
-_local_model_download: dict[str, Any] = {
-    "downloading": False,
-    "bytes_downloaded": 0,
-    "total_bytes": 0,
-    "started_at": 0.0,
-    "updated_at": 0.0,
-    "speed_bps": 0.0,
-    "error": "",
-}
-_llama_server_process: subprocess.Popen | None = None
-
-
-def _stop_llama_server() -> None:
-    global _llama_server_process
-    if not _llama_server_process or _llama_server_process.poll() is not None:
-        return
-    _llama_server_process.terminate()
-    try:
-        _llama_server_process.wait(timeout=8)
-    except subprocess.TimeoutExpired:
-        _llama_server_process.kill()
-    finally:
-        _llama_server_process = None
-
-
-atexit.register(_stop_llama_server)
-
-
-def _ensure_desktop_defaults() -> None:
-    if os.getenv(DESKTOP_ENV, "").strip() != "1":
-        return
-    api_key = os.getenv("AURIGASQL_ZAI_API_KEY", "").strip()
-    if not api_key:
-        return
-    try:
-        profiles = list_user_profiles()
-        existing = next(
-            (
-                profile
-                for profile in profiles
-                if profile.provider == DEMO_MODEL_PROVIDER
-                and profile.model == DEMO_MODEL_NAME
-                and profile.api_base == DEMO_MODEL_API_BASE
-            ),
-            None,
-        )
-        profile = existing or create_profile(
-            label=DEMO_MODEL_LABEL,
-            provider=DEMO_MODEL_PROVIDER,
-            model=DEMO_MODEL_NAME,
-            api_key=api_key,
-            api_base=DEMO_MODEL_API_BASE,
-            enabled=True,
-        )
-        set_default_profile(profile.id)
-    except Exception as exc:
-        logger.warning("Failed to initialize bundled GLM-5.2 profile: %s", exc)
-
-
-def _local_model_path() -> Path:
-    return LOCAL_MODEL_DIR / LOCAL_MODEL_FILENAME
-
-
-def _find_llama_server_path() -> Path:
-    env_path = os.getenv("AURIGASQL_LLAMA_SERVER_PATH", "").strip()
-    candidates = [
-        Path(env_path).expanduser() if env_path else None,
-        RESOURCE_ROOT / "llama.cpp" / "llama-server",
-        Path(__file__).resolve().parents[2] / "frontend" / "vendor" / "llama.cpp" / "macos" / "llama-server",
-    ]
-    for candidate in candidates:
-        if candidate and candidate.exists():
-            return candidate
-    raise FileNotFoundError(
-        "llama-server was not found. Expected it in app resources at llama.cpp/llama-server."
-    )
-
-
-def _local_model_server_ready(timeout: float = 2.0) -> bool:
-    req = urllib.request.Request(f"{LOCAL_MODEL_API_BASE}/models")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return 200 <= resp.status < 300
-    except Exception:
-        return False
-
-
-def _https_context() -> ssl.SSLContext:
-    try:
-        import certifi
-
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
-
-
-def _download_headers() -> dict[str, str]:
-    return {"User-Agent": "AurigaSQL/0.1"}
-
-
-def _remote_model_size() -> int:
-    req = urllib.request.Request(LOCAL_MODEL_URL, headers=_download_headers(), method="HEAD")
-    with urllib.request.urlopen(req, timeout=45, context=_https_context()) as resp:
-        return int(resp.headers.get("Content-Length") or LOCAL_MODEL_ESTIMATED_BYTES)
-
-
-def _record_download_progress(downloaded: int, total: int, started_at: float) -> None:
-    now = time.time()
-    elapsed = max(0.001, now - started_at)
-    with _local_model_lock:
-        _local_model_download.update(
-            bytes_downloaded=downloaded,
-            total_bytes=total,
-            updated_at=now,
-            speed_bps=downloaded / elapsed,
-        )
-
-
-def _download_local_model_single(total: int, started_at: float) -> Path:
-    model_path = _local_model_path()
-    part_path = model_path.with_suffix(model_path.suffix + ".part")
-    existing = part_path.stat().st_size if part_path.exists() else 0
-    headers = _download_headers()
-    mode = "wb"
-    if 0 < existing < total:
-        headers["Range"] = f"bytes={existing}-"
-        mode = "ab"
-    elif existing >= total:
-        return part_path
-    req = urllib.request.Request(LOCAL_MODEL_URL, headers=headers)
-    downloaded = existing
-    _record_download_progress(downloaded, total, started_at)
-    with urllib.request.urlopen(req, timeout=60, context=_https_context()) as resp:
-        with open(part_path, mode) as out:
-            while True:
-                chunk = resp.read(4 * 1024 * 1024)
-                if not chunk:
-                    break
-                out.write(chunk)
-                downloaded += len(chunk)
-                _record_download_progress(downloaded, total, started_at)
-    return part_path
-
-
-def _download_local_model_parallel(total: int, started_at: float) -> Path:
-    model_path = _local_model_path()
-    segment_dir = model_path.with_suffix(model_path.suffix + ".parts")
-    segment_dir.mkdir(parents=True, exist_ok=True)
-    worker_count = max(1, min(LOCAL_MODEL_DOWNLOAD_WORKERS, total // (16 * 1024 * 1024) or 1))
-    span = (total + worker_count - 1) // worker_count
-    errors: list[str] = []
-    progress: dict[int, int] = {}
-    progress_lock = threading.Lock()
-
-    def segment_path(index: int) -> Path:
-        return segment_dir / f"{index:02d}.part"
-
-    def update_progress(index: int, value: int) -> None:
-        with progress_lock:
-            progress[index] = value
-            downloaded = sum(progress.values())
-        _record_download_progress(downloaded, total, started_at)
-
-    def download_segment(index: int, start: int, end: int) -> None:
-        expected = end - start + 1
-        path = segment_path(index)
-        existing = path.stat().st_size if path.exists() else 0
-        if existing >= expected:
-            update_progress(index, expected)
-            return
-        headers = _download_headers()
-        headers["Range"] = f"bytes={start + existing}-{end}"
-        req = urllib.request.Request(LOCAL_MODEL_URL, headers=headers)
-        update_progress(index, existing)
-        try:
-            with urllib.request.urlopen(req, timeout=60, context=_https_context()) as resp:
-                if resp.status != 206:
-                    raise RuntimeError(f"range request returned HTTP {resp.status}")
-                with open(path, "ab") as out:
-                    done = existing
-                    while done < expected:
-                        chunk = resp.read(4 * 1024 * 1024)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        done += len(chunk)
-                        update_progress(index, min(done, expected))
-            if path.stat().st_size != expected:
-                raise RuntimeError(f"segment {index} incomplete")
-        except Exception as exc:
-            errors.append(str(exc))
-
-    threads: list[threading.Thread] = []
-    for index in range(worker_count):
-        start = index * span
-        end = min(total - 1, start + span - 1)
-        if start > end:
-            continue
-        thread = threading.Thread(target=download_segment, args=(index, start, end), daemon=True)
-        threads.append(thread)
-        thread.start()
-    for thread in threads:
-        thread.join()
-    if errors:
-        raise RuntimeError(errors[0])
-
-    part_path = model_path.with_suffix(model_path.suffix + ".part")
-    with open(part_path, "wb") as out:
-        for index in range(len(threads)):
-            out.write(segment_path(index).read_bytes())
-    if part_path.stat().st_size != total:
-        raise RuntimeError("assembled model download is incomplete")
-    try:
-        for path in segment_dir.iterdir():
-            path.unlink()
-        segment_dir.rmdir()
-    except OSError:
-        pass
-    return part_path
-
-
-def _download_local_model() -> None:
-    model_path = _local_model_path()
-    LOCAL_MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    started_at = time.time()
-    try:
-        total = _remote_model_size()
-        with _local_model_lock:
-            _local_model_download.update(
-                downloading=True,
-                bytes_downloaded=0,
-                total_bytes=total,
-                started_at=started_at,
-                updated_at=started_at,
-                speed_bps=0.0,
-                error="",
-            )
-        try:
-            part_path = _download_local_model_parallel(total, started_at)
-        except Exception as exc:
-            logger.info("Parallel local model download failed, falling back to single stream: %s", exc)
-            part_path = _download_local_model_single(total, started_at)
-        os.replace(part_path, model_path)
-        with _local_model_lock:
-            _local_model_download.update(
-                downloading=False,
-                bytes_downloaded=model_path.stat().st_size,
-                total_bytes=model_path.stat().st_size,
-                updated_at=time.time(),
-                speed_bps=0.0,
-                error="",
-            )
-    except Exception as exc:
-        try:
-            model_path.with_suffix(model_path.suffix + ".part").unlink()
-        except OSError:
-            pass
-        with _local_model_lock:
-            _local_model_download.update(downloading=False, updated_at=time.time(), speed_bps=0.0, error=str(exc))
-        logger.warning("Local model download failed: %s", exc)
-
-
-def _start_local_model_download() -> None:
-    with _local_model_lock:
-        if _local_model_download.get("downloading"):
-            return
-        _local_model_download.update(
-            downloading=True,
-            bytes_downloaded=0,
-            total_bytes=LOCAL_MODEL_ESTIMATED_BYTES,
-            started_at=time.time(),
-            updated_at=time.time(),
-            speed_bps=0.0,
-            error="",
-        )
-    thread = threading.Thread(target=_download_local_model, name="aurigasql-local-model-download", daemon=True)
-    thread.start()
-
-
-def _ensure_llama_server_running() -> None:
-    global _llama_server_process
-    if _local_model_server_ready():
-        return
-    model_path = _local_model_path()
-    if not model_path.exists():
-        raise FileNotFoundError("Local Qwen model is not downloaded yet.")
-    llama_server = _find_llama_server_path()
-    try:
-        llama_server.chmod(llama_server.stat().st_mode | 0o111)
-    except OSError:
-        pass
-    if _llama_server_process and _llama_server_process.poll() is None:
-        _llama_server_process.terminate()
-    cmd = [
-        str(llama_server),
-        "-m",
-        str(model_path),
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(LOCAL_MODEL_API_PORT),
-        "--ctx-size",
-        "8192",
-    ]
-    _llama_server_process = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=str(LOCAL_MODEL_DIR),
-    )
-    deadline = time.time() + 90
-    while time.time() < deadline:
-        if _llama_server_process.poll() is not None:
-            raise RuntimeError("llama-server exited before it became ready.")
-        if _local_model_server_ready(timeout=1.0):
-            return
-        time.sleep(1)
-    raise TimeoutError("Timed out waiting for llama-server to start.")
-
-
-def _ensure_local_model_profile():
-    existing = next(
-        (
-            profile
-            for profile in list_user_profiles()
-            if profile.provider == LOCAL_MODEL_PROVIDER
-            and profile.model == LOCAL_MODEL_NAME
-            and profile.api_base == LOCAL_MODEL_API_BASE
-        ),
-        None,
-    )
-    if existing:
-        update_profile(
-            existing.id,
-            label=LOCAL_MODEL_LABEL,
-            api_key="",
-            api_base=LOCAL_MODEL_API_BASE,
-            enabled=True,
-        )
-        set_default_profile(existing.id)
-        return get_user_profile(existing.id) or existing
-    profile = create_profile(
-        label=LOCAL_MODEL_LABEL,
-        provider=LOCAL_MODEL_PROVIDER,
-        model=LOCAL_MODEL_NAME,
-        api_key="",
-        api_base=LOCAL_MODEL_API_BASE,
-        enabled=True,
-    )
-    set_default_profile(profile.id)
-    return profile
-
-
-def _local_model_status() -> dict[str, Any]:
-    model_path = _local_model_path()
-    downloaded = model_path.exists()
-    with _local_model_lock:
-        state = dict(_local_model_download)
-    size = model_path.stat().st_size if downloaded else int(state.get("bytes_downloaded") or 0)
-    total = int(state.get("total_bytes") or LOCAL_MODEL_ESTIMATED_BYTES)
-    speed_bps = float(state.get("speed_bps") or 0.0)
-    remaining = max(0, total - size)
-    eta_seconds = int(remaining / speed_bps) if speed_bps > 0 else 0
-    existing = next(
-        (
-            profile
-            for profile in list_user_profiles()
-            if profile.provider == LOCAL_MODEL_PROVIDER
-            and profile.model == LOCAL_MODEL_NAME
-            and profile.api_base == LOCAL_MODEL_API_BASE
-        ),
-        None,
-    )
-    return {
-        "label": LOCAL_MODEL_LABEL,
-        "provider": LOCAL_MODEL_PROVIDER,
-        "model": LOCAL_MODEL_NAME,
-        "api_base": LOCAL_MODEL_API_BASE,
-        "model_url": LOCAL_MODEL_URL,
-        "model_path": str(model_path),
-        "downloaded": downloaded,
-        "downloading": bool(state.get("downloading")),
-        "bytes_downloaded": size,
-        "total_bytes": total,
-        "speed_bps": speed_bps,
-        "eta_seconds": eta_seconds,
-        "running": _local_model_server_ready(timeout=0.5),
-        "profile_id": existing.id if existing else "",
-        "error": str(state.get("error") or ""),
-    }
-
 
 async def startup_defaults() -> None:
-    _ensure_desktop_defaults()
+    await asyncio.to_thread(local_model.prepare)
 
 
 def _safe_import_filename(filename: str) -> str:
@@ -700,6 +285,8 @@ def _call_llm_for_selected_model(
         )
         kwargs.update(resolve_credentials(spec))
         try:
+            if local_model.is_local(spec.litellm_model, spec.api_base):
+                local_model.start()
             resp = litellm.completion(**_private(kwargs))
         except Exception as exc:
             raise UserFacingLLMError(
@@ -1044,6 +631,8 @@ def _test_profile_connection(
             )
         kwargs["timeout"] = max(10, 120 - (time.monotonic() - started))
     try:
+        if local_model.is_local(model, api_base):
+            local_model.start()
         resp = litellm.completion(**kwargs)
     except Exception as exc:
         logger.warning("llm connection test failed model=%s: %s", model, exc)
@@ -1061,6 +650,8 @@ def _test_profile_connection(
 async def health():
     return {
         "status": "ok",
+        # The desktop app checks this, so it never mistakes another program for its own backend.
+        "instance": os.getenv("AURIGASQL_INSTANCE_ID", ""),
         "agent_runtime": "dbagent",
         "services": {},
         "features": {"temporary_chat": settings.temporary_chat_enabled},
@@ -1224,33 +815,33 @@ async def test_llm_config_draft(req: LlmConfigDraftTestRequest):
 
 
 async def local_model_status():
-    status = _local_model_status()
+    status = await in_thread(local_model.status)
     if not auth.is_admin():
         status["api_base"] = ""
+        status["model_path"] = ""
     return status
 
 
 async def setup_local_model():
     auth.require_admin()
-    status = _local_model_status()
-    if not status["downloaded"]:
-        _start_local_model_download()
+    if not local_model.model_path().is_file():
+        local_model_download.start(local_model.model_path())
         return {
             "ok": False,
             "message": "download_started",
-            "status": _local_model_status(),
+            "status": await in_thread(local_model.status),
             "configs": None,
             "profile_id": "",
         }
     try:
-        await in_thread(_ensure_llama_server_running)
-        profile = await in_thread(_ensure_local_model_profile)
-    except (FileNotFoundError, RuntimeError, TimeoutError, OSError) as exc:
+        await in_thread(local_model.start)
+        profile = await in_thread(local_model.save_profile, make_default=True)
+    except (RuntimeError, OSError) as exc:
         raise HTTPException(503, str(exc)) from exc
     return {
         "ok": True,
         "message": "ready",
-        "status": _local_model_status(),
+        "status": await in_thread(local_model.status),
         "configs": _serialize_llm_configs(),
         "profile_id": profile.id,
     }

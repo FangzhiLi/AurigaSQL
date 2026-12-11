@@ -64,7 +64,7 @@ MODEL_DISPLAY_NAMES = {
     "openai/kimi-k3.1-pro": "Kimi K3.1 Pro",
     "openai/kimi-k3.1-pro-highspeed": "Kimi K3.1 Pro Highspeed",
     "openai/kimi-k3": "Kimi K3",
-    "openai/Qwen3-1.7B-Q4_K_M": "Local Model · Qwen3 1.7B",
+    "openai/Qwen3.5-2B-Q4_K_M": "Local Model · Qwen3.5 2B",
 }
 
 

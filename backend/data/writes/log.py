@@ -1,7 +1,6 @@
 """Persisted per-data-source log of agent writes (pending / applied / discarded / reverted)."""
 
 import json
-import os
 import re
 import threading
 from dataclasses import asdict, dataclass
@@ -10,6 +9,7 @@ from typing import Literal
 
 from data.writes.adapters import RowChange
 from shared.config import RUNTIME_ROOT
+from shared.filelock import replace_file
 
 WriteStatus = Literal["pending", "applied", "discarded", "reverted", "reset"]
 
@@ -83,7 +83,7 @@ class WriteLog:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, self._path)
+        replace_file(tmp, self._path)
 
     def next_write_id(self) -> str:
         with self._lock:
