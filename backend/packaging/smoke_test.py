@@ -74,6 +74,7 @@ def free_port() -> int:
 class Backend:
     def __init__(self, resources: Path, data: Path, **extra: str) -> None:
         self.instance, self.data = uuid.uuid4().hex, data
+        (data / "backend.log").write_bytes(b"")
         port = free_port()
         clean = {name: value for name, value in os.environ.items() if not name.upper().startswith("AURIGASQL_")}
         self.process = subprocess.Popen(
@@ -114,8 +115,15 @@ class Backend:
             time.sleep(0.2)
 
     def wait_for_model(self, browser: Browser) -> int:
-        self._wait(lambda: browser.get("/local-model/status")["running"], 360, "load the model")
+        def ready() -> bool:
+            check("The local model is not running" not in self.log(), "the model server didn't start")
+            return browser.get("/local-model/status")["running"]
+
+        self._wait(ready, 360, "load the model")
         return json.loads((self.data / "local-model.pid").read_text())["pid"]
+
+    def log(self) -> str:
+        return (self.data / "backend.log").read_text(encoding="utf-8", errors="replace")
 
     def close_stdin(self) -> None:
         self.process.stdin.close()

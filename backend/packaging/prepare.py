@@ -42,8 +42,11 @@ LLAMA_FILES = {
         "ubuntu-vulkan-arm64.tar.gz", "7b801007e62dfe3bf4849838155e053adde77183c9f53cf0df4b6ece77999c17",
     ),
 }
-# llama.cpp for Windows needs these, and a fresh Windows doesn't have them.
-WINDOWS_RUNTIME = ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+# What llama.cpp needs and a fresh system may not have. It looks in its own folder first.
+MISSING_LIBRARIES = {
+    "win32": ("System32", ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")),
+    "linux": ("/usr/lib", ("libgomp.so.1",)),
+}
 
 HIDDEN_IMPORTS = (
     "api.app", "runtime.runtime", "data.bundled_demo",
@@ -113,9 +116,10 @@ def prepare_llama() -> None:
         for item in server.parent.iterdir():
             if _needed(item, server):
                 shutil.copy2(item, target / item.name, follow_symlinks=False)
-    if sys.platform == "win32":
-        for name in WINDOWS_RUNTIME:
-            shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / name, target / name)
+    folder, names = MISSING_LIBRARIES.get(sys.platform, ("", ()))
+    for name in names:
+        found = Path(os.getenv("SystemRoot", "/"), folder)
+        shutil.copy2(found / name if sys.platform == "win32" else next(found.glob(f"*-linux-gnu/{name}")), target / name)
     subprocess.run([str(target / server.name), "--version"], check=True)
 
 

@@ -31,7 +31,8 @@ function leftovers() {
     ? execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process | ForEach-Object { $_.Path }"], { encoding: "utf8" })
     : execFileSync("ps", ["-axww", "-o", "args="], { encoding: "utf8", maxBuffer: 1 << 26 });
   const root = folder.replace(/\/Contents\/MacOS$/, "");
-  return list.split("\n").filter((line) => line.startsWith(root + path.sep));
+  // An AppImage runs from a folder it mounts for itself.
+  return list.split("\n").filter((line) => line.startsWith(root + path.sep) || line.startsWith("/tmp/.mount_Auriga"));
 }
 
 const started = Date.now();
