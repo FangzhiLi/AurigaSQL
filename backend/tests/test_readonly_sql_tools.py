@@ -34,7 +34,7 @@ from dbagent.agents.dbtools import (
 
 
 def _make_sqlite_db(path: Path) -> Path:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("CREATE TABLE parents (id INTEGER PRIMARY KEY, label TEXT)")
         conn.execute(
             "CREATE TABLE items ("
@@ -92,7 +92,7 @@ class SqliteReadonlySecurityTests(unittest.TestCase):
         self.tmp_ctx.cleanup()
 
     def _snapshot_items(self) -> list[tuple]:
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             return conn.execute("SELECT id, name, parent_id FROM items ORDER BY id").fetchall()
 
     def test_layer1_blocks_attach_vacuum_into_and_writes_without_creating_files(self):
@@ -131,7 +131,7 @@ class SqliteReadonlySecurityTests(unittest.TestCase):
     def test_fts5_tables_are_readable_but_data_version_stays_blocked_for_users(self):
         # FTS5 runs PRAGMA data_version internally when it opens a table; the
         # engine authorizer must allow that, while user SQL still cannot use it.
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
             conn.execute("INSERT INTO docs VALUES ('hello world'), ('goodbye')")
 

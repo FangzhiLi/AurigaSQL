@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,7 +53,7 @@ class RuntimeClarificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def add_session(self, name, count, query, *, temporary=False):
         path = self.root / (name + ".sqlite")
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute("CREATE TABLE drivers (id INTEGER)")
             conn.executemany("INSERT INTO drivers VALUES (?)", [(i,) for i in range(count)])
         source = DataSource(name, "test", "sqlite", name, True, db_path=path)

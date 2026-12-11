@@ -8,6 +8,11 @@ const { commit } = require("../package.json");
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL || "http://127.0.0.1:5173";
 const isMac = process.platform === "darwin";
 
+// Without a paid signature every update looks like another app to the system's password store, which
+// would then ask for the computer's password. All it protects here is a sign-in that has no password.
+if (isMac) app.commandLine.appendSwitch("use-mock-keychain");
+else if (process.platform === "linux") app.commandLine.appendSwitch("password-store", "basic");
+
 let win = null;
 let pageUrl = app.isPackaged ? "" : DEV_SERVER_URL;
 let quitting = false;

@@ -187,7 +187,8 @@ class SourceCases(unittest.TestCase):
         path = str(Path(self.tmp.name) / "fx.db")
         for _ in range(2):
             subprocess.run([sys.executable, str(BUILDER), "--sqlite", path], check=True, capture_output=True)
-        count = sqlite3.connect(path).execute("SELECT count(*) FROM orders").fetchone()[0]
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            count = conn.execute("SELECT count(*) FROM orders").fetchone()[0]
         self.assertEqual(count, 30)
         SqliteWriteAdapter(path).check_table("orders")
 

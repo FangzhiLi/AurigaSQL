@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,7 +58,7 @@ def scripted(*steps):
 
 
 def make_orders(path):
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, qty INTEGER)")
         conn.executemany("INSERT INTO orders VALUES (?, ?, ?)", [(1, "pending", 1), (2, "pending", 5)])
     conn.close()
@@ -129,7 +130,7 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         return self.events(task_id, kind)[0]
 
     def row(self, order_id):
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             found = conn.execute("SELECT status, qty FROM orders WHERE id = ?", (order_id,)).fetchone()
         conn.close()
         return found
@@ -406,7 +407,7 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         with patch("runtime.runtime.RegistryLiteLLMConnector", scripted(tool_call("write_data", {"sql": BUMP_SQL}), final())):
             await self.applied_turn()
         plan = (await self.client.post("/revert", json={"source_id": SOURCE_ID, "write_ids": ["W1"]})).json()
-        with sqlite3.connect(self.db) as conn:  # a trigger makes the table unsafe to write
+        with closing(sqlite3.connect(self.db)) as conn, conn:  # a trigger makes the table unsafe to write
             conn.execute("CREATE TRIGGER user_trg AFTER UPDATE ON orders BEGIN SELECT 1; END")
         conn.close()
         response = await self.client.post(
@@ -442,7 +443,7 @@ class RuntimeWriteTests(unittest.IsolatedAsyncioTestCase):
         cancel = {"source_id": SOURCE_ID, "revert_id": plan["revert_id"], "decision": "cancel"}
         self.assertEqual((await self.client.post("/confirm_revert", json=cancel)).json()["status"], "cancelled")
         self.assertEqual((await self.client.post("/confirm_revert", json=cancel)).status_code, 404)
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("UPDATE orders SET status = 'outside' WHERE id = 1")
         conn.close()
         response = await self.client.post("/revert", json={"source_id": SOURCE_ID, "write_ids": ["W1"]})

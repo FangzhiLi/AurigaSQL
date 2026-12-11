@@ -2,7 +2,7 @@ import json
 import unittest
 
 from runtime.runtime import extract_executable_sql
-from runtime.small_model import ALL_TOOL_RESULTS_CHARS, CUT_NOTE, DROPPED_NOTE, GAVE_UP, MAX_CALLS_PER_TURN, REPEAT_NOTE, TOOL_RESULT_CHARS, closing_text, fit_messages
+from runtime.small_model import ALL_TOOL_RESULTS_CHARS, CUT_NOTE, DROPPED_NOTE, GAVE_UP, MAX_CALLS_PER_TURN, REPEAT_NOTE, TOOL_RESULT_CHARS, closing_text, fit_messages, tools_for
 
 
 def call(call_id, sql, name="run_sqlite_readonly"):
@@ -54,9 +54,36 @@ class ClosingTextTests(unittest.TestCase):
     def test_an_empty_reply_is_never_shown(self):
         self.assertEqual(closing_text(ASK, {"role": "assistant", "content": None}), GAVE_UP)
 
+    def test_a_reply_that_was_cut_off_is_not_used(self):
+        turn = ASK + ran("1", "SELECT COUNT(*) FROM a")
+        for reply in (SAY, call("2", "SELECT 2")):
+            self.assertIn("COUNT(*)", closing_text(turn, reply, cut_off=True))
+            self.assertEqual(closing_text(ASK, reply, cut_off=True), GAVE_UP)
+
     def test_a_turn_that_changed_data_is_not_replaced_by_a_query(self):
         turn = ran("1", "SELECT 1") + [call("2", "UPDATE a SET b = 1", "write_data"), result("2", "Applied")]
         self.assertIsNone(closing_text(ASK + turn, SAY))
+
+
+class UnaskedChangeTests(unittest.TestCase):
+    TOOLS = [{"type": "function", "function": {"name": name}} for name in ("run_sqlite_readonly", "write_data", "revert_data")]
+
+    def ask(self, question):
+        return [{"role": "system", "content": "s"}, {"role": "user", "content": f"Update nothing.\n\nUser question:\n{question}"}]
+
+    def test_tools_that_change_data_need_a_request(self):
+        for question in ("How many superheroes are associated with each publisher?", "List the address of each movie", "每个出版社有多少英雄？"):
+            self.assertEqual(tools_for(self.ask(question), self.TOOLS), self.TOOLS[:1])
+        for question in ("Add a hero called Max", "Please delete the first row", "把第一行删掉"):
+            self.assertEqual(tools_for(self.ask(question), self.TOOLS), self.TOOLS)
+        follow_up = self.ask("Rename Max to Moe") + [{"role": "user", "content": "User question:\nyes"}]
+        self.assertEqual(tools_for(follow_up, self.TOOLS), self.TOOLS)
+
+    def test_an_unasked_change_ends_the_turn(self):
+        unasked = call("2", "INSERT INTO a VALUES (1)", "write_data")
+        self.assertIn("COUNT(*)", closing_text(self.ask("How many?") + ran("1", "SELECT COUNT(*) FROM a"), unasked))
+        self.assertEqual(closing_text(self.ask("How many?"), unasked), GAVE_UP)
+        self.assertIsNone(closing_text(self.ask("Insert a row"), unasked))
 
 
 class ExtractSqlTests(unittest.TestCase):

@@ -94,6 +94,7 @@ class NoServerPathsTests(MultiUserServer, unittest.TestCase):
             reply = self.client("Alex").post("/answer_user", json={"task_id": "t", "answer": "x"})
         self.assertEqual(reply.json(), {"detail": "cannot open 'a.sqlite', sorry"})
 
+    @unittest.skipIf(os.name == "nt", "a Linux path")
     def test_a_short_install_path_is_matched_as_a_whole(self):
         roots = {name: Path("/data") for name in ("RUNTIME_ROOT", "DATASETS_ROOT", "RESOURCE_ROOT", "REPO_ROOT")}
         with mock.patch.multiple(config, **roots):

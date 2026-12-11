@@ -122,7 +122,7 @@ try {
     const asked = Date.now();
     await page.press("Enter", 13);
     // The model is small and not always right; any result shows that the whole way works.
-    await until("a result", 900, () => page.run(`/\\b\\d+ rows?\\b/.test(document.body.innerText)`));
+    await until("a result", 900, () => page.run(`/Result\\s+SQL\\s+\\d+ rows?/.test(document.body.innerText)`));
     console.log(`answered in ${((Date.now() - asked) / 1000).toFixed(0)}s`);
     await sleep(3000);
     await page.picture("5-answer");

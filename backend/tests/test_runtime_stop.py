@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,7 +33,7 @@ class StopTurnTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         db_path = root / "drivers.sqlite"
-        with sqlite3.connect(db_path) as connection:
+        with closing(sqlite3.connect(db_path)) as connection, connection:
             connection.execute("CREATE TABLE drivers (id INTEGER)")
             connection.execute("INSERT INTO drivers VALUES (1), (2)")
         connection.close()

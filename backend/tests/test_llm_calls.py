@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import unittest
 import unittest.mock
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -503,7 +504,7 @@ class RuntimeErrorDisplayTests(unittest.IsolatedAsyncioTestCase):
         runtime._ipc_dir_for_task = lambda task: root
         runtime._log_dir_for_task = lambda task: root
         path = root / "a.sqlite"
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute("CREATE TABLE t (id INTEGER)")
         source = DataSource("a", "test", "sqlite", "a", True, db_path=path)
         session = DataSourceSession("a", source, AgentRunConfig(dbtools.DBType.SQLITE, str(path), ""), root)

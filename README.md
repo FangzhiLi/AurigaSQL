@@ -231,7 +231,7 @@ their own models and databases in it.
 
 | System | Package | Needs |
 | --- | --- | --- |
-| Mac with Apple silicon | `.dmg` | macOS 14 |
+| Mac with Apple silicon | `.dmg` | macOS 13.3 |
 | Windows, 64-bit Intel or AMD | `.exe` | Windows 10 |
 | Linux, 64-bit Intel or AMD | `.deb`, `.AppImage` | Ubuntu 22.04 or as recent |
 

@@ -877,7 +877,7 @@ async def demo_data_sources():
 
 
 def _resolve_timeout_seconds(model_id: Optional[str]) -> float:
-    """A local Ollama model may need to reload into memory, which takes far longer than a hosted call."""
+    """A model on this computer may need to load into memory, which takes far longer than a hosted call."""
     from shared import ollama as ollama_mod
 
     user = current_user()
@@ -885,7 +885,7 @@ def _resolve_timeout_seconds(model_id: Optional[str]) -> float:
         spec = get_spec(model_id, user) if user else get_spec(model_id)
     except ValueError:
         return 20.0
-    if ollama_mod.is_local_ollama_model(spec.litellm_model, spec.api_base):
+    if ollama_mod.is_local_ollama_model(spec.litellm_model, spec.api_base) or local_model.is_local(spec.litellm_model, spec.api_base):
         return 120.0
     return 20.0
 

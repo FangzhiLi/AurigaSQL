@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -87,7 +88,7 @@ class RuntimeProgressTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             db_path = root / "drivers.sqlite"
-            with sqlite3.connect(db_path) as connection:
+            with closing(sqlite3.connect(db_path)) as connection, connection:
                 connection.execute("CREATE TABLE drivers (id INTEGER)")
                 connection.execute("INSERT INTO drivers VALUES (1), (2)")
             source = DataSource("fixture", "test", "sqlite", "fixture", True, db_path=db_path)

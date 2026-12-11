@@ -43,7 +43,7 @@ from dbagent.config import AgentConfig
 from dbagent.connectors.base import LLMConnector, LLMResponse, UsageStats
 
 from runtime.events import EventBus
-from runtime.small_model import MAX_OUTPUT_TOKENS, SAMPLING, closing_text, fit_messages
+from runtime.small_model import MAX_OUTPUT_TOKENS, QUESTION_LABEL, SAMPLING, closing_text, fit_messages, tools_for
 from runtime.sql_text import is_sql
 from runtime.trajectory_adapter import final_answer_events, trajectory_to_agent_events
 from runtime.writes_bridge import WriteBridge
@@ -165,7 +165,9 @@ class RegistryLiteLLMConnector(LLMConnector):
             kwargs["caching"] = False
         local = local_model.is_local(self.spec.litellm_model, self.spec.api_base)
         if local:
-            kwargs.update(SAMPLING, messages=fit_messages(messages), max_tokens=MAX_OUTPUT_TOKENS)
+            kwargs.update(
+                SAMPLING, messages=fit_messages(messages), tools=tools_for(messages, tools) or None, max_tokens=MAX_OUTPUT_TOKENS,
+            )
             self._wait_for_local_model()
         try:
             if self.stop is None:
@@ -187,7 +189,7 @@ class RegistryLiteLLMConnector(LLMConnector):
         usage = response.usage
         usage_details = getattr(usage, "completion_tokens_details", None) if usage else None
         raw_message = message.model_dump(exclude_none=True)
-        closing = closing_text(messages, raw_message) if local else None
+        closing = closing_text(messages, raw_message, response.choices[0].finish_reason == "length") if local else None
         if closing is not None:
             raw_message = {"role": "assistant", "content": closing}
         return LLMResponse(
@@ -371,9 +373,13 @@ class DbAgentRuntime:
             else:
                 state.ipc_dir = self._ipc_dir_for_task(task_id)
                 ipc_task = asyncio.create_task(self._bridge_ipc_requests(state, stop_aux))
-            output = await loop.run_in_executor(
-                self._turn_threads, self._run_agent_sync, state, message, ask_callback, on_trajectory_item, on_progress
-            )
+            try:
+                output = await loop.run_in_executor(
+                    self._turn_threads, self._run_agent_sync, state, message, ask_callback, on_trajectory_item, on_progress
+                )
+            finally:
+                # A run that ends at once gets here before its last steps are published; let those go first.
+                await asyncio.sleep(0)
             stop_aux.set()
             if ipc_task:
                 await ipc_task
@@ -601,7 +607,7 @@ class DbAgentRuntime:
             )
         if state.parent_context:
             parts.append(f"Parent canvas context:\n{state.parent_context}")
-        parts.append(f"User question:\n{message}")
+        parts.append(f"{QUESTION_LABEL}{message}")
         return "\n\n".join(parts)
 
     def _log_dir_for_task(self, task_id: str) -> Path:

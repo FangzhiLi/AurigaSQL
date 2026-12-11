@@ -49,7 +49,6 @@ jobs:
           cd frontend && npm ci
 
       - name: Test the source
-        continue-on-error: ${{ runner.os == 'Windows' }} # some tests themselves use Linux paths
         env:
           PYTHONPATH: ../src
         run: |

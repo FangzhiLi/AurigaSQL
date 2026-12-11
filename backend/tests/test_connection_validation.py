@@ -2,6 +2,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import duckdb
@@ -14,7 +15,7 @@ from data.connections.validation import build_postgres_dsn, validate_local_datab
 
 
 def make_sqlite(path: Path) -> Path:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
     return path
 
