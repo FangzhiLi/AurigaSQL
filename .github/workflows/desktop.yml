@@ -72,6 +72,8 @@ jobs:
 
       - name: Install and open on a Mac
         if: runner.os == 'macOS'
+        env:
+          ANSWER_SECONDS: 1800 # GitHub's Macs have no graphics card for the model: about 1.5 words a second
         run: |
           hdiutil attach -nobrowse -mountpoint /tmp/dmg frontend/release/*.dmg
           cp -R /tmp/dmg/AurigaSQL.app /Applications/

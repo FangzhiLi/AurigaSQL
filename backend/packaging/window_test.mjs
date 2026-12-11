@@ -3,12 +3,14 @@
 //     node backend/packaging/window_test.mjs <the app's program file> <folder for the pictures>
 //
 // Needs Node 22, and a screen (on a Linux server: xvfb-run). It uses a temporary data folder.
+// ANSWER_SECONDS sets how long a question may take (900 by default).
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const [program, pictures] = process.argv.slice(2).map((file) => path.resolve(file));
+const answerSeconds = Number(process.env.ANSWER_SECONDS ?? 900);
 const question = process.env.QUESTION ?? "How many superheroes are associated with each publisher?";
 fs.mkdirSync(pictures, { recursive: true });
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "aurigasql window "));
@@ -143,7 +145,7 @@ try {
         console.log(`answered in ${((Date.now() - asked) / 1000).toFixed(0)}s (try ${tries})`);
         break;
       }
-      if (Date.now() - asked > 900_000) throw new Error(`no result after 900 seconds (try ${tries}, ${state})`);
+      if (Date.now() - asked > answerSeconds * 1000) throw new Error(`no result after ${answerSeconds} seconds (try ${tries}, ${state})`);
       if (state === "clarification") {
         await page.type(CLARIFICATION, "Count all superheroes of each publisher.");
         await page.press("Enter", 13);
