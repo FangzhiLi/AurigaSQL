@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import urllib.request
 
 import uvicorn
 
@@ -32,7 +33,19 @@ def _stop_with_app(server: uvicorn.Server) -> None:
     _end()
 
 
+def _reach_this_computer_directly() -> None:
+    """A proxy set on the computer is for the internet. Sent through it, requests to the local model or Ollama fail."""
+    proxies = urllib.request.getproxies()
+    if not any(proxies.get(scheme) for scheme in ("http", "https", "all")):
+        return
+    exceptions = [name for name in proxies.pop("no", "").split(",") if name.strip()]
+    for scheme, address in proxies.items():
+        os.environ.setdefault(f"{scheme}_proxy", address)
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = ",".join([*exceptions, "127.0.0.1", "localhost"])
+
+
 def main() -> None:
+    _reach_this_computer_directly()
     server = uvicorn.Server(
         uvicorn.Config(
             "api.app:app",

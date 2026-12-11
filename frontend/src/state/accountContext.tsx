@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { AccountUser } from "../api/account";
+import { DESKTOP_APP } from "../api/server";
 
 /** The signed-in person on a shared server. Null in single-user mode, where nothing shows an account. */
 export type Account = {
@@ -22,5 +23,5 @@ export function useAccount(): Account | null {
 
 /** What to call the computer AurigaSQL runs on, where local models and files are. */
 export function useBackendComputer(): string {
-  return useAccount() ? "the server" : "this computer";
+  return useAccount() && !DESKTOP_APP ? "the server" : "this computer";
 }

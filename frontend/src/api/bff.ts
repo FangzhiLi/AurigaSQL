@@ -251,7 +251,7 @@ function parseModelInfo(value: unknown, index: number): ModelInfo {
   const label = expectString(record.label, `models[${index}].label`);
   return {
     id: expectString(record.id, `models[${index}].id`),
-    label: model === "openai/Qwen3-1.7B-Q4_K_M" ? "Local Model · Qwen3 1.7B" : label,
+    label: model === "openai/Qwen3.5-2B-Q4_K_M" ? "Local Model · Qwen3.5 2B" : label,
     model,
     provider: expectString(record.provider, `models[${index}].provider`),
     available: expectBoolean(record.available, `models[${index}].available`),

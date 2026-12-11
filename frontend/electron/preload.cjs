@@ -1,12 +1,12 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-const backendBaseArg = process.argv.find((arg) => arg.startsWith("--aurigasql-bff-base="));
-const backendBase = backendBaseArg ? backendBaseArg.slice("--aurigasql-bff-base=".length) : "";
+const BASE_FLAG = "--aurigasql-bff-base=";
+const base = process.argv.find((arg) => arg.startsWith(BASE_FLAG))?.slice(BASE_FLAG.length);
 
 contextBridge.exposeInMainWorld("aurigaDesktop", {
   platform: process.platform,
-  backendBase: backendBase || undefined,
+  // Only in development. The installed app's page comes from the backend, so it already knows the address.
+  backendBase: base || undefined,
   selectDatabaseFile: (engine) => ipcRenderer.invoke("database:select-file", engine),
-  getBundledModel: () => ipcRenderer.invoke("model:get-bundled"),
   restartBackend: () => ipcRenderer.invoke("app:restart-backend"),
 });

@@ -6,11 +6,11 @@ import { DEFAULT_OLLAMA_BASE, isOllamaCloud, normalizeOllamaBase, ollamaModelNam
 
 export const CUSTOM_MODEL_VALUE = "__custom_model__";
 export const LOCAL_DEMO_MODEL = {
-  label: "Local Model · Qwen3 1.7B",
+  label: "Local Model · Qwen3.5 2B",
   provider: "other" as const,
-  model: "openai/Qwen3-1.7B-Q4_K_M",
+  model: "openai/Qwen3.5-2B-Q4_K_M",
   apiBase: "http://127.0.0.1:6021/v1",
-  sizeLabel: "about 1.14 GB",
+  sizeLabel: "about 1.28 GB",
 };
 
 export type ProviderId = "openai" | "gemini" | "zai" | "anthropic" | "minimax" | "xai" | "kimi" | "ollama" | "other";

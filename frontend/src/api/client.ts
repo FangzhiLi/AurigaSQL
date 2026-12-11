@@ -1,3 +1,4 @@
+import { SHARED_SERVER } from "./server";
 import { noteFailedResponse, userHeaders } from "./requestUser";
 import { withErrorCode } from "../lib/errorCode";
 import { SERVER_PROBLEM, TOO_SLOW, UNREACHABLE, connectionError, connectionMessage } from "./requestErrors";
@@ -9,10 +10,6 @@ function normalizeBaseUrl(value: string | undefined): string {
   if (!trimmed) return DEFAULT_BFF_BASE;
   return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
 }
-
-/** A shared server adds this tag to the page it serves; the API is then at the page's own address. */
-export const SHARED_SERVER = typeof document !== "undefined"
-  && document.querySelector('meta[name="aurigasql-server"]') !== null;
 
 export const BFF_BASE = SHARED_SERVER
   ? window.location.origin

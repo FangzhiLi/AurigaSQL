@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import App from "./App";
 import { account } from "./api/account";
-import { SHARED_SERVER } from "./api/client";
+import { SHARED_SERVER } from "./api/server";
 import { LoginPage, ServerProblem } from "./components/account/LoginPage";
 import { LoginScene } from "./components/account/LoginScene";
 import { AccountContext, type Account } from "./state/accountContext";

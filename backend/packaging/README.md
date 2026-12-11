@@ -22,38 +22,66 @@ docker compose -f tools/demo-data/docker-compose.yml up -d postgresql
 python tools/demo-data/build_demo_datasets.py
 ```
 
-`frontend/package.json` packages `datasets/demo/`, the bundled backend, and the
-platform-specific `llama.cpp` runtime files.
+## What is in the app
 
-## Build the bundled backend and app
+An Electron window, and the same backend a server runs, in login mode. The window opens the backend's own address
+(`http://127.0.0.1:<port>`), so the page, the sign-in and the API are exactly those of a server.
 
-Use Python 3.11 for PyInstaller builds.
+| Folder in the app | From |
+| --- | --- |
+| `backend/` | `backend/` and `src/`, built by PyInstaller with the versions in `requirements.lock` |
+| `frontend/` | `frontend/dist` |
+| `datasets/demo/` | `datasets/demo` |
+| `llama.cpp/` | the official llama.cpp release named in `prepare.py` |
+| `models/` | Qwen3.5 2B, named in `backend/shared/local_model_download.py` |
+
+The backend starts `llama-server` with a new random key each time, and stops when the window's end of its stdin
+closes, so nothing is left running even if the app is killed. What people save is in `~/Library/Application
+Support/AurigaSQL`, `%APPDATA%\AurigaSQL` or `~/.config/AurigaSQL`, with the logs under `logs/`. It stays there when
+the app is removed or replaced by a newer one.
+
+## Build
+
+A package can only be built on the system it is for. It needs Python 3.11 and Node 22:
 
 ```bash
-python -m pip install -e .
-python -m pip install -r backend/requirements.txt
-python -m pip install -r backend/requirements-build.txt
+python -m pip install --require-hashes -r backend/packaging/requirements.lock
 cd frontend
-npm run pack:desktop
+npm ci
+npm run prepare:desktop   # the backend, llama.cpp and the model, into electron-resources/
+npm run dist:desktop      # the installers, into release/
 ```
 
-`npm run pack:desktop` builds a fresh macOS ARM64 backend, renderer, and
-unsigned unpacked app for local smoke testing. It does not perform Apple signing
-or notarization.
+`npm run pack:desktop` stops at the unpacked app, which is quicker for trying something out.
 
-Release builds remain separate:
+GitHub does this for Mac, Windows and Linux, and tests every installer: push a branch named `desktop/<anything>` or
+a tag `desktop-v<version>`, and take the packages from the run. Nothing is published by itself.
+
+## Test
 
 ```bash
-npm run dist:desktop:mac-arm64
-npm run dist:desktop:win-x64
+python backend/packaging/smoke_test.py frontend/release/linux-unpacked/resources
+node backend/packaging/window_test.mjs /opt/AurigaSQL/aurigasql pictures
 ```
 
-Use the packaged backend smoke directly when debugging resource paths:
+The first checks the packed files: sign-in, two people kept apart, demo databases, a question to the bundled model,
+and that nothing keeps running after quitting or a crash. The second opens the real window, does the same as a
+person would and takes pictures. On Linux, the unpacked app needs `APP_ARGS=--no-sandbox` for the second one, because
+only the installed package may use the sandbox.
 
-```bash
-python backend/packaging/smoke-packaged-backend.py \
-  --executable frontend/release/mac-arm64/AurigaSQL.app/Contents/Resources/backend/aurigasql-bff \
-  --resources-dir frontend/release/mac-arm64/AurigaSQL.app/Contents/Resources \
-  --datasets-dir frontend/release/mac-arm64/AurigaSQL.app/Contents/Resources/datasets \
-  --llama-server-path frontend/release/mac-arm64/AurigaSQL.app/Contents/Resources/llama.cpp/llama-server
-```
+## Change something
+
+- **Dependencies:** edit `backend/requirements.txt`, then run from the repository root:
+
+  ```bash
+  uv pip compile backend/requirements.txt backend/requirements-build.txt pyproject.toml --universal \
+    --python-version 3.11 --generate-hashes --no-annotate \
+    --custom-compile-command "see backend/packaging/README.md" -o backend/packaging/requirements.lock
+  ```
+
+- **llama.cpp or the model:** change the name and the SHA-256 together. The release page of llama.cpp lists its
+  checksums.
+- **Icons:** `tools/desktop-icons/build_icons.py` makes them from `frontend/src/assets/auriga-logo.svg`.
+- **Signing:** with an Apple Developer ID, set `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
+  `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, and the Mac app is signed and notarized. With a Windows
+  certificate, set `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`.

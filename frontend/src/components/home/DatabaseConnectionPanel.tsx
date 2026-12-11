@@ -21,6 +21,7 @@ import {
   type DemoGroupId,
   type UserConnection,
 } from "../../api/bff";
+import { DESKTOP_APP } from "../../api/server";
 import { cn } from "../../lib/cn";
 import { useAccount } from "../../state/accountContext";
 import { parseConnectionUri, VALID_SSL_MODES, type PostgresSslMode } from "../../lib/connectionUri";
@@ -340,7 +341,7 @@ export function DatabaseConnectionPanel(props: {
     invalidateDraftResults();
     const request = draftRequest(draftRevisionRef);
 
-    const desktopPicker = window.aurigaDesktop?.selectDatabaseFile;
+    const desktopPicker = uploadOnly ? undefined : window.aurigaDesktop?.selectDatabaseFile;
     if (desktopPicker) {
       setBusy("file");
       try {
@@ -428,7 +429,7 @@ export function DatabaseConnectionPanel(props: {
       if (result.ok && !name.trim() && isNetworkEngine) {
         setName(database.trim() || host.trim());
       } else if (result.ok && !name.trim() && result.path) {
-        const fileName = uploadOnly ? uploadedFileName(result.path) : result.path.split("/").pop() ?? "";
+        const fileName = uploadOnly ? uploadedFileName(result.path) : result.path.split(/[\\/]/).pop() ?? "";
         setName(fileName.replace(/\.(duckdb|sqlite3?|db)$/i, "") || fileName);
       }
       if (result.ok && result.schema_preview) {
@@ -1042,7 +1043,7 @@ export function DatabaseConnectionPanel(props: {
                       ) : (
                         <FolderOpen className="h-4 w-4" />
                       )}
-                      {uploadOnly ? "Upload file" : "Select File"}
+                      {uploadOnly && !DESKTOP_APP ? "Upload file" : "Select File"}
                     </button>
                   </div>
                   <input

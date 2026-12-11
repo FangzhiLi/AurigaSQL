@@ -1,0 +1,106 @@
+# Builds the desktop app for every system and tests each installer on a computer of that kind.
+# It publishes nothing: the installers are attached to the run for two weeks.
+name: Desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["desktop/**"]
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-arm64, runner: macos-15 }
+          - { name: win-x64, runner: windows-2022 }
+          - { name: linux-x64, runner: ubuntu-22.04 } # the oldest Ubuntu the package runs on
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - run: git config --global core.autocrlf false # the same files on Windows as everywhere else
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - uses: actions/setup-node@v7
+        with: { node-version: "22" }
+      - uses: actions/cache@v6
+        with:
+          path: build/desktop-downloads
+          key: desktop-downloads-${{ matrix.name }}-${{ hashFiles('backend/packaging/prepare.py', 'backend/shared/local_model_download.py') }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes -r backend/packaging/requirements.lock
+          cd frontend && npm ci
+
+      - name: Test the source
+        run: |
+          cd frontend && npm run typecheck && npm test
+          cd ../backend && python -m unittest tests.test_desktop_mode tests.test_small_model tests.test_accounts
+
+      - name: Build
+        run: |
+          python backend/packaging/prepare.py
+          cd frontend && npm run dist:desktop
+
+      - name: Test the packed files
+        run: |
+          case "$RUNNER_OS" in
+            macOS) resources=frontend/release/mac-arm64/AurigaSQL.app/Contents/Resources ;;
+            Windows) resources=frontend/release/win-unpacked/resources ;;
+            Linux) resources=frontend/release/linux-unpacked/resources ;;
+          esac
+          python backend/packaging/smoke_test.py "$resources"
+
+      - name: Install and open on a Mac
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg frontend/release/*.dmg
+          cp -R /tmp/dmg/AurigaSQL.app /Applications/
+          hdiutil detach /tmp/dmg
+          codesign --verify --deep --strict /Applications/AurigaSQL.app
+          node backend/packaging/window_test.mjs /Applications/AurigaSQL.app/Contents/MacOS/AurigaSQL pictures
+
+      - name: Install and open on Windows
+        if: runner.os == 'Windows'
+        run: |
+          powershell -NoProfile -Command "Start-Process -Wait -FilePath (Get-Item frontend/release/*.exe) -ArgumentList '/S'"
+          program=$(find "$(cygpath "$LOCALAPPDATA")/Programs" -maxdepth 2 -name AurigaSQL.exe)
+          node backend/packaging/window_test.mjs "$(cygpath -w "$program")" pictures
+
+      - name: Install and open on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy xvfb ./frontend/release/*.deb
+          xvfb-run -s "-screen 0 1600x1000x24" node backend/packaging/window_test.mjs /opt/AurigaSQL/aurigasql pictures/deb
+          xvfb-run -s "-screen 0 1600x1000x24" node backend/packaging/window_test.mjs frontend/release/*.AppImage pictures/appimage
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.name }}
+          path: pictures
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: AurigaSQL-${{ matrix.name }}
+          path: |
+            frontend/release/*.dmg
+            frontend/release/*.exe
+            frontend/release/*.AppImage
+            frontend/release/*.deb
+          compression-level: 0 # already packed
+          retention-days: 14

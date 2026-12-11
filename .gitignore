@@ -26,7 +26,6 @@ $RECYCLE.BIN/
 .settings/
 
 # Local planning and AI-assistant context
-/.github/
 /docs/
 /frontend/docs/
 /tests/
@@ -91,8 +90,7 @@ dist/
 coverage/
 .eslintcache
 .stylelintcache
-frontend/electron-backend/
-frontend/electron-backend-*/
+frontend/electron-resources/
 
 # General build output and caches
 build/
@@ -166,9 +164,6 @@ target/
 *.test
 *.out
 vendor/
-!frontend/vendor/
-!frontend/vendor/llama.cpp/
-!frontend/vendor/llama.cpp/**
 Cargo.lock
 bin/
 obj/

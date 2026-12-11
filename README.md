@@ -17,7 +17,7 @@ without downloading benchmark datasets or configuring a database server.
 - Model profiles for OpenAI, Gemini, Z.AI, Anthropic, MiniMax, xAI, Ollama, and
   other OpenAI-compatible endpoints
 - Web development mode and an Electron desktop application
-- Optional local GGUF model support through the bundled `llama.cpp` runtime
+- A local Qwen model that needs no API key, included in the desktop application
 
 ## Benchmark Details
 
@@ -68,7 +68,7 @@ usable as the lower-level agent package.
 - Node.js `^20.19.0` or `>=22.12.0`
 - npm
 
-PostgreSQL, MySQL, Ollama, and local GGUF models are optional. They are needed
+PostgreSQL, MySQL, Ollama, and the local model are optional. They are needed
 only when you choose those connection or model types.
 
 ## Quick Start
@@ -223,46 +223,33 @@ npm run dev:desktop
 Set `VITE_BFF_BASE_URL` in `frontend/.env.local` only when the BFF is not running
 at `http://127.0.0.1:6003`.
 
-## Desktop Packaging
+## Desktop App
 
-Install the packaging dependencies first:
+The desktop app is the same code in a window of its own, with the sign-in page, the demo databases and a small
+language model (Qwen3.5 2B) inside. It needs no API key, no server and no internet connection. People can still add
+their own models and databases in it.
 
-```bash
-source backend/.venv-runtime/bin/activate
-python -m pip install -r backend/requirements-build.txt
-```
+| System | Package | Needs |
+| --- | --- | --- |
+| Mac with Apple silicon | `.dmg` | macOS 14 |
+| Windows, 64-bit Intel or AMD | `.exe` | Windows 10 |
+| Linux, 64-bit Intel or AMD | `.deb`, `.AppImage` | Ubuntu 22.04 or as recent |
 
-Build an unsigned, unpacked macOS ARM64 app for local functional testing:
+Each needs about 4 GB of disk space to install and 8 GB of memory. The model is small: it handles simple questions
+about one or two tables and is often wrong on harder ones. Choose a larger model in Settings for real work.
 
-```bash
-cd frontend
-npm run pack:desktop:mac-arm64
-```
+The packages have no paid signature yet, so the first start needs one extra step:
 
-Build distributable artifacts:
+- **Mac:** open the app, close the warning, then choose **Open Anyway** in System Settings > Privacy & Security.
+- **Windows:** choose **More info**, then **Run anyway**.
 
-```bash
-npm run dist:desktop:mac-arm64
-npm run dist:desktop:win-x64
-```
+[backend/packaging/README.md](backend/packaging/README.md) explains how to build and test the packages.
 
-Artifacts are written under `frontend/release/`. macOS ARM64 packaging has been
-functionally validated. The Windows x64 build path is present but remains
-experimental and should be validated on a Windows machine before release.
+## Local Model
 
-The public project does not ship Apple signing or notarization credentials.
-Unsigned macOS builds may require users to approve the app in macOS privacy and
-security settings.
-
-## Local GGUF Models
-
-The desktop package includes platform-specific `llama.cpp` runtime files. In
-AurigaSQL Settings, the local demo model flow can download a supported GGUF model
-into the local user-data directory and start `llama-server` on demand.
-
-For development, runtime locations and the local model port can be overridden
-with the `AURIGASQL_LLAMA_SERVER_PATH` and
-`AURIGASQL_LOCAL_MODEL_PORT` variables shown in `.env.example`.
+Run from source, AurigaSQL can use the same Qwen model: add it in Settings, and it is downloaded once (1.3 GB). This
+needs `llama-server`, which `python backend/packaging/prepare.py llama.cpp` fetches. To use your own copy, set
+`AURIGASQL_LLAMA_SERVER_PATH`; see `.env.example`.
 
 ## License
 

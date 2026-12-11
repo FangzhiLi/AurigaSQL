@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { Anthropic, Gemini, Kimi, Minimax, Ollama, OpenAI, XAI, ZAI } from "@lobehub/icons";
 import { ArrowLeft, Check, ChevronDown, KeyRound, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { DESKTOP_APP } from "../../api/server";
 import { bff, type LlmConfigsResponse, type LlmProfile, type LocalModelStatus } from "../../api/bff";
 import { cn } from "../../lib/cn";
 import { useAccount, useBackendComputer } from "../../state/accountContext";
@@ -25,7 +26,7 @@ const NEW_ID = "__new__";
 const SCROLLBAR =
   "overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(95,109,101,0.42)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[rgba(95,109,101,0.32)] hover:[&::-webkit-scrollbar-thumb]:bg-[rgba(95,109,101,0.5)]";
 
-const DEMO_PROVIDER_LABEL = "Demo · Qwen3 1.7B (local)";
+const DEMO_PROVIDER_LABEL = "Demo · Qwen3.5 2B (local)";
 
 type ProviderLogo = ComponentType<{ size: number; className?: string }>;
 
@@ -546,8 +547,7 @@ export function LlmConfigModal(props: {
         response.profiles.find(
           (profile) =>
             profile.provider === LOCAL_DEMO_MODEL.provider &&
-            profile.model === LOCAL_DEMO_MODEL.model &&
-            profile.api_base === LOCAL_DEMO_MODEL.apiBase,
+            profile.model === LOCAL_DEMO_MODEL.model,
         ) ?? response.profiles.find((profile) => profile.id === response.default_model_id);
       setData(response);
       setForm((current) => ({ ...current, apiKey: "" }));
@@ -582,7 +582,8 @@ export function LlmConfigModal(props: {
 
   function profileRow(profile: LlmProfile) {
     const isDefault = data?.default_model_id === profile.id;
-    const isDemo = profile.model === LOCAL_DEMO_MODEL.model && profile.api_base === LOCAL_DEMO_MODEL.apiBase;
+    // By name alone: its port can change, and only the admin sees the address.
+    const isDemo = profile.model === LOCAL_DEMO_MODEL.model;
     // Someone else's to manage: shown so it can be picked, with nothing to open.
     const locked = profile.shared && profile.read_only;
     const Logo = isDemo ? Sparkles : PROVIDER_LOGO[(profile.provider as ProviderId)] ?? KeyRound;
@@ -604,8 +605,8 @@ export function LlmConfigModal(props: {
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] font-medium text-ink">{displayLabelForProfile(profile)}</span>
             <span className="block truncate text-[12px] text-muted">
-              {locked ? (profile.available ? providerLabel(profile.provider) : "Not available right now")
-                : isDemo ? `Demo · runs on ${computer}` : profileListSubtitle(profile, providerLabel(profile.provider))}
+              {isDemo ? `Runs on ${computer}, no API key needed`
+                : locked ? (profile.available ? providerLabel(profile.provider) : "Not available right now") : profileListSubtitle(profile, providerLabel(profile.provider))}
             </span>
           </span>
         </button>
@@ -713,7 +714,7 @@ export function LlmConfigModal(props: {
             {account ? (
               <>
                 <div className="flex flex-wrap items-center justify-between">
-                  <h3 className={sectionClass}>Shared</h3>
+                  <h3 className={sectionClass}>{DESKTOP_APP ? "Included" : "Shared"}</h3>
                   <ManageShared onUnlocked={() => void loadConfigs()} />
                 </div>
                 {sharedProfiles.map(profileRow)}

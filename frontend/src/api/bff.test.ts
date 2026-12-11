@@ -232,7 +232,7 @@ describe("bff api contract", () => {
 
   it.each([
     ["ollama_chat/qwen3:1.7b", "Qwen3 1.7B (Ollama)"],
-    ["openai/Qwen3-1.7B-Q4_K_M", "Local Model · Qwen3 1.7B"],
+    ["openai/Qwen3.5-2B-Q4_K_M", "Local Model · Qwen3.5 2B"],
   ])("labels %s as %s", async (model, expected) => {
     vi.stubGlobal("window", {
       aurigaDesktop: { backendBase: "http://bff.test" },

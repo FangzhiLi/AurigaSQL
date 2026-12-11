@@ -150,6 +150,8 @@ def _launch(*, gpu: bool) -> bool:
         *([] if gpu else ["--device", "none"]),
     ]
     env = {**os.environ, "LLAMA_API_KEY": _key}
+    if getattr(sys, "frozen", False):  # PyInstaller points this at our own libraries, which are not for other programs
+        env.pop("LD_LIBRARY_PATH", None)
     with open(log_path, "wb") as log:
         _process = subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=str(program.parent), env=env,
@@ -214,7 +216,7 @@ def save_profile(*, make_default: bool) -> StoredProfile:
     """The saved model for this run's address and key. It is the app's own, so every signed-in person gets it."""
     existing = _saved()
     if existing:
-        profile = update_profile(existing.id, label=LABEL, api_key=_key, api_base=_api_base(), enabled=True)
+        profile = update_profile(existing.id, label=LABEL, api_key=_key, api_base=_api_base(), enabled=make_default or None)
     else:
         profile = create_profile(label=LABEL, provider=PROVIDER, model=NAME, api_key=_key, api_base=_api_base(), enabled=True)
     if make_default:
@@ -227,7 +229,7 @@ def prepare() -> None:
     if not model_path().is_file():
         return
     if desktop_app():
-        save_profile(make_default=True)
+        save_profile(make_default=False)  # the first saved model is the default anyway; a later choice stays
         threading.Thread(target=_start_quietly, name="aurigasql-local-model", daemon=True).start()
     elif _saved():
         save_profile(make_default=False)
