@@ -19,6 +19,11 @@ without downloading benchmark datasets or configuring a database server.
 - Web development mode and an Electron desktop application
 - Optional local GGUF model support through the bundled `llama.cpp` runtime
 
+## Benchmark Details
+
+Token usage, run time, and API cost for the experiments in the AurigaSQL paper
+(BIRD, Spider2-dbt, and BIRD-Interact-A Lite) are in [`benchmarks/`](benchmarks/).
+
 ## Architecture
 
 The browser and Electron renderer communicate only with the FastAPI BFF. The
