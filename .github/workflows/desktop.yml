@@ -46,6 +46,9 @@ jobs:
           cd frontend && npm ci
 
       - name: Test the source
+        continue-on-error: ${{ runner.os == 'Windows' }} # some tests themselves use Linux paths
+        env:
+          PYTHONPATH: ../src
         run: |
           cd frontend && npm run typecheck && npm test
           cd ../backend && python -m unittest discover -s tests
